@@ -1,0 +1,22 @@
+{
+  "source_revision": "4ee43f7c8684adf41a297e91e9f94595bbd391cd",
+  "files": {
+    "moment/index.html": "12d270485384e47baeddc072b82095bd2e9b8279",
+    "moment/moment.css": "45a2a1758a2efe9b37656712bebc360e52b9e021",
+    "moment/moment.js": "9fbe2cda569caaccfdadcb2896e1a74cd48db53f",
+    "moment/questions.json": "36fb5d92dda782d45576ea0ffbe4056d5a9bcd23",
+    "pro/school/index.html": "fcaf4c051bda17959f4b0618192344194429ef39",
+    "pro/school/school.css": "302ca7a6947718b284610d7c5360d44ec931ed23",
+    "pro/school/school.js": "ce89ccefad588ae73d9c9f46c623287e682b4aee",
+    "pro/school/lesson/index.html": "dbf7734b5dc5bd11e21a23c6f63f95fe60e03143",
+    "pro/school/lesson/lesson.css": "01b39ddf739406a05597bbeb2de56ed760e4d40f",
+    "pro/school/lesson/lesson.js": "09f4b057d931a2f7d46d19d00c2287f871e1d2a1",
+    "pro/school/lessons-manifest.json": "7b2d49595a1e238c5a1b6a06c298b685af7e097f",
+    "pro/school/arcana.json": "eebc01d4fc6094642804ff41d92fbfa6faa63661",
+    "pro/school/learning.css": "1222a00425102cf79b6ed240a986dd418ae159fe",
+    "pro/school/learning.js": "32a8d2f7d8e7f1aff6765e5eb9dc54595b458634",
+    "pro/school/client-pdf.css": "b474de51c24472c96db4cf84a1bd56bbe508c1c0",
+    "pro/school/client-pdf.js": "a3cccb5e2823f77146320beb3186f09db6229d3a"
+  },
+  "deployment": "disabled until live baseline and scoped credentials are verified"
+}
