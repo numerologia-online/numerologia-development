@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/money-owner-ui.yml'
+concurrency:
+  group: moment-ui-publication
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -29,8 +32,7 @@ jobs:
               ftp.connect('server172.hosting.reg.ru',21)
               ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
               ftp.prot_p()
-              home=ftp.pwd().rstrip('/')
-              target=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/moment.js'
+              target='moment.js'
               def read(path):
                   b=io.BytesIO()
                   ftp.retrbinary('RETR '+path,b.write)
@@ -45,16 +47,21 @@ jobs:
               assert live()==before,'ACTIVE_ROOT_MISMATCH'
               assert before==desired or blob(before)=='6d1bdcbea78d3d284ef2e03486992c4154685242','LIVE_VERSION_CHANGED'
               if before!=desired:
-                  backup=home+'/site-safeguard-backups/money-ui-'+str(time.time_ns())
-                  ftp.mkd(backup)
-                  put(backup+'/moment.js.bak',before)
-                  put(backup+'/moment.js.ready',desired)
-                  assert read(target)==before,'CONCURRENT_CHANGE'
-                  ftp.rename(backup+'/moment.js.ready',target)
+                  # Only the public JavaScript is staged. Rollback bytes remain in runner memory.
+                  ready='moment-stage-'+str(time.time_ns())+'.js'
                   try:
-                      assert read(target)==desired and live()==desired,'READBACK_MISMATCH'
-                  except BaseException:
-                      ftp.rename(backup+'/moment.js.bak',target)
-                      raise
+                      put(ready,desired)
+                      assert read(target)==before,'CONCURRENT_CHANGE'
+                      ftp.rename(ready,target)
+                      try:
+                          assert read(target)==desired and live()==desired,'READBACK_MISMATCH'
+                      except BaseException:
+                          put(ready,before)
+                          ftp.rename(ready,target)
+                          assert read(target)==before,'ROLLBACK_FAILED'
+                          raise
+                  finally:
+                      try: ftp.delete(ready)
+                      except ftplib.error_perm: pass
           print('OWNER_MONEY_UI_PUBLISHED')
           PY
