@@ -1,0 +1,41 @@
+name: REG.RU read-only connection check
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/regru-readonly-connection.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check FTP login and live file without writes
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, urllib.request, time
+          assert os.environ.get('REG_FTP_USER') and os.environ.get('REG_FTP_PASSWORD'), 'MISSING_SECRETS'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=25) as ftp:
+              ftp.connect('server172.hosting.reg.ru', 21)
+              ftp.login(os.environ['REG_FTP_USER'], os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p()
+              print('FTP_LOGIN_OK')
+              for path in ('moment/moment.js', 'moment.js'):
+                  buf=io.BytesIO()
+                  try:
+                      ftp.retrbinary('RETR '+path, buf.write)
+                  except ftplib.error_perm:
+                      continue
+                  url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/moment.js?check='+str(time.time_ns())
+                  with urllib.request.urlopen(url,timeout=25) as res:
+                      live=res.read()
+                  if live==buf.getvalue():
+                      print('LIVE_ROOT_MATCH: '+path)
+                      break
+              else:
+                  raise RuntimeError('LIVE_ROOT_NOT_VERIFIED')
+          PY
