@@ -79,12 +79,13 @@
     for(const group of grid.querySelectorAll('.moment-topic-group')){
       const available=group.dataset.category==='love'&&loveSales;
       const pending=group.dataset.category==='love'&&!salesChecked;
+      const moneyTest=ownerMode&&group.dataset.category==='money';
       group.classList.toggle('is-available',available);
       group.classList.toggle('is-unavailable',!available&&!pending);
       const state=group.querySelector('.category-state');
       const button=group.querySelector('.category');
       if(!state||!button)continue;
-      state.textContent=available?'Доступно':pending?'Проверяем':'В разработке';
+      state.textContent=moneyTest?'Тест владельца':available?'Доступно':pending?'Проверяем':'В разработке';
       const cat=catalog.categories.find(c=>c.id===group.dataset.category);
       button.setAttribute('aria-label',cat.title+', '+cat.count+' вопросов, '+state.textContent);
     }
@@ -300,9 +301,32 @@
     const period=elem('select','');period.setAttribute('aria-label','Период покупки');
     period.append(new Option('Текущий период','now'),new Option('Конкретная дата покупки','date'));
     const date=elem('input','');date.type='date';date.hidden=true;date.setAttribute('aria-label','Дата покупки');
-    period.addEventListener('change',()=>{date.hidden=period.value!=='date';});
-    const note=elem('p','moment-answer-loading','Тест владельца. Генерация откроется после подключения защищённого расчёта.');
-    body.append(label,period,date,note);
+    const result=elem('div','');
+    const note=elem('p','moment-answer-loading','Только для владельца');
+    note.setAttribute('role','status');
+    const submit=elem('button','moment-answer-retry','Получить ответ');submit.type='button';
+    period.addEventListener('change',()=>{date.hidden=period.value!=='date';result.replaceChildren();});
+    birth.addEventListener('input',()=>result.replaceChildren());
+    date.addEventListener('change',()=>result.replaceChildren());
+    submit.addEventListener('click',async()=>{
+      if(!ownerMode||submit.disabled)return;
+      if(!validDate(birth.value)){note.textContent='Введи корректную дату рождения.';birth.focus();return;}
+      if(period.value==='date'&&!date.value){note.textContent='Выбери дату покупки.';date.focus();return;}
+      const birthValue=isoDate(birth.value),purchaseDate=period.value==='date'?date.value:null;
+      submit.disabled=true;birth.disabled=true;date.disabled=true;period.disabled=true;
+      note.textContent='Идёт расчёт и подготовка ответа…';result.replaceChildren();
+      try{
+        const response=await fetch('./money-owner.php',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({question_id:q.id,birth_date:birthValue,purchase_date:purchaseDate})});
+        const data=await response.json();
+        if(!response.ok||data?.ok!==true||data.question_id!==q.id||typeof data.answer!=='string'||!data.answer.trim()){
+          note.textContent=data?.error==='ENGINE_NOT_READY'?'Серверный расчёт пока не установлен.':data?.error==='INVALID_DATE'?'Проверь дату рождения и дату покупки.':data?.error==='OWNER_LOGIN_REQUIRED'?'Войди в аккаунт владельца.':'Не удалось получить ответ. Попробуй ещё раз.';
+          return;
+        }
+        note.textContent='Тест владельца';result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));
+      }catch(_){note.textContent='Не удалось получить ответ. Попробуй ещё раз.';}
+      finally{submit.disabled=false;birth.disabled=false;date.disabled=false;period.disabled=false;}
+    });
+    body.append(label,period,date,submit,note,result);
   }
   function renderQuestions(){
     const found=filtered(),cat=catalog.categories.find(c=>c.id===active);
@@ -403,7 +427,7 @@
       const result=await response.json();
       if(result?.ok===true&&result?.owner===true&&result?.question_count===300){
         ownerMode=true;
-        if(catalog&&active&&!panel.hidden)renderQuestions();
+        if(catalog){updateTopicLabels();if(active&&!panel.hidden)renderQuestions();}
       }
     }catch(_){
       // The public catalogue remains viewable; never grant owner access on errors.
