@@ -27,7 +27,7 @@ jobs:
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib
+          import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib, re
           from pathlib import Path
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
           old_ver=b'./moment.js?v=answer-actions-20261129'
@@ -78,8 +78,8 @@ jobs:
               assert js.count(b'function toggleMoneyPilot(')==1 and b"ownerMode && q.id==='money-001'" in js
               index=before['index.html']
               if new_ver not in index:
-                  assert index.count(old_ver)==1,'UNEXPECTED_SCRIPT_VERSION'
-                  index=index.replace(old_ver,new_ver)
+                  index,count=re.subn(rb'(?<=src=")\./moment\.js(?:\?[^"\s]*)?(?=")',new_ver,index)
+                  assert count==1,'UNEXPECTED_SCRIPT_TAG'
               desired={'money-owner.php':repo_api,'moment.js':js,'index.html':index}
               changed=[]
               try:
