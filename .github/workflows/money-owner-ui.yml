@@ -1,0 +1,60 @@
+name: Publish money owner pilot UI
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money-owner-ui.yml'
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check moment/moment.js
+      - name: Publish only matching UI with rollback
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, time, urllib.request, hashlib
+          from pathlib import Path
+          desired=Path('moment/moment.js').read_bytes()
+          def blob(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as ftp:
+              ftp.connect('server172.hosting.reg.ru',21)
+              ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p()
+              home=ftp.pwd().rstrip('/')
+              target=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/moment.js'
+              def read(path):
+                  b=io.BytesIO()
+                  ftp.retrbinary('RETR '+path,b.write)
+                  return b.getvalue()
+              def put(path,data):
+                  ftp.storbinary('STOR '+path,io.BytesIO(data))
+                  assert read(path)==data
+              def live():
+                  url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/moment.js?verify='+str(time.time_ns())
+                  with urllib.request.urlopen(url,timeout=25) as response: return response.read()
+              before=read(target)
+              assert live()==before,'ACTIVE_ROOT_MISMATCH'
+              assert before==desired or blob(before)=='6d1bdcbea78d3d284ef2e03486992c4154685242','LIVE_VERSION_CHANGED'
+              if before!=desired:
+                  backup=home+'/site-safeguard-backups/money-ui-'+str(time.time_ns())
+                  ftp.mkd(backup)
+                  put(backup+'/moment.js.bak',before)
+                  put(backup+'/moment.js.ready',desired)
+                  assert read(target)==before,'CONCURRENT_CHANGE'
+                  ftp.rename(backup+'/moment.js.ready',target)
+                  try:
+                      assert read(target)==desired and live()==desired,'READBACK_MISMATCH'
+                  except BaseException:
+                      ftp.rename(backup+'/moment.js.bak',target)
+                      raise
+          print('OWNER_MONEY_UI_PUBLISHED')
+          PY
