@@ -285,6 +285,25 @@
       body.append(error,retry);
     }
   }
+  function toggleMoneyPilot(q,item,body,trigger){
+    if(!ownerMode)return;
+    const wasOpen=!body.hidden;
+    closeLovePanels();openLoveId=null;loveRequestVersion++;
+    if(wasOpen)return;
+    item.classList.add('is-open');trigger.setAttribute('aria-expanded','true');body.hidden=false;
+    if(body.childElementCount)return;
+    const birth=elem('input','');birth.type='text';birth.inputMode='numeric';birth.placeholder='ДД.ММ.ГГГГ';birth.maxLength=10;
+    birth.setAttribute('aria-label','Ваша дата рождения');
+    birth.value=validDate(pairSelf.value)?pairSelf.value:'';
+    birth.addEventListener('input',()=>{birth.value=formatDate(birth.value);});
+    const label=elem('label','','Ваша дата рождения');label.append(birth);
+    const period=elem('select','');period.setAttribute('aria-label','Период покупки');
+    period.append(new Option('Текущий период','now'),new Option('Конкретная дата покупки','date'));
+    const date=elem('input','');date.type='date';date.hidden=true;date.setAttribute('aria-label','Дата покупки');
+    period.addEventListener('change',()=>{date.hidden=period.value!=='date';});
+    const note=elem('p','moment-answer-loading','Тест владельца. Генерация откроется после подключения защищённого расчёта.');
+    body.append(label,period,date,note);
+  }
   function renderQuestions(){
     const found=filtered(),cat=catalog.categories.find(c=>c.id===active);
     resultsTitle.textContent=cat?cat.title:"Все вопросы";
@@ -307,7 +326,13 @@
         elem("span","question-name",q.title),
         elem("span","moment-question-chevron","›")
       );
-      if((ownerMode||loveSales) && q.category==='love' && q.mode==='partner'){
+      if(ownerMode && q.id==='money-001'){
+        const item=elem('div','moment-inline-item');
+        const body=elem('div','moment-inline-answer');body.hidden=true;body.id='moment-answer-'+q.id;
+        b.setAttribute('aria-controls',body.id);b.setAttribute('aria-expanded','false');
+        b.addEventListener('click',()=>toggleMoneyPilot(q,item,body,b));
+        item.append(b,body);list.append(item);
+      }else if((ownerMode||loveSales) && q.category==='love' && q.mode==='partner'){
         const item=elem('div','moment-inline-item');
         const body=elem('div','moment-inline-answer');
         body.hidden=true;
