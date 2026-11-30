@@ -18,62 +18,92 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: node --check moment/moment.js
-      - name: Publish only matching UI with rollback
+      - run: |
+          node --check moment/moment.js
+          php -l moment/money-owner.php
+      - name: Publish narrow owner-only changes with verification
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib, io, os, ssl, time, urllib.request, hashlib, subprocess, tempfile, difflib
+          import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib
           from pathlib import Path
-          repo_desired=Path('moment/moment.js').read_bytes()
-          baseline=subprocess.check_output(['git','cat-file','blob','6d1bdcbea78d3d284ef2e03486992c4154685242'])
-          delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_desired.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
-          def blob(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          old_ver=b'./moment.js?v=answer-actions-20261129'
+          new_ver=b'./moment.js?v=money001-owner-20261201'
+          repo_js=Path('moment/moment.js').read_bytes()
+          repo_api=Path('moment/money-owner.php').read_bytes()
+          baseline=subprocess.check_output(['git','show','75204eda808c053b3a96a5c125b59dea1bb5728b:moment/moment.js'])
+          delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_js.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
+          def http(name, payload=None):
+              req=urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),data=payload,headers={'Cache-Control':'no-cache','Accept':'application/json' if name.endswith('.php') else '*/*','Content-Type':'application/json'})
+              try: res=urllib.request.urlopen(req,timeout=25)
+              except urllib.error.HTTPError as ex: res=ex
+              with res: return res.status,res.read()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as ftp:
               ftp.connect('server172.hosting.reg.ru',21)
               ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
               ftp.prot_p()
-              target='moment.js'
-              def read(path):
+              def read(p):
                   b=io.BytesIO()
-                  ftp.retrbinary('RETR '+path,b.write)
+                  ftp.retrbinary('RETR '+p,b.write)
                   return b.getvalue()
-              def put(path,data):
-                  ftp.storbinary('STOR '+path,io.BytesIO(data))
-                  assert read(path)==data
-              def live():
-                  url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/moment.js?verify='+str(time.time_ns())
-                  with urllib.request.urlopen(url,timeout=25) as response: return response.read()
-              before=read(target)
-              assert live()==before,'ACTIVE_ROOT_MISMATCH'
-              if before==repo_desired: desired=before
+              def optional(p):
+                  try: return read(p)
+                  except ftplib.error_perm as ex:
+                      if not str(ex).startswith('550'): raise
+                      return None
+              def put(p,data):
+                  stage='money-stage-'+str(time.time_ns())+Path(p).suffix
+                  try:
+                      ftp.storbinary('STOR '+stage,io.BytesIO(data))
+                      assert read(stage)==data,'STAGING_MISMATCH'
+                      ftp.rename(stage,p)
+                  finally:
+                      try: ftp.delete(stage)
+                      except ftplib.error_perm: pass
+              before={p:optional(p) for p in ('moment.js','index.html','money-owner.php')}
+              for p in ('moment.js','index.html'):
+                  assert before[p] is not None and http(p)==(200,before[p]),'LIVE_ROOT_MISMATCH'
+              assert before['money-owner.php'] in (None,repo_api),'API_ALREADY_EXISTS_DIFFERENT'
+              if before['moment.js']==repo_js: js=repo_js
               else:
                   with tempfile.TemporaryDirectory() as tmp:
-                      p=Path(tmp)/'moment.js';p.write_bytes(before)
+                      p=Path(tmp)/'moment.js';p.write_bytes(before['moment.js'])
                       subprocess.run(['patch','--batch','--forward','--fuzz=0','--dry-run','-p0'],input=delta,cwd=tmp,check=True)
                       subprocess.run(['patch','--batch','--forward','--fuzz=0','-p0'],input=delta,cwd=tmp,check=True)
                       subprocess.run(['node','--check',str(p)],check=True)
-                      desired=p.read_bytes()
-                  assert desired.count(b'function toggleMoneyPilot(')==1
-                  assert b"ownerMode && q.id==='money-001'" in desired
-              if before!=desired:
-                  # Only the public JavaScript is staged. Rollback bytes remain in runner memory.
-                  ready='moment-stage-'+str(time.time_ns())+'.js'
-                  try:
-                      put(ready,desired)
-                      assert read(target)==before,'CONCURRENT_CHANGE'
-                      ftp.rename(ready,target)
-                      try:
-                          assert read(target)==desired and live()==desired,'READBACK_MISMATCH'
-                      except BaseException:
-                          put(ready,before)
-                          ftp.rename(ready,target)
-                          assert read(target)==before,'ROLLBACK_FAILED'
-                          raise
-                  finally:
-                      try: ftp.delete(ready)
-                      except ftplib.error_perm: pass
-          print('OWNER_MONEY_UI_PUBLISHED')
+                      js=p.read_bytes()
+              assert js.count(b'function toggleMoneyPilot(')==1 and b"ownerMode && q.id==='money-001'" in js
+              index=before['index.html']
+              if new_ver not in index:
+                  assert index.count(old_ver)==1,'UNEXPECTED_SCRIPT_VERSION'
+                  index=index.replace(old_ver,new_ver)
+              desired={'money-owner.php':repo_api,'moment.js':js,'index.html':index}
+              changed=[]
+              try:
+                  for p,data in desired.items():
+                      if before[p]==data: continue
+                      assert optional(p)==before[p],'CONCURRENT_CHANGE'
+                      put(p,data)
+                      changed.append(p)
+                      assert read(p)==data,'FTP_READBACK_MISMATCH'
+                  for p in ('moment.js','index.html'):
+                      assert http(p)==(200,desired[p]),'HTTP_READBACK_MISMATCH'
+                  status,body=http('money-owner.php')
+                  assert status==403 and json.loads(body).get('error')=='OWNER_LOGIN_REQUIRED','GUEST_GET_NOT_DENIED'
+                  status,body=http('money-owner.php',b'{"question_id":"money-001","birth_date":"1990-01-01","purchase_date":null}')
+                  assert status==403 and json.loads(body).get('error')=='OWNER_LOGIN_REQUIRED','GUEST_POST_NOT_DENIED'
+                  status,body=http('')
+                  assert status==200 and new_ver in body,'LIVE_PAGE_VERSION_NOT_UPDATED'
+              except BaseException:
+                  for p in reversed(changed):
+                      assert optional(p)==desired[p],'CONCURRENT_CHANGE_ROLLBACK_STOPPED'
+                      if before[p] is None: ftp.delete(p)
+                      else: put(p,before[p])
+                      assert optional(p)==before[p],'ROLLBACK_FAILED'
+                  raise
+          print('MONEY001_OWNER_UI_AND_GATE_PUBLISHED')
+          print('GUEST_GET_POST_DENIED')
           PY
