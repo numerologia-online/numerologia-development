@@ -24,15 +24,23 @@ jobs:
               ftp.login(os.environ['REG_FTP_USER'], os.environ['REG_FTP_PASSWORD'])
               ftp.prot_p()
               print('FTP_LOGIN_OK')
+              for candidate in ('.','moment'):
+                  try:
+                      names=ftp.nlst(candidate)
+                      print('DIRECTORY_CHECK',candidate,'entries',len(names),'has_moment',any(n.rstrip('/').split('/')[-1]=='moment' for n in names),'has_index',any(n.split('/')[-1]=='index.html' for n in names),'has_js',any(n.split('/')[-1]=='moment.js' for n in names))
+                  except ftplib.error_perm:
+                      print('DIRECTORY_UNAVAILABLE',candidate)
               for path in ('moment/moment.js', 'moment.js'):
                   buf=io.BytesIO()
                   try:
                       ftp.retrbinary('RETR '+path, buf.write)
                   except ftplib.error_perm:
+                      print('FILE_UNAVAILABLE',path)
                       continue
                   url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/moment.js?check='+str(time.time_ns())
                   with urllib.request.urlopen(url,timeout=25) as res:
                       live=res.read()
+                  print('FILE_FOUND',path,'matches_live',live==buf.getvalue())
                   if live==buf.getvalue():
                       print('LIVE_ROOT_MATCH: '+path)
                       break
