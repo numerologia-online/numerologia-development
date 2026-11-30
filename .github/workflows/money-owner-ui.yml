@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: node --check moment/moment.js
       - name: Publish only matching UI with rollback
         env:
@@ -24,9 +25,11 @@ jobs:
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib, io, os, ssl, time, urllib.request, hashlib
+          import ftplib, io, os, ssl, time, urllib.request, hashlib, subprocess, tempfile, difflib
           from pathlib import Path
-          desired=Path('moment/moment.js').read_bytes()
+          repo_desired=Path('moment/moment.js').read_bytes()
+          baseline=subprocess.check_output(['git','cat-file','blob','6d1bdcbea78d3d284ef2e03486992c4154685242'])
+          delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_desired.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
           def blob(data): return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as ftp:
               ftp.connect('server172.hosting.reg.ru',21)
@@ -45,7 +48,16 @@ jobs:
                   with urllib.request.urlopen(url,timeout=25) as response: return response.read()
               before=read(target)
               assert live()==before,'ACTIVE_ROOT_MISMATCH'
-              assert before==desired or blob(before)=='6d1bdcbea78d3d284ef2e03486992c4154685242','LIVE_VERSION_CHANGED'
+              if before==repo_desired: desired=before
+              else:
+                  with tempfile.TemporaryDirectory() as tmp:
+                      p=Path(tmp)/'moment.js';p.write_bytes(before)
+                      subprocess.run(['patch','--batch','--forward','--fuzz=0','--dry-run','-p0'],input=delta,cwd=tmp,check=True)
+                      subprocess.run(['patch','--batch','--forward','--fuzz=0','-p0'],input=delta,cwd=tmp,check=True)
+                      subprocess.run(['node','--check',str(p)],check=True)
+                      desired=p.read_bytes()
+                  assert desired.count(b'function toggleMoneyPilot(')==1
+                  assert b"ownerMode && q.id==='money-001'" in desired
               if before!=desired:
                   # Only the public JavaScript is staged. Rollback bytes remain in runner memory.
                   ready='moment-stage-'+str(time.time_ns())+'.js'
