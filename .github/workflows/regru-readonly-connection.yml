@@ -24,6 +24,19 @@ jobs:
               ftp.login(os.environ['REG_FTP_USER'], os.environ['REG_FTP_PASSWORD'])
               ftp.prot_p()
               print('FTP_LOGIN_OK')
+              # Check whether this configured FTP account is authorized for the private module.
+              # Read only metadata, never download or print private files.
+              initial=ftp.pwd()
+              try:
+                  ftp.cwd('/private/numi-account-20261031')
+                  ftp.voidcmd('TYPE I')
+                  exists=ftp.size('moment-money001.php')>0
+                  print('PRIVATE_MODULE_METADATA_ACCESS:',exists)
+              except ftplib.error_perm:
+                  print('PRIVATE_MODULE_METADATA_ACCESS: False')
+              finally:
+                  ftp.cwd(initial)
+
               for candidate in ('.','moment'):
                   try:
                       names=ftp.nlst(candidate)
