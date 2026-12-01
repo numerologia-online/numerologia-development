@@ -1,0 +1,74 @@
+name: Verify money001 sales staging
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money001-sales-verify.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read current server source into temporary staging, no production writes
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, os, ssl, pathlib, tempfile, subprocess, urllib.request, time
+          with tempfile.TemporaryDirectory() as temp:
+              root=pathlib.Path(temp)
+              private=root/'private';web=root/'web'
+              private.mkdir();web.mkdir()
+              with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=25) as ftp:
+                  ftp.connect('server172.hosting.reg.ru',21)
+                  ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+                  ftp.prot_p();ftp.voidcmd('TYPE I')
+                  def exists(name):
+                      try: return (ftp.size(name) or 0)>0
+                      except ftplib.error_perm: return False
+                  public=all(exists(n) for n in ('moment.js','index.html','sales-status.php','paid-save.php'))
+                  direct=all(exists(n) for n in ('core.php','fulfillment.php','moment-money001.php'))
+                  print('PUBLIC_UI_METADATA_ACCESS:',public)
+                  print('PRIVATE_MODULE_METADATA_ACCESS:',direct)
+                  if not direct: raise RuntimeError('Private source directory unavailable')
+                  for n in ('core.php','store.php','fulfillment.php','moment-love-paid.php'):
+                      with (private/n).open('wb') as f: ftp.retrbinary('RETR '+n,f.write)
+              origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+              for n in ('moment.js','moment.css','index.html'):
+                  req=urllib.request.Request(origin+n+'?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(req,timeout=25) as r: (web/n).write_bytes(r.read())
+              # Entrypoint fixtures only; actual web PHP must be verified before deployment.
+              (web/'sales-status.php').write_text("""<?php
+          try{
+              $live=true;
+              naReply(200,['ok'=>true,'love'=>$live]);
+          }catch(Throwable $e){naReply(200,['ok'=>true,'love'=>false]);}
+          """,encoding='utf-8')
+              (web/'paid-save.php').write_text("""<?php
+          function fixture($material,$format,$p){
+              $text="✨ 300 вопросов обо всём\\nВопрос: ".$material['title']."\\nТвоя дата: ".$format($p['self'])."\\nЕго дата: ".$format($p['other'])."\\n\\n"
+                .implode("\\n\\n",$material['sections'][0]['paragraphs']);
+              return $text;
+          }
+          """,encoding='utf-8')
+              # No credentials or model config copied. Empty fixtures for existence checks only.
+              for n in ('subscriptions.php','moment-money001.php','intimacy-live-config.php'):
+                  (private/n).write_text('<?php\n',encoding='utf-8')
+              def run(args):
+                  r=subprocess.run(args,capture_output=True,text=True)
+                  if r.returncode:
+                      import re
+                      reason=re.findall(r'(?:Unexpected source version: [a-zA-Z/._-]+|Syntax failed: [a-zA-Z/._-]+|[A-Z][A-Z_]{4,80})',r.stderr)
+                      print('STAGING_CHECK_FAILED',reason[-3:])
+                      raise SystemExit(1)
+                  print(r.stdout.strip())
+              run(['python3','releases/money001-sales/prepare.py',str(private),str(web)])
+              run(['php','releases/money001-sales/check.php',str(private)])
+              print('PRODUCTION_UNCHANGED')
+          PY
