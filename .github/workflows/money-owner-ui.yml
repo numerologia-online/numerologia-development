@@ -30,15 +30,15 @@ jobs:
           import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib, re
           from pathlib import Path
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
-          old_ver=b'./moment.js?v=money001-ready-20261201'
-          new_ver=b'./moment.js?v=money001-dates-20261201'
+          old_ver=b'./moment.js?v=money001-dates-20261201'
+          new_ver=b'./moment.js?v=money001-shared-20261201'
           css_ver=b'./moment.css?v=money001-dates-20261201'
           repo_js=Path('moment/moment.js').read_bytes()
           repo_api=Path('moment/money-owner.php').read_bytes()
           css_marker=b'/* money001 owner date form */'
           css_addition=Path('moment/moment.css').read_bytes().split(css_marker,1)[1]
           css_addition=css_marker+css_addition
-          baseline=subprocess.check_output(['git','show','3cf0412a7a0df64992ff6d2df636688fdc9a305b:moment/moment.js'])
+          baseline=subprocess.check_output(['git','show','8ccab56f4a959662ea3aba2df12b33cfcbb65f3c:moment/moment.js'])
           base_api=subprocess.check_output(['git','show','3cf0412a7a0df64992ff6d2df636688fdc9a305b:moment/money-owner.php'])
           delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_js.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
           def http(name, payload=None):
