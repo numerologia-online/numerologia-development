@@ -23,7 +23,7 @@ jobs:
           import ftplib, io, os, ssl, hashlib, subprocess, tempfile
           from pathlib import Path
           target='moment-money001.php'
-          expected='035282b9539e588164e192f875ea415121504621'
+          expected='8ba918788324d2c91b5ee0b3a09a1fbb4f46bc6c'
           def connect():
               ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
               ftp.connect('server172.hosting.reg.ru',21)
@@ -37,26 +37,20 @@ jobs:
           def blob(data):
               return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
           # Generic presentation constraints only, no proprietary inputs or calculations.
-          editorial="""\nОБЯЗАТЕЛЬНЫЙ ФОРМАТ ОТВЕТА. Весь анализ оставь внутри. Дай только вывод и конкретные советы обычным русским языком. Не упоминай нумерологию, матрицу, энергии, энергетику, арканы, вибрации, предназначение, личный год или месяц, девятилетний цикл, расчётные точки, формулы или номера энергий. Не заменяй их эзотерическими синонимами. Не объясняй методику. Проверь каждый абзац перед выдачей. Объём 650–1000 знаков, два или три коротких абзаца. Не обещай выгодной сделки; решение зависит от реальной необходимости, бюджета и условий покупки.\n"""
           with connect() as ftp:
               ftp.voidcmd('TYPE I')
               assert all(ftp.size(n)>0 for n in ('core.php','fulfillment.php',target)),'WRONG_DIRECTORY'
               old=read(ftp,target)
+          assert blob(old)==expected,'LIVE_VERSION_DIFFERS'
           marker=b'\nPROMPT\n'
-          previous=editorial.encode('utf-8')+marker
-          assert old.count(previous)==1,'PREVIOUS_EDITORIAL_NOT_FOUND'
-          original=old.replace(previous,marker,1)
-          assert blob(original)==expected,'LIVE_VERSION_DIFFERS'
           opening=b"<<<'PROMPT'\n"
-          assert original.count(opening)==1 and original.count(marker)==1,'UNEXPECTED_PROMPT_STRUCTURE'
-          prefix,tail=original.split(opening,1)
+          assert old.count(opening)==1 and old.count(marker)==1,'UNEXPECTED_PROMPT_STRUCTURE'
+          prefix,tail=old.split(opening,1)
           prompt,suffix=tail.split(marker,1)
-          paragraphs=prompt.decode('utf-8').split('\n\n')
-          assert len(paragraphs)==4,'UNEXPECTED_PARAGRAPH_COUNT'
-          # Preserve the existing private role and analysis hierarchy verbatim.
-          # Replace only the previous editorial and response instructions.
-          guidance="""Сначала осмысли общий характер года, затем уточни вывод по выбранному месяцу и их сочетанию. Выдели главное именно для этого периода, а особенности человека используй для индивидуального совета. Не оценивай конкретный день отдельно: для этого вопроса важны год и месяц. Не исходи из того, что покупку обязательно стоит одобрить. Если переданные трактовки располагают к подготовке, отдыху, ожиданию или осторожности, отрази это естественно; если к действию, объясни, какие приобретения уместны и почему. Не подгоняй ответ под заранее выбранный результат. Не повторяй универсальный перечень финансовых советов: выбирай только те рекомендации, которые действительно важны в данной ситуации. Учитывай реальные возможности и не обещай исход сделки по символическому анализу.\n\nОтветь сразу по существу, на «ты», живым, ясным и профессиональным языком. При выбранной будущей дате говори о выбранном периоде, а не о сегодняшнем дне. В ответе не раскрывай внутреннюю методику, числа, энергии, матрицу, личные циклы и названия расчётных показателей. Не выдумывай обстоятельства жизни человека. Ориентир — два или три коротких абзаца, около 650–1000 знаков, без повторов и длинных тире. Сохрани свободу формулировок и естественную речь."""
-          revised='\n\n'.join(paragraphs[:2]+[guidance]).encode('utf-8')
+          previous="Не исходи из того, что покупку обязательно стоит одобрить. Если переданные трактовки располагают к подготовке, отдыху, ожиданию или осторожности, отрази это естественно; если к действию, объясни, какие приобретения уместны и почему. Не подгоняй ответ под заранее выбранный результат.".encode('utf-8')
+          replacement="В зависимости от периода рекомендации могут быть совершенно разными: например, серьёзное долгосрочное приобретение, покупка ради удовольствия или подготовка к будущему приобретению. Это отдельные примеры возможных выводов, а не готовые сценарии или обязательный список. Самостоятельно определи подходящую рекомендацию на основании общего смысла переданных трактовок. Объясни, почему она уместна именно в этот период, и дай индивидуальный практический совет.".encode('utf-8')
+          assert prompt.count(previous)==1,'LIVE_GUIDANCE_DIFFERS'
+          revised=prompt.replace(previous,replacement,1)
           new=prefix+opening+revised+marker+suffix
           assert new!=old,'NO_CHANGE'
           with tempfile.TemporaryDirectory() as d:
@@ -74,6 +68,6 @@ jobs:
               ftp.rename(stage,target)
           with connect() as ftp:
               assert read(ftp,target)==new,'READBACK_MISMATCH'
-          print('PERIOD_SPECIFIC_EDITORIAL_PUBLISHED')
+          print('BALANCED_PERIOD_GUIDANCE_PUBLISHED')
           print('CALCULATIONS_UNCHANGED')
           PY
