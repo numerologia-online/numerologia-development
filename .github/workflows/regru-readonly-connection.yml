@@ -34,3 +34,5 @@ jobs:
               print('PRIVATE_MODULE_METADATA_ACCESS:',private)
               print('PUBLIC_UI_METADATA_ACCESS:',public)
           PY
+
+# Recheck directory access following hosting configuration update.
