@@ -30,11 +30,12 @@ jobs:
           import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib, re
           from pathlib import Path
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
-          old_ver=b'./moment.js?v=answer-actions-20261129'
-          new_ver=b'./moment.js?v=money001-owner-20261201'
+          old_ver=b'./moment.js?v=money001-owner-20261201'
+          new_ver=b'./moment.js?v=money001-ready-20261201'
           repo_js=Path('moment/moment.js').read_bytes()
           repo_api=Path('moment/money-owner.php').read_bytes()
-          baseline=subprocess.check_output(['git','show','75204eda808c053b3a96a5c125b59dea1bb5728b:moment/moment.js'])
+          baseline=subprocess.check_output(['git','show','237856ca96a50da87c8fc9701b2da6f354cc4ae3:moment/moment.js'])
+          base_api=subprocess.check_output(['git','show','237856ca96a50da87c8fc9701b2da6f354cc4ae3:moment/money-owner.php'])
           delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_js.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
           def http(name, payload=None):
               req=urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),data=payload,headers={'Cache-Control':'no-cache','Accept':'application/json' if name.endswith('.php') else '*/*','Content-Type':'application/json'})
@@ -66,7 +67,7 @@ jobs:
               before={p:optional(p) for p in ('moment.js','index.html','money-owner.php')}
               for p in ('moment.js','index.html'):
                   assert before[p] is not None and http(p)==(200,before[p]),'LIVE_ROOT_MISMATCH'
-              assert before['money-owner.php'] in (None,repo_api),'API_ALREADY_EXISTS_DIFFERENT'
+              assert before['money-owner.php'] in (base_api,repo_api),'API_VERSION_CHANGED'
               if before['moment.js']==repo_js: js=repo_js
               else:
                   with tempfile.TemporaryDirectory() as tmp:
@@ -104,6 +105,6 @@ jobs:
                       else: put(p,before[p])
                       assert optional(p)==before[p],'ROLLBACK_FAILED'
                   raise
-          print('MONEY001_OWNER_UI_AND_GATE_PUBLISHED')
+          print('MONEY001_OWNER_READINESS_PUBLISHED_NO_MODEL_CALLS')
           print('GUEST_GET_POST_DENIED')
           PY
