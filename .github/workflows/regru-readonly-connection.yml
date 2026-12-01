@@ -38,3 +38,5 @@ jobs:
           PY
 
 # Recheck directory access following hosting configuration update.
+
+# Confirm newly selected private directory.
