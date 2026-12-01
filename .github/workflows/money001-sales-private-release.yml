@@ -89,6 +89,24 @@ jobs:
               assert not exists(ftp,marker),'SALES_ALREADY_ENABLED'
               before={n:read(ftp,n) for n in targets}
               dependent={n:read(ftp,n) for n in deps}
+              # Include literal top-level PHP source dependencies referenced by the
+              # actual production modules. No config, secret, token, or record files.
+              pending=list(before.values())+list(dependent.values())
+              visited=set(before)|set(dependent)
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      name=m.group(1).decode('ascii')
+                      if name in visited:continue
+                      visited.add(name)
+                      if name in ('moment-money001.php','moment-love001.php','intimacy-live-config.php'):continue
+                      assert not re.search(r'config|secret|token|credential|password|\.local',name,re.I),'SENSITIVE_DEPENDENCY_EXCLUDED'
+                      assert len(visited)<45,'TOO_MANY_SOURCE_DEPENDENCIES'
+                      assert exists(ftp,name),'REQUIRED_SOURCE_MISSING_'+name
+                      dependent[name]=read(ftp,name)
+                      pending.append(dependent[name])
+                      print('FIXTURE_SOURCE_DEPENDENCY:',name)
               engine=blob(read(ftp,'moment-money001.php'))
               assert engine=='e8d4ee1063f0064131bd619e4301952b611ddb70','PROMPT_VERSION_DIFFERS'
           print('PRIVATE_SCOPE_OK_PROMPT_UNCHANGED')
