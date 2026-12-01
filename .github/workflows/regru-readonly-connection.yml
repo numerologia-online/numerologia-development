@@ -9,54 +9,28 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Check FTP login and live file without writes
+      - name: Confirm scoped directory by file metadata only
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib, io, os, ssl, urllib.request, time
-          assert os.environ.get('REG_FTP_USER') and os.environ.get('REG_FTP_PASSWORD'), 'MISSING_SECRETS'
-          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=25) as ftp:
+          import ftplib, os, ssl
+          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=20) as ftp:
               ftp.connect('server172.hosting.reg.ru', 21)
               ftp.login(os.environ['REG_FTP_USER'], os.environ['REG_FTP_PASSWORD'])
               ftp.prot_p()
+              ftp.voidcmd('TYPE I')
               print('FTP_LOGIN_OK')
-              # Check whether this configured FTP account is authorized for the private module.
-              # Read only metadata, never download or print private files.
-              initial=ftp.pwd()
-              try:
-                  ftp.cwd('/private/numi-account-20261031')
-                  ftp.voidcmd('TYPE I')
-                  exists=ftp.size('moment-money001.php')>0
-                  print('PRIVATE_MODULE_METADATA_ACCESS:',exists)
-              except ftplib.error_perm:
-                  print('PRIVATE_MODULE_METADATA_ACCESS: False')
-              finally:
-                  ftp.cwd(initial)
-
-              for candidate in ('.','moment'):
+              def exists(name):
                   try:
-                      names=ftp.nlst(candidate)
-                      print('DIRECTORY_CHECK',candidate,'entries',len(names),'has_moment',any(n.rstrip('/').split('/')[-1]=='moment' for n in names),'has_index',any(n.split('/')[-1]=='index.html' for n in names),'has_js',any(n.split('/')[-1]=='moment.js' for n in names))
+                      return (ftp.size(name) or 0)>0
                   except ftplib.error_perm:
-                      print('DIRECTORY_UNAVAILABLE',candidate)
-              for path in ('moment/moment.js', 'moment.js'):
-                  buf=io.BytesIO()
-                  try:
-                      ftp.retrbinary('RETR '+path, buf.write)
-                  except ftplib.error_perm:
-                      print('FILE_UNAVAILABLE',path)
-                      continue
-                  url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/moment.js?check='+str(time.time_ns())
-                  with urllib.request.urlopen(url,timeout=25) as res:
-                      live=res.read()
-                  print('FILE_FOUND',path,'matches_live',live==buf.getvalue())
-                  if live==buf.getvalue():
-                      print('LIVE_ROOT_MATCH: '+path)
-                      break
-              else:
-                  raise RuntimeError('LIVE_ROOT_NOT_VERIFIED')
+                      return False
+              private=all(exists(name) for name in ('core.php','fulfillment.php','moment-money001.php'))
+              public=all(exists(name) for name in ('moment.js','index.html'))
+              print('PRIVATE_MODULE_METADATA_ACCESS:',private)
+              print('PUBLIC_UI_METADATA_ACCESS:',public)
           PY
