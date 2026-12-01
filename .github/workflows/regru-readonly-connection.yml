@@ -33,6 +33,8 @@ jobs:
               public=all(exists(name) for name in ('moment.js','index.html'))
               print('PRIVATE_MODULE_METADATA_ACCESS:',private)
               print('PUBLIC_UI_METADATA_ACCESS:',public)
+              missing=[n for n in ('core.php','fulfillment.php','moment-money001.php','store.php','moment-love-paid.php','wallet.php','wallet-real.php','subscriptions.php','moment-love-paid-questions.json','moment-love-sales-enabled','wallet-real-payment.php','moment-love001.php','intimacy-live-config.php') if not exists(n)]
+              print('MISSING_EXPECTED_FILES:',','.join(missing) or 'NONE')
           PY
 
 # Recheck directory access following hosting configuration update.
