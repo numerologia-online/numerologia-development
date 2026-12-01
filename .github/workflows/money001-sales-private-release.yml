@@ -181,3 +181,5 @@ jobs:
           print('MONEY001_SALES_LIVE')
           print('LOVE_SALES_UNCHANGED_PROMPT_UNCHANGED')
           PY
+
+# Run updated isolated purchase fixture before guarded release.
