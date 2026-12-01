@@ -286,14 +286,14 @@
       body.append(error,retry);
     }
   }
-  function toggleMoneyPilot(q,item,body,trigger){
-    if(!ownerMode)return;
-    const wasOpen=!body.hidden;
-    closeLovePanels();openLoveId=null;loveRequestVersion++;
-    if(wasOpen)return;
-    item.classList.add('is-open');trigger.setAttribute('aria-expanded','true');body.hidden=false;
-    if(body.childElementCount)return;
-    body.classList.add('moment-money-form');
+  let moneyForm=null;
+  function showMoneyEntry(){
+    if(!ownerMode||active!=='money'){
+      if(moneyForm)moneyForm.wrap.hidden=true;
+      return;
+    }
+    if(!moneyForm){
+      const wrap=elem('div','moment-pair-dates moment-money-form');
     function makeDateField(caption,initial=''){
       const input=elem('input','moment-money-date');input.type='text';input.inputMode='numeric';
       input.placeholder='ДД.ММ.ГГГГ';input.maxLength=10;input.autocomplete='off';input.spellcheck=false;
@@ -345,19 +345,42 @@
     const dateField=makeDateField('Дата события');
     const date=dateField.input;dateField.label.hidden=true;
     let period='now';
+      const invalidate=()=>{
+        loveRequestVersion++;closeLovePanels();
+        list.querySelectorAll('.moment-inline-answer').forEach(card=>card.replaceChildren());
+      };
+      const choosePeriod=value=>{
+        period=value;current.setAttribute('aria-pressed',String(value==='now'));event.setAttribute('aria-pressed',String(value==='date'));
+        dateField.label.hidden=value!=='date';invalidate();
+      };
+      current.addEventListener('click',()=>choosePeriod('now'));event.addEventListener('click',()=>choosePeriod('date'));
+      birth.addEventListener('input',invalidate);date.addEventListener('input',invalidate);
+      wrap.append(label,modeTitle,modes,dateField.label,elem('div','moment-money-caption','Выберите вопрос ниже.'));
+      pairWrap.after(wrap);
+      moneyForm={wrap,birth,date,current,event,getPeriod:()=>period};
+      choosePeriod('now');
+    }
+    moneyForm.wrap.hidden=false;
+  }
+  function toggleMoneyPilot(q,item,body,trigger){
+    if(!ownerMode||!moneyForm)return;
+    const {birth,date,current,event}=moneyForm;
+    const period=moneyForm.getPeriod();
+    if(!validDate(birth.value)){birth.focus();return;}
+    if(period==='date'&&!validDate(date.value)){date.focus();return;}
+    const wasOpen=!body.hidden;
+    closeLovePanels();openLoveId=null;loveRequestVersion++;
+    if(wasOpen)return;
+    item.classList.add('is-open');trigger.setAttribute('aria-expanded','true');body.hidden=false;
+    body.replaceChildren();
+    body.classList.add('moment-money-form');
+    const requestVersion=loveRequestVersion;
     const result=elem('div','');
     const note=elem('p','moment-answer-loading','Только для владельца');
     note.setAttribute('role','status');
     const submit=elem('button','moment-answer-retry','Получить ответ');submit.type='button';
-    const choosePeriod=value=>{
-      period=value;current.setAttribute('aria-pressed',String(value==='now'));event.setAttribute('aria-pressed',String(value==='date'));
-      dateField.label.hidden=value!=='date';result.replaceChildren();
-    };
-    current.addEventListener('click',()=>choosePeriod('now'));event.addEventListener('click',()=>choosePeriod('date'));choosePeriod('now');
-    birth.addEventListener('input',()=>result.replaceChildren());
-    date.addEventListener('change',()=>result.replaceChildren());
     submit.addEventListener('click',async()=>{
-      if(!ownerMode||submit.disabled)return;
+      if(!ownerMode||submit.disabled||requestVersion!==loveRequestVersion)return;
       if(!validDate(birth.value)){note.textContent='Введи корректную дату рождения.';birth.focus();return;}
       if(period==='date'&&!validDate(date.value)){note.textContent='Введи корректную дату события.';date.focus();return;}
       const birthValue=isoDate(birth.value),purchaseDate=period==='date'?isoDate(date.value):null;
@@ -366,6 +389,7 @@
       try{
         const response=await fetch('./money-owner.php',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({question_id:q.id,birth_date:birthValue,purchase_date:purchaseDate})});
         const data=await response.json();
+        if(requestVersion!==loveRequestVersion||!body.isConnected)return;
         if(!response.ok||data?.ok!==true||data.question_id!==q.id||typeof data.answer!=='string'||!data.answer.trim()){
           note.textContent=data?.error==='ENGINE_NOT_READY'?'Серверный расчёт пока не установлен.':data?.error==='INVALID_DATE'?'Проверь дату рождения и дату покупки.':data?.error==='OWNER_LOGIN_REQUIRED'?'Войди в аккаунт владельца.':'Не удалось получить ответ. Попробуй ещё раз.';
           return;
@@ -374,13 +398,14 @@
       }catch(_){note.textContent='Не удалось получить ответ. Попробуй ещё раз.';}
       finally{submit.disabled=false;birth.disabled=false;date.disabled=false;current.disabled=false;event.disabled=false;}
     });
-    body.append(modeTitle,modes,label,dateField.label,submit,note,result);
+    body.append(submit,note,result);
     submit.disabled=true;
     note.textContent='Проверяю готовность расчёта…';
     const readiness=async()=>{
       try{
         const response=await fetch('./money-owner.php',{credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});
         const data=await response.json();
+        if(requestVersion!==loveRequestVersion||!body.isConnected)return;
         if(response.ok&&data?.owner===true&&data?.ready===true){
           note.textContent='Тест владельца. Расчёт готов.';submit.disabled=false;return;
         }
@@ -396,6 +421,7 @@
     const found=filtered(),cat=catalog.categories.find(c=>c.id===active);
     resultsTitle.textContent=cat?cat.title:"Все вопросы";
     showPairEntry();
+    showMoneyEntry();
     resultsMsg.textContent=found.length?found.length+" вопросов":"Вопросов не найдено";
     showAll.hidden=true;
     clear.hidden=!search.value;
