@@ -23,7 +23,7 @@ jobs:
           import ftplib, io, os, ssl, hashlib, subprocess, tempfile
           from pathlib import Path
           target='moment-money001.php'
-          expected='2399a0d8926fe51478b4c31a97b6b9a8def1a8b7'
+          expected='166a5bb2287daeb8d65be8d6330ea987f5028f60'
           def connect():
               ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
               ftp.connect('server172.hosting.reg.ru',21)
@@ -47,12 +47,13 @@ jobs:
           assert old.count(opening)==1 and old.count(marker)==1,'UNEXPECTED_PROMPT_STRUCTURE'
           prefix,tail=old.split(opening,1)
           prompt,suffix=tail.split(marker,1)
-          previous="Ответь сразу по существу, на «ты», живым, ясным и профессиональным языком. При выбранной будущей дате говори о выбранном периоде, а не о сегодняшнем дне. В ответе не раскрывай внутреннюю методику, числа, энергии, матрицу, личные циклы и названия расчётных показателей. Не выдумывай обстоятельства жизни человека. Ориентир — два или три коротких абзаца, около 650–1000 знаков, без повторов и длинных тире. Сохрани свободу формулировок и естественную речь.".encode('utf-8')
-          replacement="Ответь сразу по существу. Общайся с человеком на «ты», тепло, открыто, с искренней заботой и вниманием. Представь, что перед тобой человек, которому ты действительно хочешь помочь принять правильное для него решение.\n\nГовори простым, живым, понятным языком. Будь мудрым, внимательным и человечным собеседником. Где необходимо, поддержи, предупреди, объясни, убереги от необдуманного решения. Где уместно, помоги человеку порадоваться своим желаниям и возможностям.\n\nДавай полезные практические советы, естественно вплетая их в разговор. Сохраняй глубину анализа, индивидуальность и свободу формулировок.\n\nПри выбранной будущей дате говори о выбранном периоде, а не о сегодняшнем дне. В ответе не раскрывай внутреннюю методику, числа, энергии, матрицу, личные циклы и названия расчётных показателей. Не выдумывай обстоятельства жизни человека. Ориентир: два или три коротких абзаца, около 650–1000 знаков, без повторов и длинных тире.".encode('utf-8')
+          previous="Ответь сразу по существу.".encode('utf-8')
+          replacement="Ответь сразу по существу. Начинай сразу с ответа на вопрос, без приветствий, представлений и рассказов о том, как ты проводила анализ.".encode('utf-8')
           assert prompt.count(previous)==1,'LIVE_GUIDANCE_DIFFERS'
           revised=prompt.replace(previous,replacement,1)
           new=prefix+opening+revised+marker+suffix
           assert new!=old,'NO_CHANGE'
+          assert blob(new)=='e8d4ee1063f0064131bd619e4301952b611ddb70','UNEXPECTED_EDIT'
           with tempfile.TemporaryDirectory() as d:
               p=Path(d)/target
               p.write_bytes(new)
@@ -68,6 +69,6 @@ jobs:
               ftp.rename(stage,target)
           with connect() as ftp:
               assert read(ftp,target)==new,'READBACK_MISMATCH'
-          print('WARM_TONE_PUBLISHED')
+          print('NO_GREETING_PUBLISHED')
           print('CALCULATIONS_UNCHANGED')
           PY
