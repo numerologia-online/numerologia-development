@@ -30,12 +30,16 @@ jobs:
           import ftplib, io, os, ssl, time, urllib.request, urllib.error, json, subprocess, tempfile, difflib, re
           from pathlib import Path
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
-          old_ver=b'./moment.js?v=money001-owner-20261201'
-          new_ver=b'./moment.js?v=money001-ready-20261201'
+          old_ver=b'./moment.js?v=money001-ready-20261201'
+          new_ver=b'./moment.js?v=money001-dates-20261201'
+          css_ver=b'./moment.css?v=money001-dates-20261201'
           repo_js=Path('moment/moment.js').read_bytes()
           repo_api=Path('moment/money-owner.php').read_bytes()
-          baseline=subprocess.check_output(['git','show','237856ca96a50da87c8fc9701b2da6f354cc4ae3:moment/moment.js'])
-          base_api=subprocess.check_output(['git','show','237856ca96a50da87c8fc9701b2da6f354cc4ae3:moment/money-owner.php'])
+          css_marker=b'/* money001 owner date form */'
+          css_addition=Path('moment/moment.css').read_bytes().split(css_marker,1)[1]
+          css_addition=css_marker+css_addition
+          baseline=subprocess.check_output(['git','show','3cf0412a7a0df64992ff6d2df636688fdc9a305b:moment/moment.js'])
+          base_api=subprocess.check_output(['git','show','3cf0412a7a0df64992ff6d2df636688fdc9a305b:moment/money-owner.php'])
           delta=''.join(difflib.unified_diff(baseline.decode().splitlines(keepends=True),repo_js.decode().splitlines(keepends=True),fromfile='moment.js',tofile='moment.js')).encode()
           def http(name, payload=None):
               req=urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),data=payload,headers={'Cache-Control':'no-cache','Accept':'application/json' if name.endswith('.php') else '*/*','Content-Type':'application/json'})
@@ -64,10 +68,10 @@ jobs:
                   finally:
                       try: ftp.delete(stage)
                       except ftplib.error_perm: pass
-              before={p:optional(p) for p in ('moment.js','index.html','money-owner.php')}
-              for p in ('moment.js','index.html'):
+              before={p:optional(p) for p in ('moment.js','index.html','money-owner.php','moment.css')}
+              for p in ('moment.js','index.html','moment.css'):
                   assert before[p] is not None and http(p)==(200,before[p]),'LIVE_ROOT_MISMATCH'
-              assert before['money-owner.php'] in (base_api,repo_api),'API_VERSION_CHANGED'
+              assert before['money-owner.php']==repo_api==base_api,'API_VERSION_CHANGED'
               if before['moment.js']==repo_js: js=repo_js
               else:
                   with tempfile.TemporaryDirectory() as tmp:
@@ -81,7 +85,13 @@ jobs:
               if new_ver not in index:
                   index,count=re.subn(rb'(?<=src=")\./moment\.js(?:\?[^"\s]*)?(?=")',new_ver,index)
                   assert count==1,'UNEXPECTED_SCRIPT_TAG'
-              desired={'money-owner.php':repo_api,'moment.js':js,'index.html':index}
+              if css_ver not in index:
+                  index,count=re.subn(rb'(?<=href=")\./moment\.css(?:\?[^"\s]*)?(?=")',css_ver,index)
+                  assert count==1,'UNEXPECTED_CSS_TAG'
+              css=before['moment.css']
+              if css_marker not in css: css=css+b'\n'+css_addition
+              else: assert css.endswith(css_addition),'CSS_MARKER_ALREADY_EXISTS'
+              desired={'moment.css':css,'moment.js':js,'index.html':index}
               changed=[]
               try:
                   for p,data in desired.items():
@@ -90,14 +100,14 @@ jobs:
                       put(p,data)
                       changed.append(p)
                       assert read(p)==data,'FTP_READBACK_MISMATCH'
-                  for p in ('moment.js','index.html'):
+                  for p in ('moment.js','index.html','moment.css'):
                       assert http(p)==(200,desired[p]),'HTTP_READBACK_MISMATCH'
                   status,body=http('money-owner.php')
                   assert status==403 and json.loads(body).get('error')=='OWNER_LOGIN_REQUIRED','GUEST_GET_NOT_DENIED'
                   status,body=http('money-owner.php',b'{"question_id":"money-001","birth_date":"1990-01-01","purchase_date":null}')
                   assert status==403 and json.loads(body).get('error')=='OWNER_LOGIN_REQUIRED','GUEST_POST_NOT_DENIED'
                   status,body=http('')
-                  assert status==200 and new_ver in body,'LIVE_PAGE_VERSION_NOT_UPDATED'
+                  assert status==200 and new_ver in body and css_ver in body,'LIVE_PAGE_VERSION_NOT_UPDATED'
               except BaseException:
                   for p in reversed(changed):
                       assert optional(p)==desired[p],'CONCURRENT_CHANGE_ROLLBACK_STOPPED'
@@ -105,6 +115,6 @@ jobs:
                       else: put(p,before[p])
                       assert optional(p)==before[p],'ROLLBACK_FAILED'
                   raise
-          print('MONEY001_OWNER_READINESS_PUBLISHED_NO_MODEL_CALLS')
+          print('MONEY001_DATE_FORM_PUBLISHED_NO_MODEL_CALLS')
           print('GUEST_GET_POST_DENIED')
           PY
