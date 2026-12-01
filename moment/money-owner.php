@@ -20,7 +20,22 @@ try {
     if(!naTestOwner($account))moneyPilotReply(403,['ok'=>false,'error'=>'OWNER_LOGIN_REQUIRED']);
     $engine=dirname(__DIR__,3).'/private/numi-account-20261031/moment-money001.php';
     if($_SERVER['REQUEST_METHOD']==='GET'){
-        moneyPilotReply(200,['ok'=>true,'owner'=>true,'ready'=>is_file($engine)]);
+        // Readiness check for the signed-in owner only; never invoke the AI provider.
+        if(!is_file($engine)||!is_readable($engine))
+            moneyPilotReply(200,['ok'=>true,'owner'=>true,'ready'=>false,'stage'=>'engine']);
+        try {
+            require_once $engine;
+            if(!function_exists('momMoney001Data')||!function_exists('momMoney001Generate')||!function_exists('niCloudCall'))
+                throw new RuntimeException('ENGINE_FUNCTION_MISSING');
+            $today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+            $check=momMoney001Data('1990-04-15',$today);
+            if(!isset($check['личный_год_1_9'],$check['личный_месяц_1_9'],$check['показатели_матрицы_1_22']))
+                throw new RuntimeException('CALCULATION_INVALID');
+            moneyPilotReply(200,['ok'=>true,'owner'=>true,'ready'=>true,'stage'=>'calculation']);
+        } catch(Throwable $e) {
+            error_log('MONEY001_READINESS:'.get_class($e));
+            moneyPilotReply(200,['ok'=>true,'owner'=>true,'ready'=>false,'stage'=>'calculation']);
+        }
     }
     if($_SERVER['REQUEST_METHOD']!=='POST')moneyPilotReply(405,['ok'=>false,'error'=>'METHOD_NOT_ALLOWED']);
     if(!in_array((string)($_SERVER['HTTP_ORIGIN']??''),naAllowedOrigins(),true))
