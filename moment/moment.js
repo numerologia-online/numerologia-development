@@ -298,7 +298,11 @@
       const input=elem('input','moment-money-date');input.type='text';input.inputMode='numeric';
       input.placeholder='ДД.ММ.ГГГГ';input.maxLength=10;input.autocomplete='off';input.spellcheck=false;
       input.value=initial;
+      input.style.caretColor='#111';
+      input.style.userSelect='text';
+      input.style.webkitUserSelect='text';
       input.addEventListener('beforeinput',event=>{
+        if(event.defaultPrevented||!event.cancelable||event.isComposing)return;
         const pos=input.selectionStart;
         if(event.inputType!=='insertText'||!/^\d$/.test(event.data||'')||input.value.length!==10||pos===null||pos!==input.selectionEnd||pos>=10)return;
         let at=pos;if(input.value[at]==='.')at++;
