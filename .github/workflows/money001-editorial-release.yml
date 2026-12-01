@@ -1,0 +1,66 @@
+name: Money001 editorial-only release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money001-editorial-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: money001-editorial-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply generic editorial rules to existing module
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, hashlib, subprocess, tempfile
+          from pathlib import Path
+          target='moment-money001.php'
+          expected='035282b9539e588164e192f875ea415121504621'
+          def connect():
+              ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              ftp.connect('server172.hosting.reg.ru',21)
+              ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p()
+              return ftp
+          def read(ftp,name):
+              out=io.BytesIO()
+              ftp.retrbinary('RETR '+name,out.write)
+              return out.getvalue()
+          def blob(data):
+              return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          # Generic presentation constraints only, no proprietary inputs or calculations.
+          editorial="""\nОБЯЗАТЕЛЬНЫЙ ФОРМАТ ОТВЕТА. Весь анализ оставь внутри. Дай только вывод и конкретные советы обычным русским языком. Не упоминай нумерологию, матрицу, энергии, энергетику, арканы, вибрации, предназначение, личный год или месяц, девятилетний цикл, расчётные точки, формулы или номера энергий. Не заменяй их эзотерическими синонимами. Не объясняй методику. Проверь каждый абзац перед выдачей. Объём 650–1000 знаков, два или три коротких абзаца. Не обещай выгодной сделки; решение зависит от реальной необходимости, бюджета и условий покупки.\n"""
+          with connect() as ftp:
+              ftp.voidcmd('TYPE I')
+              assert all(ftp.size(n)>0 for n in ('core.php','fulfillment.php',target)),'WRONG_DIRECTORY'
+              old=read(ftp,target)
+          assert blob(old)==expected,'LIVE_VERSION_DIFFERS'
+          marker=b'\nPROMPT\n'
+          assert old.count(marker)==1,'UNEXPECTED_PROMPT_STRUCTURE'
+          new=old.replace(marker,editorial.encode('utf-8')+marker,1)
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)/target
+              p.write_bytes(new)
+              check=subprocess.run(['php','-l',str(p)],capture_output=True)
+              assert check.returncode==0,'PHP_SYNTAX_FAILED'
+          stage='.money001-editorial-stage.php'
+          with connect() as ftp:
+              assert read(ftp,target)==old,'CONCURRENT_CHANGE'
+              ftp.storbinary('STOR '+stage,io.BytesIO(new))
+          with connect() as ftp:
+              assert read(ftp,stage)==new,'STAGING_MISMATCH'
+              assert read(ftp,target)==old,'CONCURRENT_CHANGE'
+              ftp.rename(stage,target)
+          with connect() as ftp:
+              assert read(ftp,target)==new,'READBACK_MISMATCH'
+          print('EDITORIAL_RULES_PUBLISHED')
+          print('CALCULATIONS_UNCHANGED')
+          PY
