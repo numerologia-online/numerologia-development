@@ -1,0 +1,165 @@
+name: Release verified money001 sales privately
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money001-sales-private-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: money001-sales-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test existing private wallet in isolated database before enabling sale
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, pathlib, tempfile, subprocess, urllib.request, urllib.error, json, time, importlib.util, hashlib, re
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          marker='moment-money001-sales-enabled'
+          targets=('moment-love-paid.php','core.php','store.php','fulfillment.php')
+          deps=('wallet.php','wallet-real.php','subscriptions.php','moment-love-paid-questions.json','moment-love-sales-enabled','wallet-real-payment.php')
+          def http(name,data=None):
+              req=urllib.request.Request(origin+'/'+name+'?verify='+str(time.time_ns()),data=data,headers={'Cache-Control':'no-cache','Origin':origin,'Content-Type':'application/json'})
+              try: res=urllib.request.urlopen(req,timeout=20)
+              except urllib.error.HTTPError as ex: res=ex
+              with res: return res.status,res.read()
+          def sales():
+              code,body=http('moment/sales-status.php')
+              result=json.loads(body)
+              assert code==200 and result.get('ok') is True,'SALES_STATUS_INVALID'
+              return result
+          s=sales()
+          assert s.get('love') is True and s.get('money') is False,'UNEXPECTED_SALES_STATE'
+          code,index=http('moment/index.html')
+          assert code==200 and b'./moment.js?v=money001-sales-v1' in index,'PUBLIC_UI_NOT_READY'
+          code,js=http('moment/moment.js')
+          assert code==200 and b'toggleMoneySale' in js and b'status?.money===true' in js,'PUBLIC_UI_NOT_READY'
+          guest=http('moment/paid-save.php',b'{}')
+          assert guest[0] in (401,403),'GUEST_SAVE_NOT_DENIED'
+          guest_quote=http('api/numi-account.php',b'{"action":"wallet_quote","item":{"product_code":"moment_question","question_id":"money-001"}}')
+          assert guest_quote[0] in (401,403),'GUEST_QUOTE_NOT_DENIED'
+          def connect():
+              ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              ftp.connect('server172.hosting.reg.ru',21)
+              ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p();ftp.voidcmd('TYPE I')
+              return ftp
+          def read(ftp,name):
+              out=io.BytesIO();ftp.retrbinary('RETR '+name,out.write);return out.getvalue()
+          def exists(ftp,name):
+              try: return ftp.size(name) is not None
+              except ftplib.error_perm as e:
+                  if str(e).startswith('550'):return False
+                  raise
+          def put(ftp,name,data):
+              stage='.money001-sale-'+str(time.time_ns())+'.stage'
+              try:
+                  ftp.storbinary('STOR '+stage,io.BytesIO(data))
+                  assert read(ftp,stage)==data,'STAGING_MISMATCH'
+                  ftp.rename(stage,name)
+                  assert read(ftp,name)==data,'READBACK_MISMATCH'
+              finally:
+                  if exists(ftp,stage):ftp.delete(stage)
+          def blob(data):return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          with connect() as ftp:
+              assert all(exists(ftp,n) for n in targets+deps+('moment-money001.php','moment-love001.php','intimacy-live-config.php')),'PRIVATE_SCOPE_OR_DEPENDENCY_MISSING'
+              assert not exists(ftp,marker),'SALES_ALREADY_ENABLED'
+              before={n:read(ftp,n) for n in targets}
+              dependent={n:read(ftp,n) for n in deps}
+              engine=blob(read(ftp,'moment-money001.php'))
+              assert engine=='e8d4ee1063f0064131bd619e4301952b611ddb70','PROMPT_VERSION_DIFFERS'
+          print('PRIVATE_SCOPE_OK_PROMPT_UNCHANGED')
+          route=dependent['wallet-real-payment.php']
+          assert b'momPaidPurchase(' in route and b'momPaidReady(' in route,'WALLET_ROUTE_MISSING'
+          assert dependent['moment-love-sales-enabled'].strip()==b'love25-v1','LOVE_SALES_FLAG_CHANGED'
+          spec=importlib.util.spec_from_file_location('prepare','releases/money001-sales/prepare.py')
+          mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+          desired={}
+          for n,raw in before.items():
+              s=raw.decode('utf-8')
+              for old,new in mod.OPS['private/'+n]:
+                  assert s.count(old)==1,'UNEXPECTED_SOURCE_VERSION_'+n
+                  s=s.replace(old,new,1)
+              desired[n]=s.encode('utf-8')
+          # All tests use a fresh, runner-local DB. Never copy provider config or real records.
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d)
+              for n,raw in {**desired,**dependent}.items():(root/n).write_bytes(raw)
+              for n in ('moment-money001.php','moment-love001.php','intimacy-live-config.php'):(root/n).write_text('<?php\n',encoding='utf-8')
+              for n in targets:
+                  assert subprocess.run(['php','-l',str(root/n)],capture_output=True).returncode==0,'PHP_SYNTAX_FAILED_'+n
+              print('PRIVATE_PATCH_SYNTAX_OK')
+              r=subprocess.run(['php','releases/money001-sales/check.php',str(root)],capture_output=True,text=True)
+              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS')
+              for line in r.stdout.splitlines():
+                  if line in allowed or re.fullmatch(r'FIXTURE_ERROR: [A-Za-z0-9_]+ (?:[A-Z_0-9]+|at line [0-9]+)',line):print(line)
+              if r.returncode:
+                  print('FIXTURE_EXIT_CODE',r.returncode)
+                  for line in r.stderr.splitlines():
+                      m=re.search(r'(?:Call to undefined function ([A-Za-z0-9_]+)|Cannot redeclare ([A-Za-z0-9_]+)|Failed opening required|could not find driver)',line)
+                      if m:print('FIXTURE_DEPENDENCY',m.group(0))
+                  raise SystemExit(1)
+              assert all(a in r.stdout.splitlines() for a in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
+          print('ISOLATED_WALLET_TESTS_PASSED')
+          # Back up only the four files within the existing non-public directory.
+          # Recheck original bytes before replacing; do not overwrite concurrent changes.
+          changed=[];enabled=False
+          backup='.money001-sales-backup-'+str(time.time_ns())
+          with connect() as ftp:
+              assert not exists(ftp,marker),'CONCURRENT_SALES_CHANGE'
+              assert all(read(ftp,n)==raw for n,raw in before.items()),'CONCURRENT_PRIVATE_CHANGE'
+              assert all(read(ftp,n)==raw for n,raw in dependent.items()),'CONCURRENT_DEPENDENCY_CHANGE'
+              assert blob(read(ftp,'moment-money001.php'))==engine,'CONCURRENT_PROMPT_CHANGE'
+              ftp.mkd(backup)
+              for n,raw in before.items():
+                  ftp.storbinary('STOR '+backup+'/'+n,io.BytesIO(raw))
+                  assert read(ftp,backup+'/'+n)==raw,'BACKUP_FAILED'
+              try:
+                  for n in targets:
+                      assert read(ftp,n)==before[n],'CONCURRENT_CHANGE'
+                      changed.append(n)
+                      put(ftp,n,desired[n])
+                  assert sales().get('love') is True and sales().get('money') is False,'LOVE_OR_GATE_REGRESSION'
+                  assert blob(read(ftp,'moment-money001.php'))==engine,'PROMPT_CHANGED'
+                  # Enable only after actual server files match the tested versions.
+                  enabled=True
+                  put(ftp,marker,b'money001-v1')
+                  final=sales()
+                  assert final.get('love') is True and final.get('money') is True,'SALES_ACTIVATION_FAILED'
+                  assert http('moment/paid-save.php',b'{}')[0]==guest[0],'GUEST_ACCESS_CHANGED'
+                  assert http('api/numi-account.php',b'{"action":"wallet_quote","item":{"product_code":"moment_question","question_id":"money-001"}}')[0]==guest_quote[0],'GUEST_QUOTE_CHANGED'
+              except BaseException:
+                  if enabled and exists(ftp,marker) and read(ftp,marker)==b'money001-v1':ftp.delete(marker)
+                  for n in reversed(changed):
+                      current=read(ftp,n)
+                      if current==before[n]:continue
+                      assert current==desired[n],'CONCURRENT_CHANGE_ROLLBACK_STOPPED'
+                      put(ftp,n,before[n])
+                  print('SALES_DISABLED_ROLLBACK_COMPLETE')
+                  raise
+          print('MONEY001_SALES_LIVE')
+          print('LOVE_SALES_UNCHANGED_PROMPT_UNCHANGED')
+          PY
