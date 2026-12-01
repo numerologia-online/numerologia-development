@@ -21,7 +21,12 @@ require_once $dir.'/moment-love-paid.php';
 require_once $dir.'/fulfillment.php';
 function moneyCheck(bool $ok,string $label): void {if(!$ok)throw new RuntimeException($label);}
 function moneyReject(callable $fn,string $expected):void {
-    try{$fn();}catch(Throwable $e){moneyCheck(str_contains($e->getMessage(),$expected),'UNEXPECTED_REJECTION');return;}
+    try{$fn();}catch(Throwable $e){
+        $actual=$e->getMessage();
+        $safe=preg_match('/^[A-Z][A-Z_0-9]{2,100}$/D',$actual)?$actual:get_class($e);
+        moneyCheck(str_contains($actual,$expected),'EXPECTED_'.$expected.'_GOT_'.$safe);
+        return;
+    }
     throw new RuntimeException('EXPECTED_REJECTION_MISSING');
 }
 $dsn='mysql:host=127.0.0.1;port=3306;dbname=numi_money_fixture;charset=utf8mb4';
@@ -60,6 +65,7 @@ moneyCheck($cart['fulfillment_ready']&&$cart['total_kopeks']===4900,'CART_NOT_RE
 $love=['product_code'=>'moment_question','question_id'=>'love-001','birth_date'=>'1990-04-15','other_date'=>'1991-04-15','question_date'=>$today];
 moneyCheck(count(momPaidQuestions())===25&&naRealWalletQuote($db,$acc,$love,'momPaidReady')['ready'],'LOVE_REGRESSION');
 $balance=naRealWalletBalance($db,$a);$called=0;
+moneyCheck(naRealWalletBalance($db,$b)===0,'FOREIGN_WALLET_NOT_EMPTY');
 moneyReject(fn()=>momPaidPurchase($db,$acc,$config,$input,'money-fixture-failure-001',10000,static function()use(&$called){$called++;throw new RuntimeException('FIXTURE_FAILURE');}),'REAL_MATERIAL_NOT_READY');
 moneyCheck(naRealWalletBalance($db,$a)===$balance&&momPaidRead($resource)===null,'FAILURE_DEBITED_OR_CACHED');
 moneyReject(fn()=>momPaidPurchase($db,$foreign,$config,$input,'money-fixture-empty-0001',10000,static fn()=>throw new LogicException('MUST_NOT_GENERATE')),'REAL_INSUFFICIENT_BALANCE');
