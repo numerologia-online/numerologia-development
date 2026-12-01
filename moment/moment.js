@@ -293,27 +293,75 @@
     if(wasOpen)return;
     item.classList.add('is-open');trigger.setAttribute('aria-expanded','true');body.hidden=false;
     if(body.childElementCount)return;
-    const birth=elem('input','');birth.type='text';birth.inputMode='numeric';birth.placeholder='ДД.ММ.ГГГГ';birth.maxLength=10;
-    birth.setAttribute('aria-label','Ваша дата рождения');
-    birth.value=validDate(pairSelf.value)?pairSelf.value:'';
-    birth.addEventListener('input',()=>{birth.value=formatDate(birth.value);});
-    const label=elem('label','','Ваша дата рождения');label.append(birth);
-    const period=elem('select','');period.setAttribute('aria-label','Период покупки');
-    period.append(new Option('Текущий период','now'),new Option('Конкретная дата покупки','date'));
-    const date=elem('input','');date.type='date';date.hidden=true;date.setAttribute('aria-label','Дата покупки');
+    body.classList.add('moment-money-form');
+    function makeDateField(caption,initial=''){
+      const input=elem('input','moment-money-date');input.type='text';input.inputMode='numeric';
+      input.placeholder='ДД.ММ.ГГГГ';input.maxLength=10;input.autocomplete='off';input.spellcheck=false;
+      input.value=initial;
+      input.addEventListener('beforeinput',event=>{
+        const pos=input.selectionStart;
+        if(event.inputType!=='insertText'||!/^\d$/.test(event.data||'')||input.value.length!==10||pos===null||pos!==input.selectionEnd||pos>=10)return;
+        let at=pos;if(input.value[at]==='.')at++;
+        if(at>=10)return;
+        event.preventDefault();
+        input.setRangeText(event.data,at,at+1,'end');
+        const next=input.value[at+1]==='.'?at+2:at+1;
+        input.setSelectionRange(next,next);
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      input.addEventListener('input',()=>{
+        const raw=input.value,pos=input.selectionStart??raw.length;
+        const digits=raw.slice(0,pos).replace(/\D/g,'').length;
+        const formatted=formatDate(raw);
+        if(raw===formatted)return;
+        input.value=formatted;
+        let at=0,seen=0;
+        while(at<formatted.length&&seen<digits){if(/\d/.test(formatted[at]))seen++;at++;}
+        if(formatted[at]==='.')at++;
+        input.setSelectionRange(at,at);
+      });
+      const keepVisible=()=>{
+        if(document.activeElement!==input)return;
+        const viewport=window.visualViewport;
+        const top=viewport?.offsetTop??0,bottom=top+(viewport?.height??window.innerHeight);
+        const bounds=input.getBoundingClientRect();
+        if(bounds.bottom>bottom-24||bounds.top<top+12)input.scrollIntoView({block:'center',behavior:'instant'});
+      };
+      input.addEventListener('focus',()=>{
+        window.visualViewport?.addEventListener('resize',keepVisible);
+        setTimeout(keepVisible,350);
+      });
+      input.addEventListener('blur',()=>window.visualViewport?.removeEventListener('resize',keepVisible));
+      const label=elem('label','moment-money-field',caption);label.append(input);
+      return {input,label};
+    }
+    const birthField=makeDateField('Ваша дата рождения',validDate(pairSelf.value)?pairSelf.value:'');
+    const birth=birthField.input,label=birthField.label;
+    const modeTitle=elem('div','moment-money-caption','На какой период сделать расчёт?');
+    const modes=elem('div','moment-money-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Период расчёта');
+    const current=elem('button','moment-money-mode','Текущий период');
+    const event=elem('button','moment-money-mode','Дата события');
+    current.type=event.type='button';modes.append(current,event);
+    const dateField=makeDateField('Дата события');
+    const date=dateField.input;dateField.label.hidden=true;
+    let period='now';
     const result=elem('div','');
     const note=elem('p','moment-answer-loading','Только для владельца');
     note.setAttribute('role','status');
     const submit=elem('button','moment-answer-retry','Получить ответ');submit.type='button';
-    period.addEventListener('change',()=>{date.hidden=period.value!=='date';result.replaceChildren();});
+    const choosePeriod=value=>{
+      period=value;current.setAttribute('aria-pressed',String(value==='now'));event.setAttribute('aria-pressed',String(value==='date'));
+      dateField.label.hidden=value!=='date';result.replaceChildren();
+    };
+    current.addEventListener('click',()=>choosePeriod('now'));event.addEventListener('click',()=>choosePeriod('date'));choosePeriod('now');
     birth.addEventListener('input',()=>result.replaceChildren());
     date.addEventListener('change',()=>result.replaceChildren());
     submit.addEventListener('click',async()=>{
       if(!ownerMode||submit.disabled)return;
       if(!validDate(birth.value)){note.textContent='Введи корректную дату рождения.';birth.focus();return;}
-      if(period.value==='date'&&!date.value){note.textContent='Выбери дату покупки.';date.focus();return;}
-      const birthValue=isoDate(birth.value),purchaseDate=period.value==='date'?date.value:null;
-      submit.disabled=true;birth.disabled=true;date.disabled=true;period.disabled=true;
+      if(period==='date'&&!validDate(date.value)){note.textContent='Введи корректную дату события.';date.focus();return;}
+      const birthValue=isoDate(birth.value),purchaseDate=period==='date'?isoDate(date.value):null;
+      submit.disabled=true;birth.disabled=true;date.disabled=true;current.disabled=true;event.disabled=true;
       note.textContent='Идёт расчёт и подготовка ответа…';result.replaceChildren();
       try{
         const response=await fetch('./money-owner.php',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({question_id:q.id,birth_date:birthValue,purchase_date:purchaseDate})});
@@ -324,9 +372,9 @@
         }
         note.textContent='Тест владельца';result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));
       }catch(_){note.textContent='Не удалось получить ответ. Попробуй ещё раз.';}
-      finally{submit.disabled=false;birth.disabled=false;date.disabled=false;period.disabled=false;}
+      finally{submit.disabled=false;birth.disabled=false;date.disabled=false;current.disabled=false;event.disabled=false;}
     });
-    body.append(label,period,date,submit,note,result);
+    body.append(modeTitle,modes,label,dateField.label,submit,note,result);
     submit.disabled=true;
     note.textContent='Проверяю готовность расчёта…';
     const readiness=async()=>{
