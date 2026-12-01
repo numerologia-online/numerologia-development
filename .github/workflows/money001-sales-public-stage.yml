@@ -1,0 +1,95 @@
+name: Stage money001 public interface without enabling sales
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money001-sales-public-stage.yml'
+permissions:
+  contents: read
+concurrency:
+  group: moment-ui-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and publish public interface with sales disabled
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, pathlib, tempfile, urllib.request, urllib.error, json, time, importlib.util
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          names=('moment.css','moment.js','paid-save.php','sales-status.php','index.html')
+          static=('moment.css','moment.js','index.html')
+          def http(name,data=None):
+              req=urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),data=data,headers={'Cache-Control':'no-cache','Content-Type':'application/json'})
+              try: res=urllib.request.urlopen(req,timeout=20)
+              except urllib.error.HTTPError as ex: res=ex
+              with res: return res.status,res.read()
+          def sales():
+              code,body=http('sales-status.php')
+              result=json.loads(body)
+              assert code==200 and result.get('ok') is True,'SALES_STATUS_INVALID'
+              return result
+          original_status=sales()
+          assert original_status.get('love') is True and original_status.get('money') is not True,'UNEXPECTED_SALES_STATE'
+          guest=http('paid-save.php',b'{}')
+          assert guest[0] in (401,403),'UNEXPECTED_GUEST_STATUS'
+          spec=importlib.util.spec_from_file_location('prepare','releases/money001-sales/prepare.py')
+          mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+          mod.OPS={k:v for k,v in mod.OPS.items() if k.startswith('web/')}
+          # Preserve Love sales even when the new private adapter has not been installed.
+          steps=mod.OPS['web/sales-status.php']
+          mod.OPS['web/sales-status.php']=[[a,b.replace('&&momMoneyPaidEnabled()','&&function_exists("momMoneyPaidEnabled")&&momMoneyPaidEnabled()')] for a,b in steps]
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as ftp:
+              ftp.connect('server172.hosting.reg.ru',21)
+              ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p();ftp.voidcmd('TYPE I')
+              def read(name):
+                  buf=io.BytesIO();ftp.retrbinary('RETR '+name,buf.write);return buf.getvalue()
+              def put(name,data):
+                  stage='.money001-stage-'+str(time.time_ns())+pathlib.Path(name).suffix
+                  try:
+                      ftp.storbinary('STOR '+stage,io.BytesIO(data))
+                      assert read(stage)==data,'STAGING_MISMATCH'
+                      ftp.rename(stage,name)
+                  finally:
+                      try: ftp.delete(stage)
+                      except ftplib.error_perm: pass
+              before={name:read(name) for name in names}
+              for name in static:
+                  assert http(name)==(200,before[name]),'LIVE_ROOT_MISMATCH'
+              with tempfile.TemporaryDirectory() as d:
+                  root=pathlib.Path(d)
+                  for name,data in before.items(): (root/name).write_bytes(data)
+                  mod.prepare(root,root)
+                  desired={name:(root/name).read_bytes() for name in names}
+              assert b'function_exists("momMoneyPaidEnabled")' in desired['sales-status.php'],'COMPATIBILITY_GUARD_MISSING'
+              assert b'./moment.js?v=money001-sales-v1' in desired['index.html'],'VERSION_MISSING'
+              changed=[]
+              try:
+                  for name in names:
+                      assert read(name)==before[name],'CONCURRENT_CHANGE'
+                      if before[name]!=desired[name]:
+                          put(name,desired[name]);changed.append(name)
+                          assert read(name)==desired[name],'FTP_READBACK_MISMATCH'
+                  for name in static:
+                      assert http(name)==(200,desired[name]),'HTTP_READBACK_MISMATCH'
+                  status=sales()
+                  assert status.get('love') is True and status.get('money') is False,'SALES_GATE_CHANGED'
+                  assert http('paid-save.php',b'{}')[0]==guest[0],'GUEST_ACCESS_CHANGED'
+              except BaseException:
+                  for name in reversed(changed):
+                      assert read(name)==desired[name],'CONCURRENT_CHANGE_ROLLBACK_STOPPED'
+                      put(name,before[name])
+                      assert read(name)==before[name],'ROLLBACK_FAILED'
+                  raise
+          print('PUBLIC_UI_PUBLISHED_MONEY_SALES_STILL_DISABLED')
+          print('LOVE_SALES_UNCHANGED_GUEST_SAVE_DENIED')
+          PY
