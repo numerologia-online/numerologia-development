@@ -327,6 +327,22 @@
       finally{submit.disabled=false;birth.disabled=false;date.disabled=false;period.disabled=false;}
     });
     body.append(label,period,date,submit,note,result);
+    submit.disabled=true;
+    note.textContent='Проверяю готовность расчёта…';
+    const readiness=async()=>{
+      try{
+        const response=await fetch('./money-owner.php',{credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});
+        const data=await response.json();
+        if(response.ok&&data?.owner===true&&data?.ready===true){
+          note.textContent='Тест владельца. Расчёт готов.';submit.disabled=false;return;
+        }
+        note.textContent=data?.stage==='engine'?'Серверный модуль не установлен.':data?.stage==='calculation'?'Расчёт пока не готов.':'Не удалось проверить доступ владельца.';
+      }catch(_){note.textContent='Не удалось проверить готовность расчёта.';}
+      const retry=elem('button','moment-answer-retry','Проверить готовность');retry.type='button';
+      retry.addEventListener('click',()=>{retry.remove();note.textContent='Проверяю готовность расчёта…';void readiness();});
+      note.after(retry);
+    };
+    void readiness();
   }
   function renderQuestions(){
     const found=filtered(),cat=catalog.categories.find(c=>c.id===active);
