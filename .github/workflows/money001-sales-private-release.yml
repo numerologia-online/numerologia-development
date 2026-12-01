@@ -115,7 +115,7 @@ jobs:
               r=subprocess.run(['php','releases/money001-sales/check.php',str(root)],capture_output=True,text=True)
               allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS')
               for line in r.stdout.splitlines():
-                  if line in allowed or re.fullmatch(r'FIXTURE_ERROR: [A-Za-z0-9_]+ (?:[A-Z_0-9]+|at line [0-9]+)',line):print(line)
+                  if line in allowed or re.fullmatch(r'FIXTURE_ERROR: [A-Za-z0-9_]+ [A-Za-z_0-9]+ in [A-Za-z0-9_.-]+:[0-9]+',line):print(line)
               if r.returncode:
                   print('FIXTURE_EXIT_CODE',r.returncode)
                   for line in r.stderr.splitlines():
