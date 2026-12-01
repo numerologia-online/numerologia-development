@@ -5,7 +5,14 @@ $dir=$argv[1];
 set_exception_handler(static function(Throwable $e):void{
     $message=$e->getMessage();
     // Log only machine-readable test failures and the exception class.
-    echo 'FIXTURE_ERROR: '.get_class($e).' '.(preg_match('/^[A-Z][A-Z_0-9]{2,100}$/D',$message)?$message:'at line '.$e->getLine())."\n";
+    $code=preg_match('/^[A-Z][A-Z_0-9]{2,100}$/D',$message)?$message:'UNCLASSIFIED';
+    if(preg_match('/^Call to undefined function ([A-Za-z_][A-Za-z_0-9]*)\\(\\)/',$message,$m))$code='UNDEFINED_FUNCTION_'.$m[1];
+    if(preg_match('/^Class "([A-Za-z_][A-Za-z_0-9]*)" not found/',$message,$m))$code='MISSING_CLASS_'.$m[1];
+    if(str_contains($message,'Failed opening required'))$code='MISSING_REQUIRED_FILE';
+    if(str_contains($message,'could not find driver'))$code='MISSING_PDO_DRIVER';
+    if(str_contains($message,'Cannot redeclare'))$code='DUPLICATE_FUNCTION';
+    if(str_contains($message,'SQLSTATE'))$code='FIXTURE_SQL_ERROR';
+    echo 'FIXTURE_ERROR: '.get_class($e).' '.$code.' in '.basename($e->getFile()).':'.$e->getLine()."\n";
     exit(1);
 });
 require_once $dir.'/core.php';
