@@ -26,6 +26,7 @@ jobs:
               for name in ('momMoney25Enabled','momMoneyQuestionEnabled','momMoney25PreviewReady'):
                   m=re.search(r'function\s+'+name+r'\s*\(.*?(?=\nfunction\s|\Z)',code,re.S)
                   if m:print('GATE_LITERALS',name,','.join(re.findall(r"'([A-Za-z0-9._-]{1,60})'",m.group())))
+                  if m and name=='momMoney25PreviewReady':print('GATE_PATH_BASENAMES',','.join(os.path.basename(x) for x in re.findall(r"'(/[^']+)'",m.group())))
                   if m and name=='momMoney25PreviewReady':print('GATE_STRUCTURE',re.sub(r"'[^']*'","'X'",m.group()).replace('\\n',' '))
               for name in re.findall(r"function\s+(mom[A-Za-z0-9_]+)\s*\(",code):
                   if 'Money' in name or 'Paid' in name:print('NAME',name)
