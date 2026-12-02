@@ -1,0 +1,97 @@
+name: Enable all money questions for owner in existing block
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-owner-existing-block.yml'
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Patch existing interface and preserve public sales
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib, io, os, ssl, time, subprocess, tempfile, pathlib, urllib.request, urllib.error, json
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as ftp:
+              ftp.connect('server172.hosting.reg.ru',21)
+              ftp.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              ftp.prot_p()
+              home=ftp.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO()
+                  ftp.retrbinary('RETR '+p,b.write)
+                  return b.getvalue()
+              def put(p,data):
+                  ftp.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data,'STAGE_MISMATCH'
+              expected=pathlib.Path('drafts/moment-money25-owner-prompts.php').read_bytes()
+              assert read(private+'moment-money25-owner-prompts.php')==expected,'OWNER_MODULE_CHANGED'
+              assert read(web+'money-owner-test.php')==pathlib.Path('drafts/money-owner-test.php').read_bytes(),'OWNER_API_CHANGED'
+              originals={n:read(web+n) for n in ('moment.js','index.html')}
+              js=originals['moment.js'].decode()
+              def replace_once(s,old,new):
+                  assert s.count(old)==1,'BASELINE_MISMATCH'
+                  return s.replace(old,new,1)
+              js=replace_once(js,"if((ownerMode||moneySales) && q.id==='money-001'){","if((ownerMode&&q.category==='money') || (moneySales&&q.id==='money-001')){")
+              js=replace_once(js,"if(moneySales)b.classList.add('moment-money-sale-question');","if(moneySales&&q.id==='money-001')b.classList.add('moment-money-sale-question');")
+              js=replace_once(js,"fetch('./money-owner.php',{method:'POST'","fetch(q.id==='money-001'?'./money-owner.php':'./money-owner-test.php',{method:'POST'")
+              js=replace_once(js,"question_id:q.id,birth_date:birthValue,purchase_date:purchaseDate","question_id:q.id,birth_date:birthValue,purchase_date:purchaseDate,event_date:purchaseDate")
+              js=replace_once(js,"fetch('./money-owner.php',{credentials:'same-origin'","fetch(q.id==='money-001'?'./money-owner.php':'./money-owner-test.php',{credentials:'same-origin'")
+              js=replace_once(js,"if(response.ok&&data?.owner===true&&data?.ready===true){","if(response.ok&&(q.id==='money-001'?(data?.owner===true&&data?.ready===true):(data?.ok===true&&Array.isArray(data?.questions)&&data.questions.some(x=>x.id===q.id)))){")
+              html=originals['index.html'].decode()
+              html=replace_once(html,'./moment.js?v=money001-sales-v1','./moment.js?v=money25-owner-v1')
+              desired={'moment.js':js.encode(),'index.html':html.encode()}
+              with tempfile.TemporaryDirectory() as t:
+                  p=pathlib.Path(t)/'moment.js'
+                  p.write_bytes(desired['moment.js'])
+                  subprocess.run(['node','--check',str(p)],check=True)
+              def fetch(name):
+                  try:
+                      with urllib.request.urlopen(origin+name,timeout=25) as r: return r.status,r.read()
+                  except urllib.error.HTTPError as e: return e.code,e.read()
+              before_status=fetch('sales-status.php')
+              assert before_status[0]==200,'SALES_STATUS_UNAVAILABLE'
+              status=json.loads(before_status[1])
+              assert status.get('love') is True,'LOVE_STATUS_NOT_READY'
+              guest=fetch('money-owner-test.php')
+              assert guest[0]==403 and json.loads(guest[1]).get('error')=='OWNER_LOGIN_REQUIRED','OWNER_GATE_UNVERIFIED'
+              backup=home+'/site-safeguard-backups/money25-inline-'+str(time.time_ns())
+              ftp.mkd(backup)
+              for n in originals:
+                  put(backup+'/'+n+'.bak',originals[n])
+                  put(backup+'/'+n+'.ready',desired[n])
+              changed=[]
+              try:
+                  for n in ('moment.js','index.html'):
+                      assert read(web+n)==originals[n],'CONCURRENT_CHANGE'
+                      ftp.rename(backup+'/'+n+'.ready',web+n)
+                      changed.append(n)
+                      assert read(web+n)==desired[n],'INSTALLED_MISMATCH'
+                  assert fetch('sales-status.php')==before_status,'SALES_STATUS_CHANGED'
+                  assert fetch('money-owner-test.php')[0]==403,'OWNER_GATE_CHANGED'
+              except BaseException:
+                  for n in reversed(changed):
+                      if read(web+n)==desired[n]:
+                          ftp.rename(backup+'/'+n+'.bak',web+n)
+                  raise
+              # Remove only the separate HTML page created during this task.
+              page=web+'money-owner-test.html'
+              assert read(page)==pathlib.Path('drafts/money-owner-test.html').read_bytes(),'SEPARATE_PAGE_CHANGED'
+              ftp.rename(page,backup+'/removed-separate-page.html')
+          print('OWNER_25_INLINE_READY_PUBLIC_SALES_PRESERVED_SEPARATE_PAGE_REMOVED')
+          PY
