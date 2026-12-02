@@ -61,6 +61,32 @@ jobs:
                       assert len(seen)<60,'TOO_MANY_DEPENDENCIES'
                       assert n in listing,'MISSING_SOURCE_'+n
                       files[n]=read(n);pending.append(files[n])
+              owner_api=io.BytesIO()
+              f.retrbinary('RETR www/xn--c1adkkdfjbp1a4l.online/moment/money-owner-test.php',owner_api.write)
+              api=owner_api.getvalue().decode()
+          # Build only temporary staged versions. Live files are not changed here.
+          mod=files['moment-money25.php'].decode()
+          start=mod.index('function momMoney25Messages(')
+          end=mod.index('function momMoney25Generate(',start)
+          replacement="""function momMoney25Messages(string $id,string $birth,?string $date,string $today): array {
+              require_once __DIR__.'/moment-money25-owner-prompts.php';
+              return momMoneyDraftMessages($id,$birth,$date,$today);
+          }
+          """
+          mod=mod[:start]+replacement+mod[end:]
+          oldcall="niCloudCall(momMoney25Messages($id,$birth,$date,$today),2800,'google/gemini-3-flash-preview','momLoveValidate')"
+          newcall="niCloudCall(momMoney25Messages($id,$birth,$date,$today),2800,'google/gemini-3-flash-preview','momMoneyBuyerValidate')"
+          assert mod.count(oldcall)==1,'GENERATOR_BASELINE'
+          mod=mod.replace(oldcall,newcall,1)
+          a=api.index('function moneyOwnerValidate(');b=api.index('\ntry {',a)
+          validator=api[a:b].replace('function moneyOwnerValidate(','function momMoneyBuyerValidate(',1)
+          assert validator.count('function momMoneyBuyerValidate(')==1,'VALIDATOR_BASELINE'
+          files['moment-money25.php']=(mod+'\n'+validator+'\n').encode()
+          paid=files['moment-love-paid.php'].decode()
+          old="\$answer=momMoney001Generate(\$p['self'],\$p['date']===\$today?null:\$p['date'],\$today);"
+          new="require_once __DIR__.'/moment-money25.php';\$answer=momMoney25Generate('money-001',\$p['self'],\$p['date']===\$today?null:\$p['date'],\$today);"
+          assert paid.count(old)==1,'FIRST_PURCHASE_BASELINE'
+          files['moment-love-paid.php']=paid.replace(old,new,1).encode()
           with tempfile.TemporaryDirectory() as d:
               root=pathlib.Path(d)/'fixture';root.mkdir()
               for n,data in files.items():(root/n).write_bytes(data)
@@ -82,9 +108,21 @@ jobs:
               fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-money25-sales-enabled'")
               fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'money25-v1')")
               fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "echo 'LOCAL_GATE '.(int)momMoney25PreviewReady().' '.(int)momMoney25Enabled().' '.(int)momMoneyQuestionEnabled('money-002').PHP_EOL; $quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); echo 'LOCAL_QUOTE '.(int)$quote['ready'].' '.$quote['price_kopeks'].PHP_EOL;",1)
+              alltest="""for($i=1;$i<=25;$i++){
+              $id=sprintf('money-%03d',$i);
+              $probe=array_replace($input,['question_id'=>$id]);
+              $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
+              moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
+              moneyCheck(momPaidParse($regular['resource_id'])!==null,'ALL_IDENTITIES');
+          }
+          echo "ALL_25_PRICE_AND_ID_OK\\n";
+          """
+              fixture=fixture.replace('unlink($marker);',alltest+'\\nunlink($marker);')
               p=root/'fixture.php';p.write_text(fixture)
+              for n in ('moment-money25.php','moment-love-paid.php'):
+                  subprocess.run(['php','-l',str(root/n)],check=True)
               r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
-              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS')
+              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK')
               for line in r.stdout.splitlines():
                   if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
               if r.returncode:
