@@ -44,7 +44,7 @@ def private_patches(paid, store, fulfillment):
 }
 function momMoney25Enabled(): bool {
     $path=__DIR__.'/moment-money25-sales-enabled';
-    return momMoney25PreviewReady()&&is_file($path)&&trim((string)file_get_contents($path))==='money25-v1';
+    return momMoneyPaidEnabled()&&momMoney25PreviewReady()&&is_file($path)&&trim((string)file_get_contents($path))==='money25-v1';
 }
 function momMoneyQuestionId(mixed $id): bool {
     return is_string($id)&&preg_match('/^""" + MONEY_ID + """$/D',$id)===1;
