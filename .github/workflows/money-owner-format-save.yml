@@ -1,0 +1,90 @@
+name: Improve money owner answers and save actions
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money-owner-format-save.yml'
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Patch money preview and owner save only
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,time,tempfile,pathlib,subprocess,re,json,urllib.request,urllib.error
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              paths={'moment.js':web+'moment.js','index.html':web+'index.html','owner-save.php':web+'owner-save.php','money-owner-test.php':web+'money-owner-test.php','moment-money25-owner-prompts.php':private+'moment-money25-owner-prompts.php'}
+              def read(p):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+p,b.write)
+                  return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data,'STAGING_MISMATCH'
+              before={n:read(p) for n,p in paths.items()}
+              def once(s,old,new,name):
+                  assert s.count(old)==1,'BASELINE_MISMATCH_'+name
+                  return s.replace(old,new,1)
+              prompt=before['moment-money25-owner-prompts.php'].decode()
+              prompt=once(prompt,'Два или три небольших абзаца, без заголовков, списков и длинных тире.','Ровно два содержательных абзаца, сохраняя глубину и подробность ответа. Без заголовков, списков, двоеточий и длинных тире. Используй точки, запятые и при необходимости короткое тире.','PROMPT')
+              api=before['money-owner-test.php'].decode()
+              api=once(api,"    return trim(str_replace(['—','–'],': ',$text));","    $text=preg_replace('/\\\\s*[:—–]\\\\s*/u',' - ',$text);\n    $parts=preg_split('/\\\\R\\\\s*\\\\R/u',trim($text));\n    if(count($parts)>2)$text=$parts[0].\"\\\\n\\\\n\".implode(' ',array_slice($parts,1));\n    return trim($text);",'API')
+              save=before['owner-save.php'].decode()
+              save=once(save,"($item['category']??null)==='love'","in_array(($item['category']??null),['love','money'],true)",'SAVE')
+              js=before['moment.js'].decode()
+              js=once(js,"(q.id==='money-001'?'\\nПериод: ':'\\nДата рождения мужчины: ')","(q.category==='money'?'\\nПериод: ':'\\nДата рождения мужчины: ')",'REPORT')
+              old="        note.textContent='Тест владельца';result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));"
+              new="        note.textContent='Тест владельца';\n        const formatted=data.answer.trim().replace(/\\\\s*[:—–]\\\\s*/g,' - ');\n        const paragraphs=formatted.split(/\\\\n\\\\s*\\\\n/);\n        const answer=paragraphs.length>2?paragraphs[0]+'\\\\n\\\\n'+paragraphs.slice(1).join(' '):formatted;\n        result.replaceChildren(elem('div','moment-answer-text',answer));\n        const periodLabel=period==='date'?date.value:'Текущий период';\n        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);"
+              js=once(js,old,new,'ACTIONS')
+              html=before['index.html'].decode()
+              html,n=re.subn(r'(?<=src=")\\./moment\\.js(?:\\?[^"\\s]*)?(?=")','./moment.js?v=money-save-format-v1',html)
+              assert n==1,'INDEX_BASELINE'
+              after={'moment.js':js.encode(),'index.html':html.encode(),'owner-save.php':save.encode(),'money-owner-test.php':api.encode(),'moment-money25-owner-prompts.php':prompt.encode()}
+              with tempfile.TemporaryDirectory() as t:
+                  for n in ('moment.js','owner-save.php','money-owner-test.php','moment-money25-owner-prompts.php'):
+                      p=pathlib.Path(t)/n;p.write_bytes(after[n])
+                      subprocess.run(['node','--check',str(p)] if n.endswith('.js') else ['php','-l',str(p)],check=True)
+              def http(name):
+                  try:
+                      with urllib.request.urlopen('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'+name,timeout=25) as r:return r.status,r.read()
+                  except urllib.error.HTTPError as e:return e.code,e.read()
+              status=http('sales-status.php')
+              assert status[0]==200 and json.loads(status[1]).get('love') is True,'SALES_STATUS_INVALID'
+              assert http('money-owner-test.php')[0]==403,'OWNER_GATE_INVALID'
+              backup=home+'/site-safeguard-backups/money-format-save-'+str(time.time_ns())
+              f.mkd(backup)
+              for n in paths:
+                  put(backup+'/'+n+'.bak',before[n])
+                  put(backup+'/'+n+'.ready',after[n])
+              changed=[]
+              try:
+                  for n in ('moment-money25-owner-prompts.php','money-owner-test.php','owner-save.php','moment.js','index.html'):
+                      assert read(paths[n])==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+n+'.ready',paths[n]);changed.append(n)
+                      assert read(paths[n])==after[n],'VERIFY_FAILED'
+                  assert http('sales-status.php')==status,'SALES_STATUS_CHANGED'
+                  assert http('money-owner-test.php')[0]==403,'OWNER_GATE_CHANGED'
+              except BaseException:
+                  for n in reversed(changed):
+                      if read(paths[n])==after[n]:f.rename(backup+'/'+n+'.bak',paths[n])
+                  raise
+          print('MONEY_OWNER_FORMAT_AND_SAVE_INSTALLED')
+          PY
