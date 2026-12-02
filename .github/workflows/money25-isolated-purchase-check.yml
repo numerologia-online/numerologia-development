@@ -83,8 +83,8 @@ jobs:
           assert validator.count('function momMoneyBuyerValidate(')==1,'VALIDATOR_BASELINE'
           files['moment-money25.php']=(mod+'\n'+validator+'\n').encode()
           paid=files['moment-love-paid.php'].decode()
-          old="\$answer=momMoney001Generate(\$p['self'],\$p['date']===\$today?null:\$p['date'],\$today);"
-          new="require_once __DIR__.'/moment-money25.php';\$answer=momMoney25Generate('money-001',\$p['self'],\$p['date']===\$today?null:\$p['date'],\$today);"
+          old="$answer=momMoney001Generate($p['self'],$p['date']===$today?null:$p['date'],$today);"
+          new="require_once __DIR__.'/moment-money25.php';$answer=momMoney25Generate('money-001',$p['self'],$p['date']===$today?null:$p['date'],$today);"
           assert paid.count(old)==1,'FIRST_PURCHASE_BASELINE'
           files['moment-love-paid.php']=paid.replace(old,new,1).encode()
           with tempfile.TemporaryDirectory() as d:
