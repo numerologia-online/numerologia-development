@@ -72,11 +72,12 @@ jobs:
               fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'money-026'])")
               fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-money25-sales-enabled'")
               fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'money25-v1')")
+              fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "echo 'LOCAL_GATE '.(int)momMoney25PreviewReady().' '.(int)momMoney25Enabled().' '.(int)momMoneyQuestionEnabled('money-002').PHP_EOL; $quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); echo 'LOCAL_QUOTE '.(int)$quote['ready'].' '.$quote['price_kopeks'].PHP_EOL;",1)
               p=root/'fixture.php';p.write_text(fixture)
               r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
               allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS')
               for line in r.stdout.splitlines():
-                  if line in allowed or line.startswith('FIXTURE_ERROR:'):print(line)
+                  if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
               if r.returncode:
                   print('FIXTURE_EXIT',r.returncode)
                   for line in r.stderr.splitlines():
