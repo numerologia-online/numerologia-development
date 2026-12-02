@@ -1,0 +1,238 @@
+name: Release verified money questions
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-approved-sales-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise copied purchase code without real customers or model calls
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,pathlib,tempfile,subprocess,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              base='private/numi-account-20261031/'
+              listing={n for n,_ in f.mlsd(base)}
+              def read(n):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+base+n,b.write)
+                  return b.getvalue()
+              files={}
+              names=('core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled')
+              for n in names:
+                  assert n in listing,'DEPENDENCY_MISSING_'+n
+                  files[n]=read(n)
+              pending=list(files.values());seen=set(files)
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m.group(1).decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<60,'TOO_MANY_DEPENDENCIES'
+                      assert n in listing,'MISSING_SOURCE_'+n
+                      files[n]=read(n);pending.append(files[n])
+              owner_api=io.BytesIO()
+              f.retrbinary('RETR www/xn--c1adkkdfjbp1a4l.online/moment/money-owner-test.php',owner_api.write)
+              api=owner_api.getvalue().decode()
+              original_private={n:files[n] for n in ('moment-money25.php','moment-love-paid.php','moment-money25-owner-prompts.php')}
+          # Build only temporary staged versions. Live files are not changed here.
+          mod=files['moment-money25.php'].decode()
+          start=mod.index('function momMoney25Messages(')
+          end=mod.index('function momMoney25Generate(',start)
+          replacement="""function momMoney25Messages(string $id,string $birth,?string $date,string $today): array {
+              require_once __DIR__.'/moment-money25-owner-prompts.php';
+              return momMoneyDraftMessages($id,$birth,$date,$today);
+          }
+          """
+          mod=mod[:start]+replacement+mod[end:]
+          oldcall="niCloudCall(momMoney25Messages($id,$birth,$date,$today),2800,'google/gemini-3-flash-preview','momLoveValidate')"
+          newcall="niCloudCall(momMoney25Messages($id,$birth,$date,$today),2800,'google/gemini-3-flash-preview','momMoneyBuyerValidate')"
+          assert mod.count(oldcall)==1,'GENERATOR_BASELINE'
+          mod=mod.replace(oldcall,newcall,1)
+          a=api.index('function moneyOwnerValidate(');b=api.index('\ntry {',a)
+          validator=api[a:b].replace('function moneyOwnerValidate(','function momMoneyBuyerValidate(',1)
+          assert validator.count('function momMoneyBuyerValidate(')==1,'VALIDATOR_BASELINE'
+          files['moment-money25.php']=(mod+'\n'+validator+'\n').encode()
+          paid=files['moment-love-paid.php'].decode()
+          old="$answer=momMoney001Generate($p['self'],$p['date']===$today?null:$p['date'],$today);"
+          new="require_once __DIR__.'/moment-money25.php';$answer=momMoney25Generate('money-001',$p['self'],$p['date']===$today?null:$p['date'],$today);"
+          assert paid.count(old)==1,'FIRST_PURCHASE_BASELINE'
+          files['moment-love-paid.php']=paid.replace(old,new,1).encode()
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d)/'fixture';root.mkdir()
+              for n,data in files.items():(root/n).write_bytes(data)
+              paid=files['moment-love-paid.php'].decode()
+              start=paid.index('function momMoney25PreviewReady(')
+              end=paid.index('function ',start+10)
+              gate=paid[start:end]
+              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",gate):
+                  dest=(root.parent/suffix.lstrip('/')).resolve()
+                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_text('{}')
+              (root/'intimacy-live-config.php').write_text('<?php return [];')
+              (root/'moment-money001-sales-enabled').write_text('money001-v1')
+              fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
+              fixture=fixture.replace('money-001','money-002')
+              fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
+              fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'money-026'])")
+              fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-money25-sales-enabled'")
+              fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'money25-v1')")
+              fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "echo 'LOCAL_GATE '.(int)momMoney25PreviewReady().' '.(int)momMoney25Enabled().' '.(int)momMoneyQuestionEnabled('money-002').PHP_EOL; $quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); echo 'LOCAL_QUOTE '.(int)$quote['ready'].' '.$quote['price_kopeks'].PHP_EOL;",1)
+              alltest="""for($i=1;$i<=25;$i++){
+              $id=sprintf('money-%03d',$i);
+              $probe=array_replace($input,['question_id'=>$id]);
+              $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
+              moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
+              moneyCheck(momPaidParse($regular['resource_id'])!==null,'ALL_IDENTITIES');
+          }
+          echo "ALL_25_PRICE_AND_ID_OK\n";
+          """
+              fixture=fixture.replace('unlink($marker);',alltest+chr(10)+'unlink($marker);')
+              p=root/'fixture.php';p.write_text(fixture)
+              for n in ('moment-money25.php','moment-love-paid.php'):
+                  subprocess.run(['php','-l',str(root/n)],check=True)
+              r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
+              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK')
+              for line in r.stdout.splitlines():
+                  if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
+              if r.returncode:
+                  print('FIXTURE_EXIT',r.returncode)
+                  for line in r.stderr.splitlines():
+                      m=re.search(r'(?:Call to undefined function [A-Za-z0-9_]+|Cannot redeclare [A-Za-z0-9_]+|Failed opening required|could not find driver)',line)
+                      if m:print('FIXTURE_DEPENDENCY',m.group())
+                  raise SystemExit(1)
+              assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
+          print('ISOLATED_MONEY25_PURCHASE_CHECK_OK')
+          import urllib.request,urllib.error,json
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          def http(name,method='GET'):
+              req=urllib.request.Request(origin+name+'?audit='+str(time.time_ns()),data=b'{}' if method=='POST' else None,headers={'Cache-Control':'no-cache','Content-Type':'application/json'},method=method)
+              try: resp=urllib.request.urlopen(req,timeout=25)
+              except urllib.error.HTTPError as e: resp=e
+              with resp:return resp.status,resp.read()
+          import time
+          initial_status_code,initial_status_body=http('sales-status.php')
+          initial_status=json.loads(initial_status_body)
+          assert initial_status_code==200 and initial_status.get('love') is True and initial_status.get('money') is True,'BASELINE_SALES_STATE'
+          assert initial_status.get('money25') is not True,'ALREADY_ENABLED'
+          guest_save=http('paid-save.php','POST')[0]
+          assert guest_save in (401,403),'GUEST_SAVE_NOT_DENIED'
+          guest_owner=http('money-owner-test.php')[0]
+          assert guest_owner==403,'OWNER_GATE'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              private=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              def readremote(p):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+p,b.write)
+                  return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert readremote(p)==data,'STAGE_MISMATCH'
+              def once(s,old,new,name):
+                  assert s.count(old)==1,'BASELINE_'+name
+                  return s.replace(old,new,1)
+              names=('moment.js','index.html','sales-status.php','paid-save.php')
+              beforeweb={n:readremote(web+n) for n in names}
+              assert readremote(web+'money-owner-test.php')==owner_api.getvalue(),'OWNER_API_CHANGED'
+              for n,data in original_private.items():
+                  assert readremote(private+n)==data,'PRIVATE_CONCURRENT_'+n
+              current_listing={n for n,_ in f.mlsd(private)}
+              assert 'moment-money25-sales-enabled' not in current_listing,'MONEY25_ALREADY_ENABLED'
+              js=beforeweb['moment.js'].decode()
+              js=once(js,'moneySales=false, salesChecked=false;','moneySales=false, money25Sales=false, salesChecked=false;','VAR')
+              js=once(js,"moneyTest?'25 вопросов для владельца':group.dataset.category==='money'&&moneySales?'1 вопрос доступен'","moneyTest?'25 вопросов для владельца':group.dataset.category==='money'&&money25Sales?'25 вопросов доступны':group.dataset.category==='money'&&moneySales?'1 вопрос доступен'",'LABEL')
+              js=once(js,"if(!moneySales||ownerMode||!moneyForm)return;","if(ownerMode||!moneyForm||!(q.id==='money-001'?moneySales:money25Sales))return;",'HANDLER')
+              js=once(js,"if((ownerMode&&q.category==='money') || (moneySales&&q.id==='money-001')){","if((ownerMode&&q.category==='money') || (moneySales&&q.id==='money-001') || (money25Sales&&q.category==='money')){",'VISIBILITY')
+              js=once(js,"if(moneySales&&q.id==='money-001')b.classList.add('moment-money-sale-question');","if((moneySales&&q.id==='money-001')||(money25Sales&&q.category==='money'))b.classList.add('moment-money-sale-question');",'STYLE')
+              js=once(js,"moneySales=response.ok&&status?.ok===true&&status?.money===true;","moneySales=response.ok&&status?.ok===true&&status?.money===true;\n      money25Sales=response.ok&&status?.ok===true&&status?.money25===true;",'STATUS')
+              js=once(js,"}catch(_){loveSales=false;moneySales=false;}","}catch(_){loveSales=false;moneySales=false;money25Sales=false;}",'STATUS_ERROR')
+              js=once(js,"(moneySales?'Деньги и доход: 1 вопрос доступен.':'')","(money25Sales?'Деньги и доход: 25 вопросов доступны.':moneySales?'Деньги и доход: 1 вопрос доступен.':'')",'NOTE')
+              js=once(js,"const slot=elem('div','moment-paid-purchase');body.append(slot);\n    const itemForSale={product_code:'moment_question',question_id:q.id,birth_date:isoDate(self),question_date:asOf};","const slot=elem('div','moment-paid-purchase');body.append(slot);\n    requestAnimationFrame(()=>{if(item.isConnected&&!body.hidden)trigger.scrollIntoView({block:'start',behavior:'instant'});});\n    const itemForSale={product_code:'moment_question',question_id:q.id,birth_date:isoDate(self),question_date:asOf};",'SALE_SCROLL')
+              status=beforeweb['sales-status.php'].decode()
+              status=once(status,"    naReply(200,['ok'=>true,'love'=>$live,'money'=>$money]);","    $money25=naRealWalletGate(naRealWalletConfig())&&function_exists('momMoney25Enabled')&&momMoney25Enabled();\n    naReply(200,['ok'=>true,'love'=>$live,'money'=>$money,'money25'=>$money25]);",'SALES_STATUS')
+              paid_save=beforeweb['paid-save.php'].decode()
+              paid_save=once(paid_save,"$p['id']==='money-001'","str_starts_with($p['id'],'money-')",'SAVE')
+              html=beforeweb['index.html'].decode()
+              html=once(html,'./moment.js?v=money-five-point-owner-v1','./moment.js?v=money25-sales-v1','INDEX')
+              afterweb={'moment.js':js.encode(),'index.html':html.encode(),'sales-status.php':status.encode(),'paid-save.php':paid_save.encode()}
+              with tempfile.TemporaryDirectory() as t:
+                  for n in ('moment.js','sales-status.php','paid-save.php'):
+                      p=pathlib.Path(t)/n;p.write_bytes(afterweb[n])
+                      subprocess.run(['node','--check',str(p)] if n.endswith('.js') else ['php','-l',str(p)],check=True)
+              backup=home+'/site-safeguard-backups/money25-approved-'+str(time.time_ns())
+              f.mkd(backup)
+              targets=[(private+'moment-money25.php',original_private['moment-money25.php'],files['moment-money25.php'],'private-money25'),(private+'moment-love-paid.php',original_private['moment-love-paid.php'],files['moment-love-paid.php'],'private-paid')]
+              targets.extend((web+n,beforeweb[n],afterweb[n],'web-'+n) for n in names)
+              for path,before,after,key in targets:
+                  put(backup+'/'+key+'.bak',before)
+                  put(backup+'/'+key+'.ready',after)
+              put(backup+'/money25-marker.ready',b'money25-v1')
+              changed=[]
+              enabled=False
+              try:
+                  for path,before,after,key in targets:
+                      assert readremote(path)==before,'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+key+'.ready',path)
+                      changed.append((path,before,after,key))
+                      assert readremote(path)==after,'VERIFY_FAILED'
+                  assert readremote(private+'moment-money25-owner-prompts.php')==original_private['moment-money25-owner-prompts.php'],'OWNER_PROMPT_CHANGED'
+                  assert http('paid-save.php','POST')[0]==guest_save,'GUEST_SAVE_CHANGED'
+                  assert http('money-owner-test.php')[0]==guest_owner,'OWNER_GATE_CHANGED'
+                  f.rename(backup+'/money25-marker.ready',private+'moment-money25-sales-enabled')
+                  enabled=True
+                  assert readremote(private+'moment-money25-sales-enabled').strip()==b'money25-v1','MARKER_VERIFY'
+                  code,body=http('sales-status.php')
+                  final=json.loads(body)
+                  assert code==200 and final.get('love') is True and final.get('money') is True and final.get('money25') is True,'FINAL_STATUS'
+              except BaseException:
+                  if enabled:
+                      try:
+                          if readremote(private+'moment-money25-sales-enabled').strip()==b'money25-v1':
+                              f.rename(private+'moment-money25-sales-enabled',backup+'/rolled-back-marker')
+                      except ftplib.error_perm:pass
+                  for path,before,after,key in reversed(changed):
+                      if readremote(path)==after:
+                          f.rename(backup+'/'+key+'.bak',path)
+                  print('RELEASE_ROLLBACK_ATTEMPTED')
+                  raise
+          print('ALL_MONEY25_SALES_ENABLED_SAFEGUARDS_OK')
+          PY
