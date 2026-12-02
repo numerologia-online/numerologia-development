@@ -30,6 +30,12 @@ jobs:
                   for word in ('momMoney25','money25','money-001','momMoneyDraft','momMoney001Generate','naRealWalletBuy','naRealWalletHasAccess','momPaidEnsure','momPaidEnabled','momMoneyPaidEnabled','is_file'):
                       if word in s:print('FUNCTION_REF',name,word)
               s=read('moment-money25.php')
+              for name in ('momMoney25Messages','momMoney25Generate','momMoney25Questions'):
+                  m=re.search(r'function\\s+'+name+r'\\s*\\(([^)]*)\\)',s)
+                  print('SIGNATURE',name,m.group(1) if m else 'MISSING')
+              code=read('moment-love-paid.php')
+              for line in code.splitlines():
+                  if 'momMoney25Generate(' in line:print('GENERATION_CALL',line.strip())
               for word in ('rightSpoke','moneyPoint','момент','личный_год','momMoney001Data','momMoneyDraftMessages','data/year/','moneyBlock','moneyFlow','earning'):
                   print('EXISTING_25_INPUT',word,word in s)
               s=read('moment-money25-owner-prompts.php')
