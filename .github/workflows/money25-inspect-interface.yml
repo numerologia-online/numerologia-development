@@ -28,7 +28,7 @@ jobs:
                   s=b.getvalue().decode('utf-8')
                   print('BEGIN_PUBLIC_FILE',file)
                   for i,line in enumerate(s.splitlines(),1):
-                      if file=='moment.js' and any(x in line for x in ('toggleMoney','money-001','moneyForm','ownerMode','owner-ai','money-owner','moment-money')): print(i,line[:600])
+                      if file=='moment.js' and 390<=i<=490: print(i,line[:600])
                       if file=='index.html' and ('moment.js' in line or 'moment.css' in line): print(i,line[:600])
                   print('END_PUBLIC_FILE')
           PY
