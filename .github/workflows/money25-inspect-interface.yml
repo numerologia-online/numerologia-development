@@ -1,0 +1,34 @@
+name: Inspect owner money interface
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-inspect-interface.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read public interface only
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,io,os,ssl
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              base='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              for file in ('moment.js','index.html'):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+base+file,b.write)
+                  s=b.getvalue().decode('utf-8')
+                  print('BEGIN_PUBLIC_FILE',file)
+                  for i,line in enumerate(s.splitlines(),1):
+                      if file=='moment.js' and any(x in line for x in ('toggleMoney','money-001','moneyForm','ownerMode','owner-ai','money-owner','moment-money')): print(i,line[:600])
+                      if file=='index.html' and ('moment.js' in line or 'moment.css' in line): print(i,line[:600])
+                  print('END_PUBLIC_FILE')
+          PY
