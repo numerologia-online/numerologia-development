@@ -25,7 +25,7 @@ jobs:
               code=read('moment-love-paid.php')
               for name in ('momMoney25Enabled','momMoneyQuestionEnabled'):
                   m=re.search(r'function\\s+'+name+r'\\s*\\(.*?(?=\\nfunction\\s|\\Z)',code,re.S)
-                  if m:print('GATE_LITERALS',name,','.join(re.findall(r\"'([A-Za-z0-9._-]{1,60})'\",m.group())))
+                  if m:print('GATE_LITERALS',name,','.join(re.findall(r"'([A-Za-z0-9._-]{1,60})'",m.group())))
               for name in re.findall(r"function\s+(mom[A-Za-z0-9_]+)\s*\(",code):
                   if 'Money' in name or 'Paid' in name:print('NAME',name)
               print('MONEY25_MARKER_MENTIONED','moment-money25-sales-enabled' in code)
