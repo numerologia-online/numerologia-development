@@ -46,13 +46,13 @@ jobs:
               prompt=before['moment-money25-owner-prompts.php'].decode()
               prompt=once(prompt,'Два или три небольших абзаца, без заголовков, списков и длинных тире.','Ровно два содержательных абзаца, сохраняя глубину и подробность ответа. Без заголовков, списков, двоеточий и длинных тире. Используй точки, запятые и при необходимости короткое тире.','PROMPT')
               api=before['money-owner-test.php'].decode()
-              api=once(api,"    return trim(str_replace(['—','–'],': ',$text));","    $text=preg_replace('/\\\\s*[:—–]\\\\s*/u',' - ',$text);\n    $parts=preg_split('/\\\\R\\\\s*\\\\R/u',trim($text));\n    if(count($parts)>2)$text=$parts[0].\"\\\\n\\\\n\".implode(' ',array_slice($parts,1));\n    return trim($text);",'API')
+              api=once(api,"    return trim(str_replace(['—','–'],': ',$text));","    $text=preg_replace('/\\s*[:—–]\\s*/u',' - ',$text);\n    $parts=preg_split('/\\R\\s*\\R/u',trim($text));\n    if(count($parts)>2)$text=$parts[0].\"\\n\\n\".implode(' ',array_slice($parts,1));\n    return trim($text);",'API')
               save=before['owner-save.php'].decode()
               save=once(save,"($item['category']??null)==='love'","in_array(($item['category']??null),['love','money'],true)",'SAVE')
               js=before['moment.js'].decode()
               js=once(js,"(q.id==='money-001'?'\\nПериод: ':'\\nДата рождения мужчины: ')","(q.category==='money'?'\\nПериод: ':'\\nДата рождения мужчины: ')",'REPORT')
               old="        note.textContent='Тест владельца';result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));"
-              new="        note.textContent='Тест владельца';\n        const formatted=data.answer.trim().replace(/\\\\s*[:—–]\\\\s*/g,' - ');\n        const paragraphs=formatted.split(/\\\\n\\\\s*\\\\n/);\n        const answer=paragraphs.length>2?paragraphs[0]+'\\\\n\\\\n'+paragraphs.slice(1).join(' '):formatted;\n        result.replaceChildren(elem('div','moment-answer-text',answer));\n        const periodLabel=period==='date'?date.value:'Текущий период';\n        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);"
+              new="        note.textContent='Тест владельца';\n        const formatted=data.answer.trim().replace(/\\s*[:—–]\\s*/g,' - ');\n        const paragraphs=formatted.split(/\\n\\s*\\n/);\n        const answer=paragraphs.length>2?paragraphs[0]+'\\n\\n'+paragraphs.slice(1).join(' '):formatted;\n        result.replaceChildren(elem('div','moment-answer-text',answer));\n        const periodLabel=period==='date'?date.value:'Текущий период';\n        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);"
               js=once(js,old,new,'ACTIONS')
               html=before['index.html'].decode()
               html,n=re.subn(r'(?<=src=")\\./moment\\.js(?:\\?[^"\\s]*)?(?=")','./moment.js?v=money-save-format-v1',html)
