@@ -1,0 +1,38 @@
+name: Audit money purchase wiring
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-sales-logic-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check integration markers without exposing source
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
+              root='private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue().decode('utf-8')
+              code=read('moment-love-paid.php')
+              for name in ('momPaidParse','momPaidResolve','momPaidReady','momPaidEnsure','momPaidPurchase','momMoneyPaidEnabled','momPaidResourceEnabled'):
+                  m=re.search(r'function\s+'+name+r'\s*\(.*?(?=\nfunction\s|\Z)',code,re.S)
+                  if not m:print('FUNCTION_MISSING',name);continue
+                  s=m.group()
+                  for word in ('momMoney25','money25','money-001','momMoneyDraft','momMoney001Generate','naRealWalletBuy','naRealWalletHasAccess','momPaidEnsure','momPaidEnabled','momMoneyPaidEnabled','is_file'):
+                      if word in s:print('FUNCTION_REF',name,word)
+              s=read('moment-money25.php')
+              for word in ('rightSpoke','moneyPoint','момент','личный_год','momMoney001Data','momMoneyDraftMessages','data/year/','moneyBlock','moneyFlow','earning'):
+                  print('EXISTING_25_INPUT',word,word in s)
+              s=read('moment-money25-owner-prompts.php')
+              for word in ('что_блокирует_деньги','денежный_поток','точка_заработка_под_долларом','momMoney001Data','naMatrix'):
+                  print('OWNER_INPUT',word,word in s)
+          PY
