@@ -1,0 +1,41 @@
+name: Audit money sales preparation
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-sales-readiness-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check existing private integration and sales status
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,re,json,urllib.request,urllib.error
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
+              root='private/numi-account-20261031/'
+              listing={n for n,_ in f.mlsd(root)}
+              def read(n):
+                  b=io.BytesIO();f.retrbinary('RETR '+root+n,b.write);return b.getvalue().decode('utf-8')
+              for n in ('moment-money25.php','moment-money25-questions.json','moment-money25-sales-enabled','moment-money001-sales-enabled','moment-money25-owner-prompts.php'):
+                  print('EXISTS',n,n in listing)
+              if 'moment-money25.php' in listing:
+                  s=read('moment-money25.php')
+                  print('MONEY25_FUNCTIONS',','.join(re.findall(r'function\s+(mom[A-Za-z0-9_]+)\s*\(',s)))
+                  for x in ('momPaidPurchase','momMoneyDraftMessages','niCloudCall','money-025','money-001'):
+                      print('MONEY25_REF',x,x in s)
+              if 'moment-love-paid.php' in listing:
+                  s=read('moment-love-paid.php')
+                  for x in ('moment-money25.php','momMoney25','money-025','money-001'):
+                      print('PAID_REF',x,x in s)
+              try:
+                  with urllib.request.urlopen('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/sales-status.php',timeout=25) as r:
+                      d=json.load(r);print('SALES_STATUS',json.dumps({k:d.get(k) for k in ('ok','love','money','money25')}))
+              except Exception as e: print('STATUS_ERROR',type(e).__name__)
+          PY
