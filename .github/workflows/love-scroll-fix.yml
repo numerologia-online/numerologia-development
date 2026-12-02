@@ -1,0 +1,70 @@
+name: Keep selected love question visible
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/love-scroll-fix.yml'
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Stabilize love question scrolling
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,time,tempfile,pathlib,subprocess,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              def read(p):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+p,b.write)
+                  return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data,'STAGING_MISMATCH'
+              before={n:read(web+n) for n in ('moment.js','index.html')}
+              js=before['moment.js'].decode()
+              old="    body.hidden=false;\n    body.replaceChildren();\n    const self=pairSelf.value,other=pairOther.value;"
+              new="    body.hidden=false;\n    body.replaceChildren();\n    requestAnimationFrame(()=>{\n      if(item.isConnected&&!body.hidden&&openLoveId===q.id)trigger.scrollIntoView({block:'start',behavior:'instant'});\n    });\n    const self=pairSelf.value,other=pairOther.value;"
+              assert js.count(old)==1,'LOVE_BASELINE_CHANGED'
+              assert "ownerMode&&q.category==='money'" in js,'MONEY_SCOPE_CHANGED'
+              js=js.replace(old,new,1)
+              html=before['index.html'].decode()
+              oldtag='./moment.js?v=money25-owner-scroll-v1'
+              assert html.count(oldtag)==1,'INDEX_BASELINE_CHANGED'
+              html=html.replace(oldtag,'./moment.js?v=love-money-scroll-v1',1)
+              after={'moment.js':js.encode(),'index.html':html.encode()}
+              with tempfile.TemporaryDirectory() as t:
+                  p=pathlib.Path(t)/'moment.js'
+                  p.write_bytes(after['moment.js'])
+                  subprocess.run(['node','--check',str(p)],check=True)
+              backup=home+'/site-safeguard-backups/love-scroll-'+str(time.time_ns())
+              f.mkd(backup)
+              for n in before:
+                  put(backup+'/'+n+'.bak',before[n])
+                  put(backup+'/'+n+'.ready',after[n])
+              changed=[]
+              try:
+                  for n in ('moment.js','index.html'):
+                      assert read(web+n)==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+n+'.ready',web+n)
+                      changed.append(n)
+                      assert read(web+n)==after[n],'VERIFY_FAILED'
+              except BaseException:
+                  for n in reversed(changed):
+                      if read(web+n)==after[n]:f.rename(backup+'/'+n+'.bak',web+n)
+                  raise
+          print('LOVE_QUESTION_SCROLL_UPDATED')
+          PY
