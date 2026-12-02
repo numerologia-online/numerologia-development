@@ -1,0 +1,33 @@
+name: Inspect public sales integration safely
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-public-route-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect public route markers
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
+              root='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              for name in ('moment.js','sales-status.php','paid-save.php','index.html'):
+                  b=io.BytesIO();f.retrbinary('RETR '+root+name,b.write)
+                  s=b.getvalue().decode('utf-8')
+                  print('BEGIN',name)
+                  for i,line in enumerate(s.splitlines(),1):
+                      if name=='moment.js' and any(x in line for x in ('moneySales','money25','toggleMoneySale','money-001','const pending=')):print('LINE',i,line[:500])
+                      if name=='sales-status.php' and any(x in line for x in ("'money'","'love'","money25","momMoney")):print('LINE',i,line[:500])
+                      if name=='paid-save.php' and ('money-001' in line or "['other']" in line):print('LINE',i,line[:500])
+                      if name=='index.html' and './moment.js?' in line:print('LINE',i,line[:500])
+                  print('END',name)
+          PY
