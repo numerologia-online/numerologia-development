@@ -62,8 +62,17 @@ jobs:
                       assert n in listing,'MISSING_SOURCE_'+n
                       files[n]=read(n);pending.append(files[n])
           with tempfile.TemporaryDirectory() as d:
-              root=pathlib.Path(d)
+              root=pathlib.Path(d)/'fixture';root.mkdir()
               for n,data in files.items():(root/n).write_bytes(data)
+              paid=files['moment-love-paid.php'].decode()
+              start=paid.index('function momMoney25PreviewReady(')
+              end=paid.index('function ',start+10)
+              gate=paid[start:end]
+              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",gate):
+                  dest=(root.parent/suffix.lstrip('/')).resolve()
+                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_text('{}')
               (root/'intimacy-live-config.php').write_text('<?php return [];')
               (root/'moment-money001-sales-enabled').write_text('money001-v1')
               fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
