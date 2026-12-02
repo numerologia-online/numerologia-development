@@ -1,0 +1,36 @@
+name: Inspect matrix point availability
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money-points-function-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect private calculation shape only
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
+              code=read('private/numi-account-20261031/fulfillment.php')
+              m=re.search(r'function\s+naMatrix\s*\(.*?(?=\nfunction\s|\Z)',code,re.S)
+              assert m,'MATRIX_FUNCTION_MISSING'
+              data=m.group()
+              print('MATRIX_HAS_RIGHT_SPOKE',"'rightSpoke'" in data)
+              print('MATRIX_HAS_OUTER',"'outer'" in data)
+              print('MATRIX_HAS_NEAR',"'near'" in data)
+              print('MATRIX_HAS_CHANNELS',"'channels'" in data)
+              print('MATRIX_HAS_MONEY_POINT',"'moneyPoint'" in data)
+              print('MATRIX_HAS_EARNING_MAP',"'earning'=>$ch['moneyPoint']" in code)
+              print('MATRIX_HAS_BLOCK_MAP',"'moneyBlock'=>$matrix['rightSpoke']['outer']" in code)
+              print('MATRIX_HAS_FLOW_MAP',"'moneyFlow'=>$matrix['rightSpoke']['near']" in code)
+          PY
