@@ -115,9 +115,9 @@ jobs:
               moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
               moneyCheck(momPaidParse($regular['resource_id'])!==null,'ALL_IDENTITIES');
           }
-          echo "ALL_25_PRICE_AND_ID_OK\\n";
+          echo "ALL_25_PRICE_AND_ID_OK\n";
           """
-              fixture=fixture.replace('unlink($marker);',alltest+'\\nunlink($marker);')
+              fixture=fixture.replace('unlink($marker);',alltest+chr(10)+'unlink($marker);')
               p=root/'fixture.php';p.write_text(fixture)
               for n in ('moment-money25.php','moment-love-paid.php'):
                   subprocess.run(['php','-l',str(root/n)],check=True)
