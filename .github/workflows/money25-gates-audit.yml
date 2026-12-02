@@ -23,6 +23,9 @@ jobs:
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue().decode('utf-8')
               code=read('moment-love-paid.php')
+              for name in ('momMoney25Enabled','momMoneyQuestionEnabled'):
+                  m=re.search(r'function\\s+'+name+r'\\s*\\(.*?(?=\\nfunction\\s|\\Z)',code,re.S)
+                  if m:print('GATE_LITERALS',name,','.join(re.findall(r\"'([A-Za-z0-9._-]{1,60})'\",m.group())))
               for name in re.findall(r"function\s+(mom[A-Za-z0-9_]+)\s*\(",code):
                   if 'Money' in name or 'Paid' in name:print('NAME',name)
               print('MONEY25_MARKER_MENTIONED','moment-money25-sales-enabled' in code)
@@ -31,6 +34,9 @@ jobs:
                   print('FILE_FEATURES',n,'money25',('money25' in s or 'money-025' in s),'money-range',bool(re.search(r'money-.*0?25',s)))
               for n in ('moment-money25.php','moment-money25-owner-prompts.php'):
                   s=read(n)
+                  if n=='moment-money25.php':
+                      for line in s.splitlines():
+                          if 'niCloudCall(' in line:print('GENERATION_TRANSPORT',line.strip())
                   for match in re.finditer(r'function\s+(momMoney[A-Za-z0-9_]+)\s*\(([^)]*)\)',s):
                       print('SIGNATURE',match.group(1),match.group(2))
           PY
