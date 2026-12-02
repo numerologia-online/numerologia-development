@@ -24,7 +24,7 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue().decode('utf-8')
               code=read('moment-love-paid.php')
               for name in ('momMoney25Enabled','momMoneyQuestionEnabled'):
-                  m=re.search(r'function\\s+'+name+r'\\s*\\(.*?(?=\\nfunction\\s|\\Z)',code,re.S)
+                  m=re.search(r'function\s+'+name+r'\s*\(.*?(?=\nfunction\s|\Z)',code,re.S)
                   if m:print('GATE_LITERALS',name,','.join(re.findall(r"'([A-Za-z0-9._-]{1,60})'",m.group())))
               for name in re.findall(r"function\s+(mom[A-Za-z0-9_]+)\s*\(",code):
                   if 'Money' in name or 'Paid' in name:print('NAME',name)
