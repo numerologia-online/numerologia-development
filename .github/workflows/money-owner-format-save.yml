@@ -55,7 +55,7 @@ jobs:
               new="        note.textContent='Тест владельца';\n        const formatted=data.answer.trim().replace(/\\s*[:—–]\\s*/g,' - ');\n        const paragraphs=formatted.split(/\\n\\s*\\n/);\n        const answer=paragraphs.length>2?paragraphs[0]+'\\n\\n'+paragraphs.slice(1).join(' '):formatted;\n        result.replaceChildren(elem('div','moment-answer-text',answer));\n        const periodLabel=period==='date'?date.value:'Текущий период';\n        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);"
               js=once(js,old,new,'ACTIONS')
               html=before['index.html'].decode()
-              html,n=re.subn(r'(?<=src=")\\./moment\\.js(?:\\?[^"\\s]*)?(?=")','./moment.js?v=money-save-format-v1',html)
+              html=html.replace('./moment.js?v=love-money-scroll-v1','./moment.js?v=money-save-format-v1'); n=html.count('./moment.js?v=money-save-format-v1')
               assert n==1,'INDEX_BASELINE'
               after={'moment.js':js.encode(),'index.html':html.encode(),'owner-save.php':save.encode(),'money-owner-test.php':api.encode(),'moment-money25-owner-prompts.php':prompt.encode()}
               with tempfile.TemporaryDirectory() as t:
