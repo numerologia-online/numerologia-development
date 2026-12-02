@@ -1,0 +1,35 @@
+name: Inspect existing question scroll
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/money25-scroll-inspect.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect public interface behavior
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,io,os,ssl
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              for file in ('moment.js','moment.css'):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR www/xn--c1adkkdfjbp1a4l.online/moment/'+file,b.write)
+                  lines=b.getvalue().decode('utf-8').splitlines()
+                  print('BEGIN',file)
+                  for i,line in enumerate(lines,1):
+                      if file=='moment.js' and (('scroll' in line.lower() or '.focus' in line or 'toggleMoneyPilot' in line) or 390<=i<=448):
+                          print(i,line[:600])
+                      if file=='moment.css' and ('scroll' in line.lower() or 'overflow' in line.lower() or 'moment-inline' in line):
+                          print(i,line[:600])
+                  print('END',file)
+          PY
