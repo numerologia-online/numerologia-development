@@ -35,7 +35,7 @@ jobs:
                       s=b.getvalue().decode()
                       if name=='subscriptions.php':
                           for fn in ('naSubscriptionCancel','naLiveSubscriptionStart','naLiveSubscriptionSync','naLiveSubscriptionRenewIntent','naLiveSubscriptionTick'):
-                              print('SUBSCRIPTION_FUNCTION',fn,bool(re.search(r'function\\s+'+fn+r'\\s*\\(',s)))
+                              print('SUBSCRIPTION_FUNCTION',fn,('function '+fn+'(' in s))
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
           for path,method in [('sales-status.php','GET'),('paid-save.php','POST'),('money-owner-test.php','GET')]:
               req=urllib.request.Request(origin+path,data=b'{}' if method=='POST' else None,headers={'Accept':'application/json','Content-Type':'application/json','Cache-Control':'no-cache'},method=method)
