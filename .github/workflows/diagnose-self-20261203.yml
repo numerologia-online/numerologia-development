@@ -1,0 +1,45 @@
+name: Diagnose life answer path
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-self-20261203.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect code and aggregate errors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,json,collections
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              folder='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              s=read(folder+'moment.js').decode()
+              for name,start,end in [('form','function showMoneyEntry','function moscowDate'),('toggle','function toggleSelfOwner','function toggleMoneyPilot'),('render','function renderQuestions','function showComingSoon')]:
+                  a=s.index(start);z=s.index(end,a);part=s[a:z]
+                  print('BEGIN_'+name);print(part);print('END_'+name)
+              endpoint=read(folder+'self-answer.php').decode()
+              print('VALIDATOR',re.findall(r'niCloudCall\([^;]+',endpoint))
+              for folder2 in ['www/xn--c1adkkdfjbp1a4l.online/','www/xn--c1adkkdfjbp1a4l.online/moment/','logs/']:
+                  try:
+                      names=[n for n,_ in f.mlsd(folder2)]
+                      print('LOG_FILES',folder2,[n for n in names if re.search('error.*log|php.*log',n,re.I)][:10])
+                      for name in names:
+                          if name not in ('error_log','php_errors.log','error.log'):continue
+                          try:
+                              data=read(folder2+name)[-500000:].decode(errors='replace')
+                              counter=collections.Counter()
+                              for line in data.splitlines():
+                                  for tag in ['MOMENT_SELF_OWNER','MOMENT_INCOMPLETE','MOMENT_FORMAT_INVALID','PROVIDER_TIMEOUT','PROVIDER_NETWORK_ERROR','MATERIAL_NOT_READY','MATERIAL_UNAVAILABLE']:
+                                      if tag in line:counter[tag]+=1
+                              print('SAFE_ERROR_COUNTS',folder2+name,dict(counter))
+                          except Exception:print('LOG_READ_FAILED')
+                  except Exception:print('LOG_DIR_UNAVAILABLE',folder2)
+          PY
