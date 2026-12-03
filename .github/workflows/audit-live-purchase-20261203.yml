@@ -1,0 +1,113 @@
+name: Audit live purchase logic in isolated database
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-live-purchase-20261203.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise copied purchase code without real customers or model calls
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,io,os,ssl,pathlib,tempfile,subprocess,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
+              f.prot_p()
+              base='private/numi-account-20261031/'
+              listing={n for n,_ in f.mlsd(base)}
+              def read(n):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+base+n,b.write)
+                  return b.getvalue()
+              files={}
+              names=('core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled')
+              for n in names:
+                  assert n in listing,'DEPENDENCY_MISSING_'+n
+                  files[n]=read(n)
+              pending=list(files.values());seen=set(files)
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m.group(1).decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<60,'TOO_MANY_DEPENDENCIES'
+                      assert n in listing,'MISSING_SOURCE_'+n
+                      files[n]=read(n);pending.append(files[n])
+              owner_api=io.BytesIO()
+              f.retrbinary('RETR www/xn--c1adkkdfjbp1a4l.online/moment/money-owner-test.php',owner_api.write)
+              api=owner_api.getvalue().decode()
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d)/'fixture';root.mkdir()
+              for n,data in files.items():(root/n).write_bytes(data)
+              paid=files['moment-love-paid.php'].decode()
+              start=paid.index('function momMoney25PreviewReady(')
+              end=paid.index('function ',start+10)
+              gate=paid[start:end]
+              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",gate):
+                  dest=(root.parent/suffix.lstrip('/')).resolve()
+                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_text('{}')
+              (root/'intimacy-live-config.php').write_text('<?php return [];')
+              (root/'moment-money001-sales-enabled').write_text('money001-v1')
+              fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
+              fixture=fixture.replace('money-001','money-002')
+              fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
+              fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'money-026'])")
+              fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-money25-sales-enabled'")
+              fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'money25-v1')")
+              fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "echo 'LOCAL_GATE '.(int)momMoney25PreviewReady().' '.(int)momMoney25Enabled().' '.(int)momMoneyQuestionEnabled('money-002').PHP_EOL; $quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); echo 'LOCAL_QUOTE '.(int)$quote['ready'].' '.$quote['price_kopeks'].PHP_EOL;",1)
+              alltest="""for($i=1;$i<=25;$i++){
+              $id=sprintf('money-%03d',$i);
+              $probe=array_replace($input,['question_id'=>$id]);
+              $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
+              moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
+              moneyCheck(momPaidParse($regular['resource_id'])!==null,'ALL_IDENTITIES');
+          }
+          echo "ALL_25_PRICE_AND_ID_OK\n";
+          """
+              fixture=fixture.replace('unlink($marker);',alltest+chr(10)+'unlink($marker);')
+              p=root/'fixture.php';p.write_text(fixture)
+              for n in ('moment-money25.php','moment-love-paid.php'):
+                  subprocess.run(['php','-l',str(root/n)],check=True)
+              r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
+              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK')
+              for line in r.stdout.splitlines():
+                  if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
+              if r.returncode:
+                  print('FIXTURE_EXIT',r.returncode)
+                  for line in r.stderr.splitlines():
+                      m=re.search(r'(?:Call to undefined function [A-Za-z0-9_]+|Cannot redeclare [A-Za-z0-9_]+|Failed opening required|could not find driver)',line)
+                      if m:print('FIXTURE_DEPENDENCY',m.group())
+                  raise SystemExit(1)
+              assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
+          print('ISOLATED_MONEY25_PURCHASE_CHECK_OK')
+          PY
