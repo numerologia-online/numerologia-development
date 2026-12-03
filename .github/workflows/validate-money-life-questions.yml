@@ -92,12 +92,11 @@ jobs:
           after_web={}
           after_web['questions.json']=(json.dumps(data,ensure_ascii=False,indent=2)+'\n').encode()
           js=before_web['moment.js'].decode()
-          js=re.sub(r'questions\\.json\\?v=[A-Za-z0-9._-]+','questions.json?v=money-life-v3',js)
+          js=once(js,'questions.json?v=money-questions-v2','questions.json?v=money-life-v3')
           assert 'questions.json?v=money-life-v3' in js
           after_web['moment.js']=js.encode()
           html=before_web['index.html'].decode()
-          html,n=re.subn(r'(moment\\.js\\?v=)[A-Za-z0-9._-]+',r'\\g<1>money-life-v3',html)
-          assert n==1
+          html=once(html,'moment.js?v=money-questions-v2','moment.js?v=money-life-v3')
           after_web['index.html']=html.encode()
           p=files['moment-love-paid.php'].decode()
           p=once(p,'money-(?:00[1-9]|01[0-9]|02[0-5])','money-(?:00[1-9]|01[0-9]|02[0-9]|03[0-3])',2)
