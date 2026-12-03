@@ -61,7 +61,7 @@ jobs:
               $rows=$db->query("SELECT g.account_id,a.email,SUM(g.bonus_kopeks) AS total_kopeks,COUNT(*) AS grants FROM numi_referral_pilot_grants g LEFT JOIN numi_accounts a ON a.id=g.account_id GROUP BY g.account_id,a.email")->fetchAll(PDO::FETCH_ASSOC);
               $counts=$db->query("SELECT COUNT(*) AS entries,COUNT(DISTINCT account_id) AS accounts FROM numi_referral_pilot_grants")->fetch(PDO::FETCH_ASSOC);
               $db->rollBack();echo json_encode(['ok'=>true,'counts'=>$counts,'rows'=>$rows],JSON_UNESCAPED_UNICODE);
-          } catch (Throwable $e) {echo json_encode(['ok'=>false,'error'=>'DATABASE_NOT_REACHABLE']);}
+          } catch (Throwable $e) {$msg=$e->getMessage();preg_match('/SQLSTATE\\[[A-Z0-9]+\\](?: \\[[0-9]+\\])?/',$msg,$match);echo json_encode(['ok'=>false,'error'=>'DATABASE_NOT_REACHABLE','type'=>get_class($e),'sqlcode'=>$match[0]??null,'missing_file'=>str_contains($msg,'Failed opening required')]);}
           """)
               r=subprocess.run(['php',str(p/'query.php')],capture_output=True,text=True,timeout=40)
               try:data['db']=json.loads(r.stdout)
