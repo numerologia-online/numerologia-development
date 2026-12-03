@@ -97,11 +97,11 @@ jobs:
               fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
               fixture=fixture.replace('money-001','money-026')
               fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
-              fixture=fixture.replace("array_replace($input,['question_id'=>'money-026'])","array_replace($input,['question_id'=>'money-026'])")
+              fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'money-040'])")
               fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-money25-sales-enabled'")
               fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'money25-v1')")
               fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "echo 'LOCAL_GATE '.(int)momMoney25PreviewReady().' '.(int)momMoney25Enabled().' '.(int)momMoneyQuestionEnabled('money-002').PHP_EOL; $quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); echo 'LOCAL_QUOTE '.(int)$quote['ready'].' '.$quote['price_kopeks'].PHP_EOL;",1)
-              alltest="""for($i=1;$i<=25;$i++){
+              alltest="""for($i=1;$i<=39;$i++){
               $id=sprintf('money-%03d',$i);
               $probe=array_replace($input,['question_id'=>$id]);
               $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
