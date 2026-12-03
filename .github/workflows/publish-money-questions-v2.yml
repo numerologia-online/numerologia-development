@@ -154,7 +154,7 @@ jobs:
           assert len(show)==len(private)==25
           assert [(q['id'],q['title']) for q in show]==[(q['id'],q['title']) for q in private],'CATALOG_MISMATCH'
           prompt=(stage/'moment-money25-owner-prompts.php').read_text()
-          entries=re.findall(r"'money-(\\d{3})' => \[(\"(?:[^\"\\\\]|\\\\.)*\"),",prompt)
+          entries=re.findall(r"""'money-([0-9]{3})' => \[("[^"]*"),""",prompt)
           assert len(entries)==25,'PROMPT_ROWS'
           assert [(f'money-{i}',json.loads(t)) for i,t in entries]==[(q['id'],q['title']) for q in show],'PROMPT_MISMATCH'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
