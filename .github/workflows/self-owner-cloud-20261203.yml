@@ -1,0 +1,88 @@
+name: Enable life questions for owner
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/self-owner-cloud-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Validate and deploy owner-only integration
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          SELF_PHP: ${{ toJSON('') }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,subprocess,tempfile,urllib.request,urllib.error
+          php="<?php\ndeclare(strict_types=1);\n$private=dirname(__DIR__,3).'/private/numi-account-20261031/';\nrequire_once $private.'core.php';\nnaHeaders();\nheader('Content-Type: application/json; charset=utf-8');\nheader('Cache-Control: no-store, private, max-age=0');\ntry {\n  $db=naDB(); $account=naCurrent($db);\n  if(!naTestOwner($account)) naReply(403,['ok'=>false,'error'=>'OWNER_LOGIN_REQUIRED']);\n  if(($_SERVER['REQUEST_METHOD']??'')!=='POST') naReply(405,['ok'=>false,'error'=>'METHOD_NOT_ALLOWED']);\n  if(!in_array((string)($_SERVER['HTTP_ORIGIN']??''),naAllowedOrigins(),true)) naReply(403,['ok'=>false,'error'=>'ORIGIN_DENIED']);\n  $raw=file_get_contents('php://input',false,null,0,4097);\n  if(!is_string($raw)||strlen($raw)>4096) naReply(400,['ok'=>false,'error'=>'INVALID_REQUEST']);\n  $body=json_decode($raw,true,12,JSON_THROW_ON_ERROR);\n  $id=$body['question_id']??''; $birth=$body['birth_date']??'';\n  $event=$body['event_date']??null;\n  if(!is_string($id)||preg_match('/^self-(?:00[1-9]|01[0-9]|02[0-5])$/D',$id)!==1 || !is_string($birth))naReply(400,['ok'=>false,'error'=>'INVALID_REQUEST']);\n  require_once $private.'fulfillment.php';\n  require_once $private.'moment-love001.php';\n  momLoveDate($birth);\n  $today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Samara')))->format('Y-m-d');\n  $asOf=$event===null||$event===''?$today:$event;\n  if(!is_string($asOf))naReply(400,['ok'=>false,'error'=>'INVALID_DATE']);\n  momLoveDate($asOf);\n  if($birth>$today || $asOf<$today)naReply(400,['ok'=>false,'error'=>'INVALID_DATE']);\n  $catalog=json_decode((string)file_get_contents(__DIR__.'/questions.json'),true,30,JSON_THROW_ON_ERROR);\n  $question=null;\n  foreach($catalog['questions']??[] as $q)if(($q['id']??null)===$id&&($q['category']??null)==='self'){$question=$q;break;}\n  if(!$question||!is_string($question['title']??null))naReply(400,['ok'=>false,'error'=>'INVALID_QUESTION']);\n  $m=naMatrix($birth); $period=momLovePeriod($birth,$asOf);\n  $year=(int)substr($asOf,0,4);$y=$period['личный_год'];$month=$period['личный_месяц'];\n  $bank=naYearParse(naMaterialRead('data/year/'.($year%2?'odd/':'').'energy-'.$y.'.txt'));\n  $annual=$bank['Год']??[];$monthly=$bank['Связка '.$y.'-'.$month]??[];\n  if(empty($annual['Описание'])||empty($monthly['Основной текст']))throw new RuntimeException('PERIOD_NOT_READY');\n  $positions=['истинное я'=>['trueSelf',$m['center']],'характер'=>['character',$m['left']],'точка роста'=>['growth',$m['corners']['bottomRight']],'жизненный урок'=>['lifeLesson',$m['bottom']],'ресурс'=>['energyLeak',$m['center']]];\n  $points=[];\n  foreach($positions as $label=>[$key,$value]){\n    $data=naMaterialJson('knowledge/full-report/sections/energy-'.$value.'.json');\n    $section=naMaterialSection($data['sections'][$key]??[],$label);\n    $points[$label]=['число'=>$value,'авторская трактовка'=>$section['paragraphs']];\n  }\n  $payload=['вопрос'=>$question['title'],'день рождения'=>$m['left'],'месяц рождения'=>$m['top'],'точки матрицы'=>$points,'личный год'=>$y,'трактовка года'=>$annual['Описание'],'личный месяц'=>$month,'трактовка месяца'=>$monthly['Основной текст'],'дата периода'=>$asOf];\n  $prompt=<<<'PROMPT'\nТы опытный заботливый нумеролог. Ответь точно на выбранный вопрос женщины, обращайся на «ты» живым, тёплым и ясным языком. Сервер уже рассчитал день и месяц рождения, показатели матрицы и личные периоды; не пересчитывай их. Пользуйся переданными авторскими трактовками и смыслом вопроса, сопоставляй показатели свободно и выбирай значимое для конкретного вопроса, не своди каждый ответ к периоду. Пусть разные вопросы раскрывают разные стороны жизни. Не приписывай человеку вымышленные события и не утверждай будущее как факт, говори о возможностях и условиях. Не используй названия точек, числа, термины матрицы, арканов, энергий, ИИ и личных периодов в готовом ответе. Не повторяй вопрос. Два содержательных абзаца, ориентир 1000–1500 знаков, без длинных тире и лишних двоеточий. Ответь по существу, при уместности предложи конкретный бережный шаг.\nPROMPT;\n  $messages=[['role'=>'system','content'=>$prompt],['role'=>'user','content'=>json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];\n  if(function_exists('set_time_limit'))@set_time_limit(125);\n  $answer=niCloudCall($messages,2800,'google/gemini-3-flash-preview','momLoveValidate');\n  naReply(200,['ok'=>true,'question_id'=>$id,'answer'=>$answer]);\n} catch(Throwable $e){error_log('MOMENT_SELF_OWNER:'.get_class($e));naReply(503,['ok'=>false,'error'=>'TEMPORARILY_UNAVAILABLE']);}\n"
+          addition="\n  function toggleSelfOwner(q,item,body,trigger){\n    if(!ownerMode||!moneyForm)return;\n    const {birth,date,current,event}=moneyForm, period=moneyForm.getPeriod();\n    if(!validDate(birth.value)){birth.focus();return;}\n    if(period==='date'&&!validDate(date.value)){date.focus();return;}\n    const wasOpen=!body.hidden;closeLovePanels();openLoveId=null;loveRequestVersion++;\n    if(wasOpen)return;\n    item.classList.add('is-open');trigger.setAttribute('aria-expanded','true');body.hidden=false;body.replaceChildren();\n    const version=loveRequestVersion, result=elem('div',''),note=elem('p','moment-answer-loading','Только для владельца');\n    const submit=elem('button','moment-answer-retry','Получить ответ');submit.type='button';\n    submit.addEventListener('click',async()=>{\n      if(!ownerMode||submit.disabled||version!==loveRequestVersion)return;\n      if(!validDate(birth.value)||(period==='date'&&!validDate(date.value))){note.textContent='Проверь даты.';return;}\n      submit.disabled=true;birth.disabled=true;date.disabled=true;current.disabled=true;event.disabled=true;\n      note.textContent='Идёт расчёт и подготовка ответа…';result.replaceChildren();\n      try{\n        const response=await fetch('./self-answer.php',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({question_id:q.id,birth_date:isoDate(birth.value),event_date:period==='date'?isoDate(date.value):null})});\n        const data=await response.json();\n        if(version!==loveRequestVersion||!body.isConnected)return;\n        if(!response.ok||data?.ok!==true||data.question_id!==q.id||typeof data.answer!=='string')throw Error('ANSWER');\n        note.textContent='Только для владельца';\n        result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));\n      }catch(_){note.textContent='Не удалось получить ответ. Проверь даты и попробуй ещё раз.';}\n      finally{submit.disabled=false;birth.disabled=false;date.disabled=false;current.disabled=false;event.disabled=false;}\n    });\n    body.append(submit,note,result);\n    requestAnimationFrame(()=>{if(item.isConnected&&!body.hidden)trigger.scrollIntoView({block:'start',behavior:'instant'});});\n  }\n"
+          root='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          js_path=root+'moment.js';html_path=root+'index.html';api_path=root+'self-answer.php'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              files={p:read(p) for p in (js_path,html_path)}
+              listing={n for n,_ in f.mlsd(root)}
+              assert 'self-answer.php' not in listing,'ENDPOINT_ALREADY_EXISTS'
+              catalog=json.loads(read(root+'questions.json'))
+              assert sum(1 for q in catalog['questions'] if q.get('category')=='self')==25
+              s=files[js_path].decode()
+              guard="if((!ownerMode&&!moneySales)||active!=='money'){"
+              assert s.count(guard)==1
+              s=s.replace(guard,"if(!((active==='money'&&(ownerMode||moneySales))||(active==='self'&&ownerMode))){",1)
+              point="  function toggleMoneyPilot(q,item,body,trigger){"
+              assert s.count(point)==1
+              s=s.replace(point,addition+'\n'+point,1)
+              branch="      if((ownerMode&&q.category==='money') ||"
+              assert s.count(branch)==1
+              inserted="""      if(ownerMode&&q.category==='self'){
+                  const item=elem('div','moment-inline-item');
+                  const body=elem('div','moment-inline-answer');body.hidden=true;body.id='moment-answer-'+q.id;
+                  b.setAttribute('aria-controls',body.id);b.setAttribute('aria-expanded','false');
+                  b.addEventListener('click',()=>toggleSelfOwner(q,item,body,b));
+                  item.append(b,body);list.append(item);
+              }else if((ownerMode&&q.category==='money') ||"""
+              s=s.replace(branch,inserted,1)
+              h=files[html_path].decode()
+              match=re.search(r'(src="\./moment\.js\?v=)([^"]+)(")',h)
+              assert match
+              h=h[:match.start(2)]+'self-owner-20261203'+h[match.end(2):]
+              updated={js_path:s.encode(),html_path:h.encode(),api_path:php.encode()}
+              with tempfile.TemporaryDirectory() as d:
+                  jsfile=d+'/moment.js';phpfile=d+'/self-answer.php'
+                  open(jsfile,'wb').write(updated[js_path]);open(phpfile,'wb').write(updated[api_path])
+                  subprocess.run(['node','--check',jsfile],check=True)
+                  subprocess.run(['php','-l',phpfile],check=True)
+              for p,b in files.items():
+                  backup='site-safeguard-backups/self-owner-'+str(time.time_ns())+'-'+p.rsplit('/',1)[1]
+                  f.storbinary('STOR '+backup,io.BytesIO(b));assert read(backup)==b
+              for p,b in files.items():assert read(p)==b,'CONCURRENT_MODIFICATION'
+              written=[]
+              try:
+                  for p in (api_path,js_path,html_path):
+                      written.append(p);f.storbinary('STOR '+p,io.BytesIO(updated[p]));assert read(p)==updated[p]
+                  origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+                  for name,expected in [('moment.js',b'toggleSelfOwner'),('index.html',b'self-owner-20261203')]:
+                      with urllib.request.urlopen(origin+name+'?v='+str(time.time_ns()),timeout=30) as res:assert expected in res.read()
+                  for method in ('GET','POST'):
+                      req=urllib.request.Request(origin+'self-answer.php',data=b'{}' if method=='POST' else None,method=method,headers={'Content-Type':'application/json'})
+                      try:
+                          with urllib.request.urlopen(req,timeout=30):raise RuntimeError('GUEST_ALLOWED')
+                      except urllib.error.HTTPError as e:assert e.code in (401,403),'GUEST_GATE_FAILED'
+                  print('LIVE_OWNER_GATE_AND_ASSETS_OK')
+              except BaseException:
+                  for p in reversed(written):
+                      if p in files:f.storbinary('STOR '+p,io.BytesIO(files[p]))
+                      else:
+                          try:f.delete(p)
+                          except Exception:pass
+                  raise
+          PY
