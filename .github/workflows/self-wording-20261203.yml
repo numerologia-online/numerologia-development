@@ -1,0 +1,49 @@
+name: Refine life response wording
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/self-wording-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extend prompt without changing calculations
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error
+          path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
+          anchor="Пусть разные вопросы раскрывают разные стороны жизни."
+          addition=" Используй трактовки как смысловую основу, а не как готовый текст: не переписывай их фразы и характерные обороты, формулируй мысли своими словами, сохраняя исходный смысл. Подбирай объяснение и примеры к конкретному вопросу; не повторяй один и тот же общий мотив, если он не помогает ответить по существу. Не утверждай без оснований, что человек сам виноват в своих трудностях."
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              previous=read(path);s=previous.decode()
+              assert s.count(anchor)==1 and addition not in s and 'naTestOwner($account)' in s
+              updated=s.replace(anchor,anchor+addition,1).encode()
+              with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+                  tmp.write(updated);tmp.flush();subprocess.run(['php','-l',tmp.name],check=True)
+              backup='site-safeguard-backups/self-wording-'+str(time.time_ns())+'.php.bak'
+              f.storbinary('STOR '+backup,io.BytesIO(previous));assert read(backup)==previous
+              assert read(path)==previous
+              try:
+                  f.storbinary('STOR '+path,io.BytesIO(updated));assert read(path)==updated
+                  origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/self-answer.php'
+                  for method in ('GET','POST'):
+                      req=urllib.request.Request(origin,data=b'{}' if method=='POST' else None,method=method,headers={'Content-Type':'application/json'})
+                      try:
+                          with urllib.request.urlopen(req,timeout=30):raise RuntimeError('GUEST_ALLOWED')
+                      except urllib.error.HTTPError as e:assert e.code in (401,403)
+              except BaseException:
+                  f.storbinary('STOR '+path,io.BytesIO(previous));assert read(path)==previous
+                  raise
+          print('PROMPT_UPDATED_OWNER_GATE_OK')
+          PY
