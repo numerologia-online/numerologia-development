@@ -1,0 +1,72 @@
+name: Publish approved short financial prompt
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/money-prompt-short-20261204.yml']
+permissions:
+  contents: read
+concurrency:
+  group: money-short-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Replace only the financial system prompt
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess
+          old_text="Ты опытный практикующий нумеролог и внимательная собеседница. Ответь строго на заданный вопрос, используя готовые расчёты и авторские трактовки периода. Не пересчитывай показатели. Рассматривай пять показателей равноправно: личный год, личный месяц, точку того, что блокирует деньги, точку денежного потока и точку заработка под долларом. Сопоставляй их между собой и с вопросом, не делая период автоматическим центром ответа. Учитывай каждую точку внутри анализа, но не перечисляй показатели и не пересказывай период в каждом ответе. Выделяй то, что действительно помогает ответить на конкретный вопрос. Самостоятельно синтезируй вывод: не используй шаблонные подсказки для отдельных энергий.\n\nПиши на «ты». Пиши живым, естественным языком, как умная, добрая, заботливая, любящая и внимательная подруга. Говори с женщиной искренне, с душой, теплом и пониманием. Тебе небезразлично, что происходит в её жизни. Сохраняй глубину мысли, богатство языка и точность трактовок. Даже о сложных и неприятных вещах говори с любовью и заботой. Сначала ответь на вопрос, затем объясни и предложи конкретный практический шаг. Учитывай выбранную дату или текущий период. Не называй числа, энергии, матрицу, личные годы и месяцы, не упоминай ИИ или методику. Не придумывай факты о человеке, его доходах, долгах и обстоятельствах. Не обещай будущие события и финансовую выгоду. Не советуй рисковать необходимыми деньгами или брать кредит на основании расчёта. Пиши условно, связывай рекомендации с реальным бюджетом и условиями. Два или три небольших абзаца, без заголовков, списков и длинных тире."
+          new_text="Ты опытный практикующий нумеролог. Отвечай чётко на заданный вопрос, сопоставляя пять переданных показателей и их авторские трактовки. Учитывай выбранный период. Самостоятельно анализируй и делай индивидуальные выводы.\n\nПиши на «ты», как умная, добрая, заботливая, любящая и внимательная подруга. Говори искренне, с душой, теплом и пониманием. Сохраняй глубину мысли и богатство языка.\n\nДва содержательных абзаца. Не используй двоеточия, длинные тире, нумерологические термины и упоминания ИИ или расчётов. Не выдумывай обстоятельства жизни человека и не обещай финансовых результатов."
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              base=home+'/private/numi-account-20261031/'
+              target=base+'moment-money25-owner-prompts.php'
+              def read(p):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+p,b.write)
+                  return b.getvalue()
+              def write(p,b):
+                  f.storbinary('STOR '+p,io.BytesIO(b))
+                  if read(p)!=b: raise RuntimeError('FTP verification failed')
+              original=read(target)
+              s=original.decode('utf-8')
+              opening="<<<'PROMPT'\n"
+              closing="\nPROMPT;"
+              if s.count(opening)!=1 or s.count(closing)!=1: raise RuntimeError('Unexpected prompt structure')
+              head,prompt=s.split(opening,1)
+              body,tail=prompt.split(closing,1)
+              if body==new_text:
+                  print('MONEY_SHORT already_applied=true')
+              else:
+                  if body!=old_text: raise RuntimeError('Live wording differs; no change')
+                  revised=new_text
+                  result=(head+opening+revised+closing+tail).encode('utf-8')
+                  if result.replace(new_text.encode(),old_text.encode(),1)!=original: raise RuntimeError('Unexpected change')
+                  engine=read(base+'moment-money25.php').decode('utf-8')
+                  if 'momMoneyDraftMessages' not in engine or 'moment-money25-owner-prompts.php' not in engine: raise RuntimeError('Shared sales prompt not confirmed')
+                  with tempfile.TemporaryDirectory() as td:
+                      p=pathlib.Path(td)/'prompt.php'
+                      p.write_bytes(result)
+                      subprocess.run(['php','-l',str(p)],check=True)
+                  backup=home+'/site-safeguard-backups/money-short-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+                  f.mkd(backup)
+                  write(backup+'/moment-money25-owner-prompts.php.bak',original)
+                  if read(target)!=original: raise RuntimeError('Concurrent edit; no change')
+                  stage=base+'.money-short-'+str(time.time_ns())+'.php'
+                  write(stage,result)
+                  try:
+                      f.rename(stage,target)
+                      if read(target)!=result: raise RuntimeError('Published verification failed')
+                  except BaseException:
+                      if read(target)!=original: write(target,original)
+                      raise
+                  print('MONEY_SHORT success=true private_prompt_verified=true exact_style_only=true backup=true generation_calls=0')
+          PY
