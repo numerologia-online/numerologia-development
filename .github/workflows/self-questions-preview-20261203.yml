@@ -1,0 +1,65 @@
+name: Update self questions preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/self-questions-preview-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update existing question catalog only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,urllib.request,html
+          titles=json.loads(r'''["Что меня ждёт в ближайшее время?","Почему я чувствую, что застряла на месте?","Какие перемены могут скоро войти в мою жизнь?","Почему у меня всё идёт не так, как я планировала?","Закончится ли когда-нибудь моя полоса неудач?","Что сейчас мешает мне быть счастливой?","Почему я всё время откладываю свою жизнь на потом?","Что мне пора отпустить?","На что мне важно обратить внимание прямо сейчас?","Правильно ли я поступаю в своей ситуации?","Почему мне так трудно решиться на перемены?","Где мне найти силы начать всё сначала?","Что хорошего может произойти в моей жизни?","Куда меня ведёт нынешний жизненный период?","Есть ли у меня шанс изменить свою жизнь к лучшему?","Стоит ли мне сейчас переезжать?","Подходящее ли время для большого личного проекта?","Стоит ли мне решиться на то, о чём я давно мечтаю?","С чего мне начать изменения?","Какой шаг поможет стать увереннее?","Как лучше распределить силы?","Что помогает мне двигаться вперёд?","Какой навык развивать сейчас?","Какая цель требует моего внимания?","Подходит ли время для смены имиджа?"]''')
+          assert len(titles)==len(set(titles))==25
+          base='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          paths=[base+'questions.json',base+'index.html']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              old={p:read(p) for p in paths}
+              catalog=json.loads(old[paths[0]])
+              questions=[q for q in catalog['questions'] if q.get('category')=='self']
+              assert len(questions)==25 and all(q['id']==f'self-{i:03d}' for i,q in enumerate(questions,1))
+              assert questions[0]['title']=='С чего мне начать изменения?'
+              for q,title in zip(questions,titles):q['title']=title
+              new_json=(json.dumps(catalog,ensure_ascii=False,indent=2)+'\n').encode()
+              page=old[paths[1]].decode()
+              pattern=r'(<details class="moment-static-topic"><summary>[^<]*<span class="moment-static-icon">☼</span><strong>Я и моя жизнь</strong>.*?</summary><ol>)(.*?)(</ol></details>)'
+              matches=list(re.finditer(pattern,page,re.S))
+              assert len(matches)==1
+              m=matches[0]
+              assert m.group(2).count('<li>')==25 and 'С чего мне начать изменения?' in m.group(2)
+              listing=''.join('<li>'+html.escape(t)+'</li>' for t in titles)
+              new_page=(page[:m.start(2)]+listing+page[m.end(2):]).encode()
+              updated={paths[0]:new_json,paths[1]:new_page}
+              for p in paths:
+                  b='site-safeguard-backups/self-questions-'+str(time.time_ns())+'-'+p.rsplit('/',1)[1]
+                  f.storbinary('STOR '+b,io.BytesIO(old[p]));assert read(b)==old[p]
+              for p in paths:assert read(p)==old[p], 'CONCURRENT_CHANGE'
+              touched=[]
+              try:
+                  for p in paths:
+                      touched.append(p);f.storbinary('STOR '+p,io.BytesIO(updated[p]));assert read(p)==updated[p]
+                  root='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+                  def get(p):
+                      with urllib.request.urlopen(root+p+('?v='+str(time.time_ns())),timeout=30) as r:return r.read()
+                  live=json.loads(get('questions.json'))
+                  assert [q['title'] for q in live['questions'] if q.get('category')=='self']==titles
+                  assert all(x.encode() in get('index.html') for x in [titles[0],titles[17],titles[24]])
+              except BaseException:
+                  for p in reversed(touched):f.storbinary('STOR '+p,io.BytesIO(old[p]))
+                  for p in touched:assert read(p)==old[p]
+                  raise
+          print('SELF_QUESTIONS_PUBLISHED_25')
+          PY
