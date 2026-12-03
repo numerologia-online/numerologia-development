@@ -1,0 +1,126 @@
+name: Targeted analytics accuracy release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/insights-accuracy-patch-20261204.yml']
+permissions:
+  contents: read
+concurrency:
+  group: insights-accuracy-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate, back up and publish analytics only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,hashlib,subprocess,tempfile,pathlib,urllib.request,urllib.error,json
+          DOMAIN='xn--c1adkkdfjbp1a4l.online'
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def patch(s,a,b):
+              if s.count(a)!=1: raise RuntimeError('Unexpected live anchor: '+a[:65])
+              return s.replace(a,b,1)
+          def patch_php(s):
+              s=patch(s,"SELECT id,product_code,resource_id,amount_kopeks,currency,created_at,verified_at FROM numi_orders","SELECT id,product_code,resource_id,amount_kopeks,currency,created_at,verified_at,provider FROM numi_orders")
+              if "provider='referral_bonus'" not in s or "'aggregate_product_only'" not in s: raise RuntimeError('Unexpected order policy')
+              s=patch(s,"'orders'=>0,'subscriptions'=>0,'revenue'=>0,'subscription_revenue'=>0","'orders'=>0,'subscriptions'=>0,'revenue'=>0,'subscription_revenue'=>0,'bonus_only_orders'=>0,'monetary_orders'=>0")
+              s=patch(s,"$attributed=0;$clubTotal=0;$revenue=0;","$attributed=0;$clubTotal=0;$revenue=0;$bonusOnly=0;$monetary=0;")
+              s=patch(s,"$revenue+=$amount;$section=","$revenue+=$amount;$isBonus=$o['provider']==='referral_bonus'&&(int)$o['amount_kopeks']===0;$bonusOnly+=(int)$isBonus;$monetary+=(int)($amount>0);$section=")
+              s=patch(s,"$rows[$key]['orders']++;","$rows[$key]['orders']++;$rows[$key]['bonus_only_orders']+=(int)$isBonus;$rows[$key]['monetary_orders']+=(int)($amount>0);")
+              s=patch(s,"'revenue'=>$revenue,'attributed'=>$attributed","'revenue'=>$revenue,'bonus_only_orders'=>$bonusOnly,'monetary_orders'=>$monetary,'attributed'=>$attributed")
+              s=patch(s,"day,COUNT(DISTINCT session_id) sessions,SUM(event_type='click') clicks","day,COUNT(DISTINCT session_id) sessions,SUM(event_type='page') pages,SUM(event_type='click') clicks")
+              s=patch(s,"$d['sessions']=(int)$d['sessions'];$d['clicks']","$d['sessions']=(int)$d['sessions'];$d['pages']=(int)$d['pages'];$d['clicks']")
+              s=patch(s,"'day'=>$paidDay,'sessions'=>0,'clicks'=>0,'orders'=>0","'day'=>$paidDay,'sessions'=>0,'pages'=>0,'clicks'=>0,'orders'=>0")
+              return s
+          def patch_js(s):
+              s=patch(s,"function oneTimeOrders(row){return Math.max(0,Number(row.orders||0)-Number(row.subscriptions||0));}","""function oneTimeOrders(row){return row.orders===null||row.subscriptions===null?null:Math.max(0,Number(row.orders||0)-Number(row.subscriptions||0));}
+            function pageVisits(report){
+              if(!Array.isArray(report.sources)||!report.sources.every(r=>Number.isSafeInteger(r.pages)&&r.pages>=0))return null;
+              return report.sources.reduce((n,r)=>n+r.pages,0);
+            }
+            function honestSales(row,report,view){
+              const itemUnknown=!['sources','days'].includes(view)&&report.attribution==='aggregate_product_only'&&row.item!=='-';
+              const sourceUnknown=view==='sources'&&row.source!=='unattributed'&&Number(report.totals?.unattributed)>0;
+              if(!itemUnknown&&!sourceUnknown)return row;
+              const r={...row,_sales_unavailable:true};
+              for(const k of ['orders','subscriptions','revenue','subscription_revenue','conversion','club_conversion','bonus_only_orders','monetary_orders']){
+                if(itemUnknown||r[k]==null||Number(r[k])===0)r[k]=null;
+              }
+              return r;
+            }""")
+              s=patch(s,"rows=rows.map(r=>({...r,one_time_orders:oneTimeOrders(r),title:","rows=rows.map(r=>honestSales(r,report,view)).map(r=>({...r,one_time_orders:oneTimeOrders(r),title:")
+              s=patch(s,"completeSections,oneTimeOrders};","completeSections,oneTimeOrders,pageVisits};")
+              s=patch(s,"const format=(key,value)=>['ctr','conversion','club_conversion'].includes(key)?pct(value):['revenue','subscription_revenue'].includes(key)?money.format(Number(value||0)):value===null||value===undefined?'—':number.format(Number(value));","const format=(key,value)=>value==null?'—':['ctr','conversion','club_conversion'].includes(key)?pct(value):['revenue','subscription_revenue'].includes(key)?money.format(Number(value)):number.format(Number(value));")
+              s=patch(s,"sources:[['sessions','Посещения страниц']","sources:[['pages','Посещения страниц']")
+              s=patch(s,"days:[['sessions','Посещения страниц']","days:[['pages','Посещения страниц']")
+              s=patch(s,"view==='sources'?'sessions':view==='days'?'day':'clicks'","view==='sources'?'pages':view==='days'?'day':'clicks'")
+              s=patch(s,"sources:'sessions',days:'day'","sources:'pages',days:'day'")
+              s=patch(s,"ctr:'CTR по просмотрам'","ctr:'CTR по сеансам'")
+              s=patch(s,"conversion:'Заказы / просмотры строки'","conversion:'Заказы / сеансы строки'")
+              s=patch(s,"club_conversion:'Подписки / просмотры строки'","club_conversion:'Подписки / сеансы строки'")
+              s=patch(s,"sessions:'Посещения страниц',pages:'Открытия страниц'","sessions:'Сеансы загрузки',pages:'Посещения страниц',bonus_only_orders:'Покупки полностью за бонусы',monetary_orders:'Заказы с денежной частью'")
+              s=patch(s,"$('total-sessions').textContent=number.format(data.totals.sessions);","$('total-sessions').textContent=format('pages',pageVisits(data));")
+              s=patch(s,"$('total-club').textContent='из них подписок — '+number.format(data.totals.subscriptions);","$('total-club').textContent='подписок — '+number.format(data.totals.subscriptions)+(data.totals.bonus_only_orders==null?'':' · полностью за бонусы — '+number.format(data.totals.bonus_only_orders));")
+              line=next(l for l in s.splitlines() if "$('detail-title').textContent=title(row);" in l)
+              s=patch(s,line,line+"\n    if(row._sales_unavailable)$('detail-section').textContent+=' · Прочерк: точная привязка покупок неизвестна.';")
+              line=next(l for l in s.splitlines() if "$('updated').textContent='Обновлено" in l)
+              s=patch(s,line,patch(line,"data.totals.unattributed+'.';","data.totals.unattributed+'.'+(data.attribution==='aggregate_product_only'||Number(data.totals.unattributed)>0?' Прочерк в оплатах — нет точных данных о привязке.':'');"))
+              return s
+          def validate(desired):
+              with tempfile.TemporaryDirectory() as t:
+                  p=pathlib.Path(t)
+                  (p/'report.php').write_bytes(desired['api/numi-insights.php'])
+                  (p/'report.cjs').write_bytes(desired['insights/insights.js'])
+                  subprocess.run(['php','-l',str(p/'report.php')],check=True)
+                  subprocess.run(['node','--check',str(p/'report.cjs')],check=True)
+                  subprocess.run(['node','-e',"""const a=require(process.argv[1]),assert=require('node:assert/strict');
+          const r={attribution:'aggregate_product_only',totals:{unattributed:3},rows:[{section:'moment',item:'q_1',title:'Question',clicks:27,orders:0,subscriptions:0,revenue:0},{section:'moment',item:'-',title:'Section',orders:3,subscriptions:1,bonus_only_orders:1}],sources:[{source:'telegram',campaign:'-',pages:9,sessions:4,orders:0,revenue:0},{source:'unattributed',campaign:'-',pages:0,sessions:0,orders:3,revenue:100}]};
+          const q=a.filteredRows(r,'interest',{kind:'question'})[0];assert.equal(q.clicks,27);assert.equal(q.orders,null);assert.equal(q.one_time_orders,null);assert.equal(q.revenue,null);assert.equal(a.pageVisits(r),9);const src=a.filteredRows(r,'sources');assert.equal(src[0].orders,null);assert.equal(src[1].orders,3);assert.equal(a.filteredRows(r,'sales',{section:'moment',kind:'section'})[0].orders,3);console.log('Report fixture checks passed');""",str(p/'report.cjs')],check=True)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              root=f.pwd().rstrip('/');base=root+'/www/'+DOMAIN+'/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def write(p,b):
+                  f.storbinary('STOR '+p,io.BytesIO(b))
+                  if read(p)!=b: raise RuntimeError('FTP checksum mismatch')
+              paths=['api/numi-insights.php','insights/insights.js','insights/index.html']
+              old={p:read(base+p) for p in paths}
+              html=old[paths[2]].decode()
+              if 'total-sessions' not in html or 'insights.js' not in html: raise RuntimeError('Unexpected dashboard')
+              newhtml,n=__import__('re').subn(r'((?:src=["\x27])(?:/insights/|\./)?insights\.js)(?:\?[^"\x27]*)?(["\x27])',r'\g<1>?v=accuracy-20261204\2',html)
+              if n!=1: raise RuntimeError('Unexpected dashboard script reference')
+              desired={paths[0]:patch_php(old[paths[0]].decode()).encode(),paths[1]:patch_js(old[paths[1]].decode()).encode(),paths[2]:newhtml.encode()}
+              validate(desired)
+              backup=root+'/site-safeguard-backups/insights-accuracy-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+              f.mkd(backup)
+              for p,b in old.items(): write(backup+'/'+p.replace('/','__')+'.bak',b)
+              if any(read(base+p)!=b for p,b in old.items()):raise RuntimeError('Concurrent live edit')
+              touched=[]
+              try:
+                  for p,b in desired.items():
+                      touched.append(p);write(base+p,b)
+                  def get(p):
+                      req=urllib.request.Request('https://'+DOMAIN+'/'+p,headers={'Cache-Control':'no-cache','User-Agent':'Numi release verification'})
+                      with urllib.request.urlopen(req,timeout=25) as res:return res.read()
+                  status=json.loads(get('api/numi-insights.php?action=health'))
+                  if not status.get('ok') or not status.get('database'):raise RuntimeError('Analytics health failed')
+                  try:
+                      get('api/numi-insights.php')
+                      raise RuntimeError('Report unexpectedly accessible')
+                  except urllib.error.HTTPError as e:
+                      if e.code!=401:raise
+                  for p in paths[1:]:
+                      if sha(get(p+'?verify='+str(time.time_ns())))!=sha(desired[p]):raise RuntimeError('HTTP checksum mismatch')
+                  print('INSIGHTS_ACCURACY_RELEASE success=true backup=true http_verified=true schema_unchanged=true checkout_unchanged=true')
+              except BaseException:
+                  for p in reversed(touched):write(base+p,old[p])
+                  print('INSIGHTS_ACCURACY_RELEASE rolled_back=true')
+                  raise
+          PY
