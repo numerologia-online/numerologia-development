@@ -1,0 +1,75 @@
+name: Audit bonus grants read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bonus-grants-readonly-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect bonus controls and query grants without changing data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          cat > /tmp/bonus-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6+JXRKGCEFfgLh+xBhmK
+          4HmLJlJTNKf2yFmtiN356U+jYCO0YpYsTWHYT5VDCta3Fx8k0vwnQ3dafG8metDe
+          U7jC8cnRQ0NSkhp6r3PpLWmuNDWZKwOmtACco+VRFsC7MOofLnzDId0cJQ71PSTS
+          N1md+rb8qTl3mieRN7dGvuPLVQXZfsb10JeYl1dfNIEkHe1SMkGwwPnTTEt4ONfB
+          Ymko5Uqs2aj8mOv3aCUwYRquEqVvFnYTknaiKe81EzoIGNULgR7VtZ54XKMSFQnz
+          2OWqbkS0jDW0sIc7hTuWf/nzt+4O6O6O6IWhp2eNwKLe09f+uJGBc+QxfUJyauwL
+          dwIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib,json,re,subprocess
+          p=pathlib.Path('/tmp/bonus-private-audit');p.mkdir()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              folder=home+'/private/numi-account-20261031/'
+              texts={}
+              for name in ('referral-redemptions.php','referrals.php','core.php'):
+                  texts[name]=read(folder+name).decode()
+              s=texts['referral-redemptions.php']
+              def func(name):
+                  m=re.search(r'function\s+'+name+r'\s*\(.*?(?=\nfunction\s|\Z)',s,re.S)
+                  return m.group(0) if m else 'MISSING'
+              data={'owner_grant_check':func('nrOwnerPilotAllowed'),'owner_grant':func('nrOwnerPilotGrant'),
+                  'grant_calling_locations':{k:[line.strip() for line in v.splitlines() if 'nrOwnerPilotGrant(' in line or 'INSERT INTO numi_referral_pilot_grants' in line] for k,v in texts.items()}}
+              try:
+                  (p/'db.php').write_bytes(read(home+'/private/db.php'))
+                  db_present=True
+              except Exception:
+                  db_present=False
+          if db_present:
+              (p/'query.php').write_text("""<?php
+          error_reporting(0);ini_set('display_errors','0');
+          try {
+              require __DIR__.'/db.php';
+              if(!function_exists('getDB'))throw new Exception('DB_HELPER_UNAVAILABLE');
+              $db=getDB();$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+              $db->exec('SET SESSION TRANSACTION READ ONLY');
+              $db->beginTransaction();
+              $rows=$db->query("SELECT g.account_id,a.email,SUM(g.bonus_kopeks) AS total_kopeks,COUNT(*) AS grants FROM numi_referral_pilot_grants g LEFT JOIN numi_accounts a ON a.id=g.account_id GROUP BY g.account_id,a.email")->fetchAll(PDO::FETCH_ASSOC);
+              $counts=$db->query("SELECT COUNT(*) AS entries,COUNT(DISTINCT account_id) AS accounts FROM numi_referral_pilot_grants")->fetch(PDO::FETCH_ASSOC);
+              $db->rollBack();echo json_encode(['ok'=>true,'counts'=>$counts,'rows'=>$rows],JSON_UNESCAPED_UNICODE);
+          } catch (Throwable $e) {echo json_encode(['ok'=>false,'error'=>'DATABASE_NOT_REACHABLE']);}
+          """)
+              r=subprocess.run(['php',str(p/'query.php')],capture_output=True,text=True,timeout=40)
+              try:data['db']=json.loads(r.stdout)
+              except Exception:data['db']={'ok':False,'error':'DATABASE_QUERY_UNAVAILABLE'}
+          else:data['db']={'ok':False,'error':'DB_CONFIG_UNAVAILABLE'}
+          (p/'result.json').write_text(json.dumps(data,ensure_ascii=False))
+          PY
+          openssl rand -hex 32 > /tmp/bonus-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/bonus-public.pem -in /tmp/bonus-pass -out /tmp/bonus-key.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/bonus-pass -in /tmp/bonus-private-audit/result.json -out /tmp/bonus-result.enc
+          printf 'AUDIT_KEY=';base64 -w0 /tmp/bonus-key.enc;printf '\nAUDIT_DATA=';base64 -w0 /tmp/bonus-result.enc;printf '\n'
