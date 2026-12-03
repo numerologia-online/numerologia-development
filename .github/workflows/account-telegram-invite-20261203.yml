@@ -1,0 +1,64 @@
+name: Add Telegram invitation to account overview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/account-telegram-invite-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Safely update account overview
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,urllib.request
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/index.html'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'STAGING_MISMATCH'
+              before=read(path);html=before.decode()
+              assert 'id="numi-telegram-invite-web"' not in html,'ALREADY_INSTALLED'
+              needle='<div id="account-overview">'
+              assert html.count(needle)==1,'BASELINE_CHANGED'
+              block="""<div id="account-overview">
+              <aside id="numi-telegram-invite-web" hidden style="margin:0 0 16px;padding:17px 18px;border:1px solid #bfd5c4;border-radius:16px;background:#edf5ed;color:#204a38;line-height:1.45">
+                <strong style="display:block;font-size:17px;margin-bottom:5px">Будем ближе в Telegram 🤍</strong>
+                <span style="display:block;font-size:14px">Подпишитесь на ежедневный личный расчёт и сохраняйте ответы в нашем боте, чтобы они всегда были под рукой.</span>
+                <a href="https://t.me/Numerologiaonline_bot" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:12px;padding:10px 15px;border-radius:10px;background:#1f513b;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Открыть Telegram-бота →</a>
+              </aside>
+              <script>
+                document.addEventListener('DOMContentLoaded',function(){
+                  var invite=document.getElementById('numi-telegram-invite-web');
+                  var webapp=window.Telegram&&window.Telegram.WebApp;
+                  var inside=!!(webapp&&(webapp.initData||(webapp.platform&&webapp.platform!=='unknown')));
+                  if(invite&&!inside)invite.hidden=false;
+                });
+              </script>"""
+              html=html.replace(needle,block,1);after=html.encode()
+              assert after.count(b'id="numi-telegram-invite-web"')==1
+              backup=home+'/site-safeguard-backups/account-telegram-invite-'+str(time.time_ns());f.mkd(backup)
+              put(backup+'/index.html.bak',before);put(backup+'/index.html.ready',after)
+              assert read(path)==before,'CONCURRENT_CHANGE'
+              try:
+                  f.rename(backup+'/index.html.ready',path)
+                  assert read(path)==after,'VERIFY_FAILED'
+                  req=urllib.request.Request('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/?inviteaudit='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(req,timeout=25) as resp:published=resp.read()
+                  assert b'numi-telegram-invite-web' in published,'HTTP_NOT_UPDATED'
+              except BaseException:
+                  if read(path)==after:f.rename(backup+'/index.html.bak',path)
+                  print('ROLLBACK_ATTEMPTED');raise
+          print('ACCOUNT_TELEGRAM_INVITE_PUBLISHED')
+          PY
