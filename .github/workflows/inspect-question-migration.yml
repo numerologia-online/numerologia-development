@@ -1,0 +1,40 @@
+name: Inspect question migration constraints
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-question-migration.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Inspect question mapping without exposing content
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,json
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              root=home+'/private/numi-account-20261031/'
+              for name in ('moment-love-paid.php','moment-money25.php','moment-money25-owner-prompts.php','core.php','fulfillment.php','store.php'):
+                  s=read(root+name)
+                  print('FILE',name,'range_tokens',list(sorted(set(re.findall(r'money-0(?:01|25|26|50)',s)))),'count25_refs',s.count('===25')+s.count('==25'))
+                  for fn in re.finditer(r'function\s+(\w+)\s*\(',s):
+                      start=fn.start();n=re.search(r'\nfunction\s+\w+\s*\(',s[fn.end():]);end=fn.end()+n.start() if n else len(s);body=s[start:end]
+                      if 'money-' in body:
+                          print('AFFECTED_FN',fn.group(1),'money_regex_count',len(re.findall(r'preg_match',body)),'question_refs',body.count('Questions'))
+              s=read(root+'moment-money25-owner-prompts.php')
+              print('PROMPT_QUESTION_ROWS',len(re.findall(r"'money-0[0-9][0-9]'\\s*=>",s)))
+              for name in ('moment-money25-questions.json',):
+                  s=read(root+name);j=json.loads(s)
+                  print('PRIVATE_CATALOG_KIND',type(j).__name__,'LEN',len(j))
+              s=read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/questions.json')
+              j=json.loads(s);money=[q for q in j['questions'] if q['category']=='money']
+              print('PUBLIC_QUESTIONS',len(money),'FIRST',money[0]['id'],'LAST',money[-1]['id'])
+          PY
