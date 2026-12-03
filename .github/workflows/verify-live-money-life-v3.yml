@@ -1,0 +1,48 @@
+name: Verify live money question prompts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-live-money-life-v3.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check published prompt data and public catalogue
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib,tempfile,subprocess,json
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+                  home=f.pwd().rstrip('/')
+                  def read(path):
+                      b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+                  (p/'prompt.php').write_bytes(read(home+'/private/numi-account-20261031/moment-money25-owner-prompts.php'))
+                  (p/'public.json').write_bytes(read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/questions.json'))
+              (p/'moment-money001.php').write_text("""<?php
+          function momLoveDate($v) { return [2026,1,1]; }
+          function momMoney001Data($b,$d) { return ['личный_год_1_9'=>2,'трактовка_года'=>'год','личный_месяц_1_9'=>3,'трактовка_связки_года_и_месяца'=>['Деньги'=>'текст'],'дата_анализа'=>$d]; }
+          function naMatrix($b) { return ['rightSpoke'=>['outer'=>4,'near'=>5],'channels'=>['moneyPoint'=>6]]; }
+          """)
+              (p/'verify.php').write_text("""<?php
+          require __DIR__.'/prompt.php';
+          $doc=json_decode(file_get_contents(__DIR__.'/public.json'),true,512,JSON_THROW_ON_ERROR);
+          $items=array_values(array_filter($doc['questions'],fn($q)=>$q['category']==='money'));
+          if(count($items)!==25)throw new Exception('PUBLIC_COUNT');
+          foreach($items as $item) {
+              $m=momMoneyDraftMessages($item['id'],'1986-09-09','2026-12-15','2026-12-03');
+              $payload=json_decode($m[1]['content'],true,512,JSON_THROW_ON_ERROR);
+              $p=$payload['показатели'];$points=$p['показатели_матрицы_1_22'];
+              if($payload['вопрос']!==$item['title']||$p['личный_год_1_9']!==2||$p['личный_месяц_1_9']!==3||count($points)!==3||$points['что_блокирует_деньги']!==4||$points['денежный_поток']!==5||$points['точка_заработка_под_долларом']!==6)throw new Exception('PAYLOAD_MISMATCH');
+          }
+          echo "LIVE_25_PROMPTS_AND_FIVE_VALUES_OK\\n";
+          """)
+              subprocess.run(['php','-l',str(p/'prompt.php')],check=True)
+              subprocess.run(['php',str(p/'verify.php')],check=True)
+          PY
