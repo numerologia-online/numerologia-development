@@ -1,0 +1,53 @@
+name: Refine life owner points
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/self-owner-points-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Limit inputs while preserving owner gate
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error
+          path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
+          old_positions="$positions=['истинное я'=>['trueSelf',$m['center']],'характер'=>['character',$m['left']],'точка роста'=>['growth',$m['corners']['bottomRight']],'жизненный урок'=>['lifeLesson',$m['bottom']],'ресурс'=>['energyLeak',$m['center']]];"
+          new_positions="$positions=['истинное я'=>['trueSelf',$m['center']],'точка роста'=>['growth',$m['corners']['bottomRight']],'жизненный урок'=>['lifeLesson',$m['bottom']]];"
+          old_prefix="'день рождения'=>$m['left'],'месяц рождения'=>$m['top'],"
+          old_prompt="Сервер уже рассчитал день и месяц рождения, показатели матрицы и личные периоды; не пересчитывай их."
+          new_prompt="Сервер уже рассчитал три показателя матрицы и личные год и месяц; не пересчитывай их. Дата рождения участвовала в расчёте этих показателей."
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              previous=read(path);s=previous.decode()
+              assert s.count(old_positions)==1 and s.count(old_prefix)==1 and s.count(old_prompt)==1
+              updated=s.replace(old_positions,new_positions).replace(old_prefix,'').replace(old_prompt,new_prompt).encode()
+              assert "naTestOwner($account)" in s and "momLovePeriod($birth,$asOf)" in s
+              with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+                  tmp.write(updated);tmp.flush();subprocess.run(['php','-l',tmp.name],check=True)
+              backup='site-safeguard-backups/self-points-'+str(time.time_ns())+'.php.bak'
+              f.storbinary('STOR '+backup,io.BytesIO(previous));assert read(backup)==previous
+              assert read(path)==previous
+              try:
+                  f.storbinary('STOR '+path,io.BytesIO(updated));assert read(path)==updated
+                  origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/self-answer.php'
+                  for method in ('GET','POST'):
+                      req=urllib.request.Request(origin,data=b'{}' if method=='POST' else None,method=method,headers={'Content-Type':'application/json'})
+                      try:
+                          with urllib.request.urlopen(req,timeout=30):raise RuntimeError('GUEST_ALLOWED')
+                      except urllib.error.HTTPError as e:assert e.code in (401,403)
+              except BaseException:
+                  f.storbinary('STOR '+path,io.BytesIO(previous));assert read(path)==previous
+                  raise
+          print('THREE_POINTS_TWO_PERIODS_OWNER_ONLY_OK')
+          PY
