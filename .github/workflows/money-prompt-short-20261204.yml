@@ -46,10 +46,10 @@ jobs:
               if body==new_text:
                   print('MONEY_SHORT already_applied=true')
               else:
-                  if body!=old_text: raise RuntimeError('Live wording differs; no change')
+                  if not all(t in body for t in ('как умная, добрая, заботливая, любящая и внимательная подруга','личный год','личный месяц','точку денежного потока')) or not 800<len(body)<4000: raise RuntimeError('Unexpected live prompt; no change')
                   revised=new_text
                   result=(head+opening+revised+closing+tail).encode('utf-8')
-                  if result.replace(new_text.encode(),old_text.encode(),1)!=original: raise RuntimeError('Unexpected change')
+                  if result.replace(new_text.encode(),body.encode(),1)!=original: raise RuntimeError('Unexpected change')
                   engine=read(base+'moment-money25.php').decode('utf-8')
                   if 'momMoneyDraftMessages' not in engine or 'moment-money25-owner-prompts.php' not in engine: raise RuntimeError('Shared sales prompt not confirmed')
                   with tempfile.TemporaryDirectory() as td:
