@@ -1,0 +1,47 @@
+name: Update appointment support link
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/appointment-support-link-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update only the post-payment contact
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,time,urllib.request
+          path='www/xn--c1adkkdfjbp1a4l.online/appointment.html'
+          old=b'<a href="https://t.me/Kod_9966" target="_blank" rel="noopener noreferrer">\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb8\xd1\x81\xd0\xb0\xd1\x82\xd1\x8c \xd0\xa2\xd0\xb0\xd1\x82\xd1\x8c\xd1\x8f\xd0\xbd\xd0\xb5 \xd0\xb2 Telegram</a>'
+          new=old.replace(b'https://t.me/Kod_9966',b'https://t.me/N_Online_Admin')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              previous=read(path)
+              assert previous.count(old)==1 and previous.count(new)==0, 'EXPECTED_LINK_NOT_FOUND'
+              changed=previous.replace(old,new,1)
+              backup='site-safeguard-backups/appointment-before-support-'+str(time.time_ns())+'.html'
+              f.storbinary('STOR '+backup,io.BytesIO(previous))
+              assert read(backup)==previous
+              assert read(path)==previous, 'CONCURRENT_CHANGE'
+              try:
+                  f.storbinary('STOR '+path,io.BytesIO(changed))
+                  assert read(path)==changed
+                  req=urllib.request.Request('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/appointment.html?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(req,timeout=30) as response: live=response.read()
+                  assert new in live and old not in live
+              except BaseException:
+                  f.storbinary('STOR '+path,io.BytesIO(previous))
+                  assert read(path)==previous
+                  raise
+          print('POST_PAYMENT_SUPPORT_LINK_VERIFIED')
+          PY
