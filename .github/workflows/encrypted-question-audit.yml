@@ -1,0 +1,43 @@
+name: Inspect encrypted deployment source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/encrypted-question-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Encrypt selected application source
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          cat > /tmp/numi-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0ImundVUA9ZssInhpuh/
+          /FechAprBpulsj+Ds3W5yARjAqADHBiP4dynFSW4/laCINTUF9xBY23ux0HscPhf
+          ZVn6AMw3viDT5PHQlvhDTfNLk9fFeQDA0y2NE8gXYzzxgKGa1ClIToNsy8DVN9Ic
+          66s9FldsAiN4+vh87HOrLWT5KqvDaHwpXZdMYyLzRM1Fr7ygyI13LLx0v2rwt1vD
+          8iLWeLH44cMU2OLCSzgLkdBJxaiGLB1vAI5TR1DN3OHh1BwOfRNrJ73fj9DqMOx+
+          24D2Lx4O6WED+ajQ325fc11gST/8asBhlvH7UBhVpYM8yYkdljp+2rGUv4TzxBRf
+          rwIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          p=pathlib.Path('/tmp/numi-code');p.mkdir()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              for name in ('moment-love-paid.php','moment-money25.php','moment-money25-owner-prompts.php','core.php','fulfillment.php','store.php','moment-money25-questions.json'):
+                  b=io.BytesIO();f.retrbinary('RETR '+home+'/private/numi-account-20261031/'+name,b.write);(p/name).write_bytes(b.getvalue())
+              for name in ('questions.json','moment.js','index.html','money-owner-test.php'):
+                  b=io.BytesIO();f.retrbinary('RETR '+home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'+name,b.write);(p/('web-'+name)).write_bytes(b.getvalue())
+          PY
+          tar -czf /tmp/numi-code.tar.gz -C /tmp/numi-code .
+          openssl rand -hex 32 > /tmp/numi-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/numi-public.pem -in /tmp/numi-pass -out /tmp/numi-pass.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/numi-pass -in /tmp/numi-code.tar.gz -out /tmp/numi-code.enc
+          printf 'ENCRYPTED_KEY='; base64 -w0 /tmp/numi-pass.enc; printf '\nENCRYPTED_CODE='; base64 -w0 /tmp/numi-code.enc; printf '\n'
