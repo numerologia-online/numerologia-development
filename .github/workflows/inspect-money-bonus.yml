@@ -1,0 +1,38 @@
+name: Inspect money bonus handling
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-money-bonus.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect live purchase guards
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,re,os
+          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              root=f.pwd().rstrip('/')+'/private/numi-account-20261031/'
+              for name in ('moment-love-paid.php','wallet-real.php','wallet-real-payment.php'):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+root+name,b.write)
+                  s=b.getvalue().decode()
+                  print(name)
+                  for pattern in ('naRealWalletBalance', 'bonus_available_kopeks', 'expected_bonus_kopeks', 'use_bonus', 'REAL_INSUFFICIENT_BALANCE', 'momPaidPurchase'):
+                      print(pattern, s.count(pattern))
+                  for m in re.finditer(r'function\s+(\w+)\s*\(',s):
+                      start=m.start()
+                      nxt=re.search(r'\nfunction\s+\w+\s*\(',s[m.end():])
+                      end=m.end()+nxt.start() if nxt else len(s)
+                      body=s[start:end]
+                      if 'naRealWalletBalance' in body and ('price' in body or 'bonus' in body):
+                          print('BALANCE_GUARD_FUNCTION',m.group(1),'BONUS_PRESENT',bool(re.search('bonus',body,re.I)))
+          PY
