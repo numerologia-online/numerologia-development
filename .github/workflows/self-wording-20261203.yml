@@ -1,4 +1,4 @@
-name: Adapt live love prompt for life owner preview
+name: Add save and share actions to life owner preview
 on:
   push:
     branches: [main]
@@ -12,66 +12,104 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Read live love prompt and adapt only life prompt
+      - name: Reuse owner save and share controls for life answers
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error,pathlib
-          path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
+          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error,pathlib,re,json
+          root='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          names=('owner-save.php','moment.js','index.html')
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def write(p,b):
                   f.storbinary('STOR '+p,io.BytesIO(b));assert read(p)==b
-              previous=read(path);s=previous.decode()
-              opening="<<<'PROMPT'\n";closing="\nPROMPT;"
-              assert s.count(opening)==1 and s.count(closing)==1
-              head,rest=s.split(opening,1);body,tail=rest.split(closing,1)
-              assert 'function selfOrderedIndicators(' in head and 'naTestOwner($account)' in head
-              assert 'Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты.' in body
-              love_path='private/numi-account-20261031/moment-love001.php'
-              love_bytes=read(love_path)
-              love=love_bytes.decode()
-              assert love.count(opening)==1 and love.count(closing)==1
-              source=love.split(opening,1)[1].split(closing,1)[0]
-              assert 'Первое предложение должно начинаться с непосредственного ответа на заданный вопрос.' in source
-              assert 'Два содержательных абзаца, ориентир 1000–1500 знаков.' in source
-              replacements=[
-                  ('с глубоким пониманием человеческих отношений','с глубоким пониманием человеческой природы и жизненных обстоятельств'),
-                  ('Сервер уже рассчитал значимые показатели матриц и совместимости по 22 арканам (8 Справедливость, 11 Сила, 22 Шут) и личных периодов по системе 1–9.','Сервер уже рассчитал три показателя матрицы и два личных периода, личный год и личный месяц.'),
-                  ('самостоятельно выбирай наиболее значимые нюансы.','самостоятельно выбирай наиболее значимые нюансы. Используй авторские трактовки как смысловую основу для собственного анализа, раскрывая их своими словами и сохраняя исходный смысл.'),
-                  ('Это символическая интерпретация, а не знание реальных чувств, поступков или будущего.','Это символическая интерпретация, а не достоверное знание обстоятельств жизни или будущего.'),
-                  ('Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах.','Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах.'),
-                  ('Возможны самые разные чувства, от любви и нежности до скуки, обиды, равнодушия и полного отсутствия интереса.','Возможны самые разные жизненные тенденции, от благоприятных перемен и новых возможностей до сложностей и периодов неопределённости.')
-              ]
-              revised=source
-              for old,new in replacements:
-                  assert revised.count(old)==1, 'LOVE_SOURCE_DIFFERS: '+old
-                  revised=revised.replace(old,new,1)
-              assert 'Ты опытный нумеролог, к которому женщина обратилась за советом и разъяснением своей ситуации.' in body,'SELF_BASELINE_DIFFERS'
-              assert 'Пусть разные сочетания меняют главный смысл, эмоциональные оттенки и ход объяснения, а не только формулировки.' in revised
-              print('SELF_ADAPTED_PROMPT',revised)
-              updated=(head+opening+revised+closing+tail).encode()
-              assert updated.decode().replace(opening+revised+closing,opening+body+closing,1)==s
+              before={n:read(root+n) for n in names}
+              life=read(root+'self-answer.php')
+              assert b'naTestOwner($account)' in life and b'function selfOrderedIndicators(' in life
+              js=before['moment.js'].decode()
+              start=js.index('  function toggleSelfOwner(');end=js.index('  function toggleMoneyPilot(',start)
+              block=js[start:end]
+              assert 'if(!ownerMode||!moneyForm)return;' in block and "fetch('./self-answer.php'" in block
+              old="        result.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));"
+              new="""        const answer=data.answer.trim();
+                  result.replaceChildren(elem('div','moment-answer-text',answer));
+                  const periodLabel=period==='date'?date.value:'Текущий период';
+                  addLoveAnswerActions(result,q,answer,birth.value,periodLabel);"""
+              assert block.count(old)==1 and 'addLoveAnswerActions(' not in block
+              js=js[:start]+block.replace(old,new,1)+js[end:]
+              oldreport="(q.category==='money'?'\\nПериод: ':'\\nДата рождения мужчины: ')"
+              newreport="(['money','self'].includes(q.category)?'\\nПериод: ':'\\nДата рождения мужчины: ')"
+              assert js.count(oldreport)==1,'REPORT_BASELINE_DIFFERS'
+              js=js.replace(oldreport,newreport,1)
+              save=before['owner-save.php'].decode()
+              oldcat="in_array(($item['category']??null),['love','money'],true)"
+              newcat="in_array(($item['category']??null),['love','money','self'],true)"
+              assert save.count(oldcat)==1 and 'naTestOwner($account)' in save and "provider='telegram'" in save
+              save=save.replace(oldcat,newcat,1)
+              html=before['index.html'].decode()
+              match=re.search(r'(src="\./moment\.js\?v=)([^"]+)(")',html)
+              assert match
+              html=html[:match.start(2)]+'self-save-share-20261204'+html[match.end(2):]
+              after={'owner-save.php':save.encode(),'moment.js':js.encode(),'index.html':html.encode()}
               with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)/'self-answer.php';p.write_bytes(updated);subprocess.run(['php','-l',str(p)],check=True)
-              backup='site-safeguard-backups/self-love-style-'+str(time.time_ns())+'.php.bak';write(backup,previous)
-              assert read(path)==previous
-              stage='site-safeguard-backups/self-stage-'+str(time.time_ns())+'.php'
+                  for n in ('owner-save.php','moment.js'):
+                      p=pathlib.Path(d)/n;p.write_bytes(after[n]);subprocess.run(['php','-l',str(p)] if n.endswith('.php') else ['node','--check',str(p)],check=True)
+                  a=js.index('  function addLoveAnswerActions(');b=js.index('  function closeLovePanels(',a)
+                  helper=js[a:b]
+                  test=pathlib.Path(d)/'test.js'
+                  test.write_text("""const assert=require('node:assert/strict');
+              let sent,shared;
+              const siteLink='https://example.test/moment/',botLink='https://t.me/example';
+              function elem(tag,cls,txt){return {tag,cls,textContent:txt,children:[],events:{},append(...x){this.children.push(...x)},setAttribute(){},addEventListener(k,f){this.events[k]=f}}}
+              const fetch=async(url,args)=>{sent={url,body:JSON.parse(args.body)};return {ok:true,json:async()=>({ok:true})}};
+              const navigator={share:async v=>{shared=v}};
+              function openTelegramLink(){throw Error('unexpected fallback')}
+              """+helper+"""
+              (async()=>{
+                const q={id:'self-001',title:'Что меня ждёт?',category:'self'};
+                const c=elem('div','','');const answer='Проверочный текст. '.repeat(30);
+                addLoveAnswerActions(c,q,answer,'09.09.1986','Текущий период');
+                const [save,share]=c.children[0].children;
+                await save.events.click();await share.events.click();
+                assert.equal(sent.url,'./owner-save.php');assert.equal(sent.body.question_id,q.id);
+                assert(sent.body.text.includes(answer));assert(sent.body.text.includes('Период: Текущий период'));assert(!sent.body.text.includes('Дата рождения мужчины'));
+                assert.equal(shared.text,sent.body.text);
+                console.log('SELF_SAVE_SHARE_MOCK_OK');
+              })().catch(e=>{console.error(e);process.exit(1)});
+              """)
+                  subprocess.run(['node',str(test)],check=True)
+              backup='site-safeguard-backups/self-save-'+str(time.time_ns())
+              f.mkd(backup)
+              for n in names:
+                  write(backup+'/'+n+'.bak',before[n]);write(backup+'/'+n+'.ready',after[n])
+              changed=[]
+              origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+              def http(n,post=False):
+                  req=urllib.request.Request(origin+n,data=b'{}' if post else None,headers={'Content-Type':'application/json'} if post else {})
+                  try:
+                      with urllib.request.urlopen(req,timeout=25) as r:return r.status,r.read()
+                  except urllib.error.HTTPError as e:return e.code,e.read()
+              status=http('sales-status.php')
+              assert status[0]==200
               try:
-                  write(stage,updated);f.rename(stage,path);assert read(path)==updated
-                  origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/self-answer.php'
-                  for method in ('GET','POST'):
-                      req=urllib.request.Request(origin,data=b'{}' if method=='POST' else None,method=method,headers={'Content-Type':'application/json'})
-                      try:
-                          with urllib.request.urlopen(req,timeout=20):raise RuntimeError('GUEST_ALLOWED')
-                      except urllib.error.HTTPError as e:assert e.code in (401,403)
+                  for n in names:
+                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+n+'.ready',root+n);changed.append(n)
+                      assert read(root+n)==after[n]
+                  assert read(root+'self-answer.php')==life
+                  assert http('owner-save.php',True)[0] in (401,403)
+                  assert http('self-answer.php',True)[0] in (401,403)
+                  assert http('sales-status.php')==status
+                  for n,marker in [('moment.js',b'addLoveAnswerActions(result,q,answer,birth.value,periodLabel);'),('index.html',b'self-save-share-20261204')]:
+                      code,body=http(n+'?v='+str(time.time_ns()))
+                      assert code==200 and marker in body
               except BaseException:
-                  if read(path)!=previous:write(path,previous)
+                  for n in reversed(changed):
+                      if read(root+n)==after[n]:f.rename(backup+'/'+n+'.bak',root+n)
                   raise
-              assert read(love_path)==love_bytes,'LOVE_UNEXPECTED_CHANGE'
-              print('SELF_LOVE_STYLE_RELEASE_OK prompt_only=true order_unchanged=true owner_only=true backup=true generation_calls=0')
+              print('SELF_SAVE_SHARE_LIVE_OK owner_only=true prompt_unchanged=true sales_unchanged=true backup=true actual_telegram_sends=0')
           PY
