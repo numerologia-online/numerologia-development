@@ -1,4 +1,4 @@
-name: Restore love response length and direct opening
+name: Refine first sentence of love answers
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Patch only live love prompt format and opening
+      - name: Change only the first sentence direction
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -36,19 +36,17 @@ jobs:
               assert s.count(opening)==1 and s.count(closing)==1
               head,rest=s.split(opening,1);body,tail=rest.split(closing,1)
               assert 'function momLoveMessages(' in head and 'function momLoveGenerate(' in tail
-              print('LIVE_LOVE_PROMPT_BEFORE',body)
-              old_direction='Ответь именно на выбранный вопрос, используя его смысловой фокус.'
-              new_direction='Начинай сразу с конкретного ответа на выбранный вопрос, используя его смысловой фокус.'
+              old_direction='Начинай сразу с конкретного ответа на выбранный вопрос, используя его смысловой фокус.'
+              new_direction='Первое предложение должно начинаться с непосредственного ответа на заданный вопрос.'
               assert body.count(old_direction)==1,'DIRECTION_BASELINE_DIFFERS'
               revised=body.replace(old_direction,new_direction,1)
-              format_pattern=r'(?:Ориентир|Объём) (?:600[–-]900|1000[–-]1500) знаков, (?:один или два(?: коротких)? абзаца|два содержательных абзаца)\.'
-              revised,n=re.subn(format_pattern,'Два содержательных абзаца, ориентир 1000–1500 знаков.',revised)
-              assert n==1,'FORMAT_BASELINE_DIFFERS'
+              assert 'Два содержательных абзаца, ориентир 1000–1500 знаков.' in body,'FORMAT_BASELINE_DIFFERS'
+              assert revised.replace(new_direction,old_direction,1)==body
               after=(head+opening+revised+closing+tail).encode()
               assert after.decode().replace(opening+revised+closing,opening+body+closing,1)==s
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)/'moment-love001.php';p.write_bytes(after);subprocess.run(['php','-l',str(p)],check=True)
-              backup=home+'/site-safeguard-backups/love-format-'+str(time.time_ns())
+              backup=home+'/site-safeguard-backups/love-first-sentence-'+str(time.time_ns())
               f.mkd(backup)
               put(backup+'/original.php.bak',before)
               put(backup+'/ready.php',after)
@@ -59,5 +57,5 @@ jobs:
               except BaseException:
                   if read(path)!=before:put(path,before)
                   raise
-              print('LOVE_DIRECT_TWO_PARAGRAPHS_OK prompt_only=true backup=true generation_calls=0')
+              print('LOVE_FIRST_SENTENCE_OK prompt_only=true backup=true generation_calls=0')
           PY
