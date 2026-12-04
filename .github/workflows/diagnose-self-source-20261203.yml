@@ -1,4 +1,4 @@
-name: Diagnose life errors and source themes
+name: Diagnose life errors and payment order read only
 on:
   push:
     branches: [main]
@@ -7,38 +7,53 @@ permissions:
   contents: read
 jobs:
   inspect:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Aggregate error and source signals without personal data
+      - name: Read sanitized error tags and live purchase ordering
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          import ftplib,ssl,io,os,re,json,gzip,collections
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,collections,gzip
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              files=[n for n,_ in f.mlsd('logs/') if '.error.log' in n]
-              print('ERROR_LOG_COUNT',len(files))
-              for n in files:
-                  if n.endswith('.gz') and '.1.gz' not in n:continue
+              names=[n for n,_ in f.mlsd('logs/') if '.error.log' in n and (not n.endswith('.gz') or n.endswith('.1.gz'))]
+              for n in names:
                   try:
                       raw=read('logs/'+n)
                       if n.endswith('.gz'):raw=gzip.decompress(raw)
-                      lines=raw[-3000000:].decode(errors='replace').splitlines()
-                      relevant=[line for line in lines if 'MOMENT_SELF_OWNER' in line or 'MOMENT_INCOMPLETE' in line or 'MOMENT_FORMAT_INVALID' in line or 'PROVIDER_' in line]
-                      c=collections.Counter()
-                      for line in relevant:
-                          for pat in [r'MOMENT_SELF_OWNER:[A-Za-z_]+',r'MOMENT_INCOMPLETE',r'MOMENT_FORMAT_INVALID',r'PROVIDER_[A-Z_]+']:
-                              for x in re.findall(pat,line):c[x]+=1
-                      print('AGGREGATE',n,dict(c))
-                  except Exception as e:print('LOG_READ_FAILED',n,type(e).__name__)
-              root='private/numi-account-20261031/store-content/knowledge/full-report/sections/'
-              for energy,key in [(3,'trueSelf'),(12,'growth'),(6,'lifeLesson')]:
-                  bank=json.loads(read(root+'energy-'+str(energy)+'.json'))
-                  text=json.dumps(bank['sections'][key],ensure_ascii=False).lower()
-                  words=['удобн','границ','себя','одобр','жертв','созида','творч']
-                  print('SOURCE_THEMES',key,energy,{w:(w in text) for w in words})
+                      lines=raw[-5000000:].decode(errors='replace').splitlines()
+                      relevant=[]
+                      for l in lines:
+                          if not re.search(r'MOMENT_SELF_OWNER|MOMENT_PAID_GENERATION|PROVIDER_(?:NETWORK_ERROR|TIMEOUT|HTTP_[0-9]+|REFUSAL|OUTPUT_LIMIT|SERVICE_MESSAGE|MODEL_UNAVAILABLE)|MOMENT_(?:INCOMPLETE|FORMAT_INVALID)|Maximum execution time',l):continue
+                          stamp=re.search(r'(?:Dec\s+[34]\s+[0-9:]{8}|(?:03|04)-Dec-2026\s+[0-9:]{8}|2026-12-0[34][T ][0-9:]{8})',l)
+                          tags=re.findall(r'MOMENT_SELF_OWNER:[A-Za-z_]+|MOMENT_PAID_GENERATION:[A-Z0-9_]+|PROVIDER_[A-Z0-9_]+|MOMENT_INCOMPLETE|MOMENT_FORMAT_INVALID|Maximum execution time',l)
+                          if stamp: relevant.append((stamp.group(),','.join(tags)))
+                      print('RECENT_LOG',n,'matches',len(relevant))
+                      for stamp,tags in relevant[-70:]:print('SAFE_EVENT',stamp,tags)
+                  except Exception as e: print('LOG_READ_FAILED',type(e).__name__)
+              web='www/xn--c1adkkdfjbp1a4l.online/'
+              base='private/numi-account-20261031/'
+              s=read(web+'moment/self-answer.php').decode()
+              js=read(web+'moment/moment.js').decode()
+              paid=read(base+'moment-love-paid.php').decode()
+              wallet=read(base+'wallet-real.php').decode()
+              cloud=read(base+'intimacy-live.php').decode()
+              purchase=paid[paid.index('function momPaidPurchase('):]
+              print('SELF_OWNER_GATE', 'naTestOwner($account)' in s)
+              print('SELF_PROVIDER_CALL_COUNT',s.count('niCloudCall('),'NETWORK_RETRY','PROVIDER_NETWORK_ERROR' in s,'TIMEOUT_RETRY','PROVIDER_TIMEOUT' in s)
+              print('SELF_GENERIC_ERROR', 'Не удалось получить ответ. Проверь даты и попробуй ещё раз.' in js)
+              print('SELF_TIME_LIMIT',re.findall(r'set_time_limit\((\d+)\)',s))
+              print('PROVIDER_TIMEOUT_CONFIG',re.findall(r'CURLOPT_TIMEOUT=>[^\n,]+',cloud))
+              print('PURCHASE_SEQUENCE',[(name,purchase.find(name)) for name in ['momPaidEnsure(', 'momPaidMaterial(', 'naRealWalletBuy(', 'naRealWalletHasAccess(', 'already_purchased', 'naReferral']])
+              print('PAID_CACHE_READBACK','MOMENT_CACHE_READBACK_FAILED' in paid)
+              print('WALLET_TRANSACTIONS', 'beginTransaction()' in wallet,'rollBack()' in wallet)
+              print('BONUS_PATH_PRESENT', 'referral_bonus' in wallet or 'referral_bonus' in paid,'use_bonus' in wallet or 'use_bonus' in paid)
+              print('AUDIT_READ_ONLY_DONE no_generation=true no_purchase=true no_server_write=true')
           PY
