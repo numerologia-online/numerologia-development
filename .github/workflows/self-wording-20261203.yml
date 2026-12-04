@@ -1,4 +1,4 @@
-name: Publish life consultation prompt
+name: Adapt live love prompt for life owner preview
 on:
   push:
     branches: [main]
@@ -12,7 +12,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Replace only owner test system prompt
+      - name: Read live love prompt and adapt only life prompt
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -20,7 +20,6 @@ jobs:
           python3 - <<'PY'
           import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error,pathlib
           path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
-          approved="Ты опытный нумеролог, к которому женщина обратилась за советом и разъяснением своей ситуации.\n\nВнимательно изучи переданные показатели и их сочетания. Сервер уже выполнил расчёты, не пересчитывай их. Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты. Самостоятельно анализируй, сопоставляй и делай выводы.\n\nНачинай сразу с ответа на заданный вопрос. Раскрывай причины, особенности, возможные события и перспективы. Объясняй, как это может проявляться в реальной жизни. Если уместно, дай полезный совет.\n\nПиши на «ты», простым, живым и интересным языком, как умная и заботливая подруга. Сохраняй глубину мысли, индивидуальность и естественность общения.\n\nДва содержательных абзаца, ориентир 1000–1500 знаков. Без приветствий, нумерологических терминов, двоеточий, длинных тире и упоминаний ИИ. Не выдумывай факты о жизни человека и не выдавай символическую интерпретацию за достоверное знание о его жизни или будущем."
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
@@ -33,13 +32,33 @@ jobs:
               head,rest=s.split(opening,1);body,tail=rest.split(closing,1)
               assert 'function selfOrderedIndicators(' in head and 'naTestOwner($account)' in head
               assert 'Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты.' in body
-              assert 'Давай конкретные, жизненные и полезные ответы.' in body and 'простым, понятным и живым языком' in body,'PROMPT_BASELINE_DIFFERS'
-              revised=approved
+              love_path='private/numi-account-20261031/moment-love001.php'
+              love_bytes=read(love_path)
+              love=love_bytes.decode()
+              assert love.count(opening)==1 and love.count(closing)==1
+              source=love.split(opening,1)[1].split(closing,1)[0]
+              assert 'Первое предложение должно начинаться с непосредственного ответа на заданный вопрос.' in source
+              assert 'Два содержательных абзаца, ориентир 1000–1500 знаков.' in source
+              replacements=[
+                  ('с глубоким пониманием человеческих отношений','с глубоким пониманием человеческой природы и жизненных обстоятельств'),
+                  ('Сервер уже рассчитал значимые показатели матриц и совместимости по 22 арканам (8 Справедливость, 11 Сила, 22 Шут) и личных периодов по системе 1–9.','Сервер уже рассчитал три показателя матрицы и два личных периода, личный год и личный месяц.'),
+                  ('самостоятельно выбирай наиболее значимые нюансы.','самостоятельно выбирай наиболее значимые нюансы. Используй авторские трактовки как смысловую основу для собственного анализа, раскрывая их своими словами и сохраняя исходный смысл.'),
+                  ('Это символическая интерпретация, а не знание реальных чувств, поступков или будущего.','Это символическая интерпретация, а не достоверное знание обстоятельств жизни или будущего.'),
+                  ('Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах.','Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах.'),
+                  ('Возможны самые разные чувства, от любви и нежности до скуки, обиды, равнодушия и полного отсутствия интереса.','Возможны самые разные жизненные тенденции, от благоприятных перемен и новых возможностей до сложностей и периодов неопределённости.')
+              ]
+              revised=source
+              for old,new in replacements:
+                  assert revised.count(old)==1, 'LOVE_SOURCE_DIFFERS: '+old
+                  revised=revised.replace(old,new,1)
+              assert 'Ты опытный нумеролог, к которому женщина обратилась за советом и разъяснением своей ситуации.' in body,'SELF_BASELINE_DIFFERS'
+              assert 'Пусть разные сочетания меняют главный смысл, эмоциональные оттенки и ход объяснения, а не только формулировки.' in revised
+              print('SELF_ADAPTED_PROMPT',revised)
               updated=(head+opening+revised+closing+tail).encode()
               assert updated.decode().replace(opening+revised+closing,opening+body+closing,1)==s
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)/'self-answer.php';p.write_bytes(updated);subprocess.run(['php','-l',str(p)],check=True)
-              backup='site-safeguard-backups/self-consultation-'+str(time.time_ns())+'.php.bak';write(backup,previous)
+              backup='site-safeguard-backups/self-love-style-'+str(time.time_ns())+'.php.bak';write(backup,previous)
               assert read(path)==previous
               stage='site-safeguard-backups/self-stage-'+str(time.time_ns())+'.php'
               try:
@@ -53,5 +72,6 @@ jobs:
               except BaseException:
                   if read(path)!=previous:write(path,previous)
                   raise
-              print('SELF_CONSULTATION_RELEASE_OK prompt_only=true order_unchanged=true owner_only=true backup=true generation_calls=0')
+              assert read(love_path)==love_bytes,'LOVE_UNEXPECTED_CHANGE'
+              print('SELF_LOVE_STYLE_RELEASE_OK prompt_only=true order_unchanged=true owner_only=true backup=true generation_calls=0')
           PY
