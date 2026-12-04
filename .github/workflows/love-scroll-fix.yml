@@ -1,4 +1,4 @@
-name: Keep selected love question visible
+name: Restore love response length and direct opening
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Stabilize love question scrolling
+      - name: Patch only live love prompt format and opening
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -26,45 +26,38 @@ jobs:
               f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
               f.prot_p()
               home=f.pwd().rstrip('/')
-              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              path=home+'/private/numi-account-20261031/moment-love001.php'
               def read(p):
-                  b=io.BytesIO()
-                  f.retrbinary('RETR '+p,b.write)
-                  return b.getvalue()
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data))
-                  assert read(p)==data,'STAGING_MISMATCH'
-              before={n:read(web+n) for n in ('moment.js','index.html')}
-              js=before['moment.js'].decode()
-              old="    body.hidden=false;\n    body.replaceChildren();\n    const self=pairSelf.value,other=pairOther.value;"
-              new="    body.hidden=false;\n    body.replaceChildren();\n    requestAnimationFrame(()=>{\n      if(item.isConnected&&!body.hidden&&openLoveId===q.id)trigger.scrollIntoView({block:'start',behavior:'instant'});\n    });\n    const self=pairSelf.value,other=pairOther.value;"
-              assert js.count(old)==1,'LOVE_BASELINE_CHANGED'
-              assert "ownerMode&&q.category==='money'" in js,'MONEY_SCOPE_CHANGED'
-              js=js.replace(old,new,1)
-              html=before['index.html'].decode()
-              oldtag='./moment.js?v=money25-owner-scroll-v1'
-              assert html.count(oldtag)==1,'INDEX_BASELINE_CHANGED'
-              html=html.replace(oldtag,'./moment.js?v=love-money-scroll-v1',1)
-              after={'moment.js':js.encode(),'index.html':html.encode()}
-              with tempfile.TemporaryDirectory() as t:
-                  p=pathlib.Path(t)/'moment.js'
-                  p.write_bytes(after['moment.js'])
-                  subprocess.run(['node','--check',str(p)],check=True)
-              backup=home+'/site-safeguard-backups/love-scroll-'+str(time.time_ns())
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              before=read(path);s=before.decode()
+              opening="<<<'PROMPT'\n";closing="\nPROMPT;"
+              assert s.count(opening)==1 and s.count(closing)==1
+              head,rest=s.split(opening,1);body,tail=rest.split(closing,1)
+              assert 'function momLoveMessages(' in head and 'function momLoveGenerate(' in tail
+              print('LIVE_LOVE_PROMPT_BEFORE',body)
+              old_direction='Ответь именно на выбранный вопрос, используя его смысловой фокус.'
+              new_direction='Начинай сразу с конкретного ответа на выбранный вопрос, используя его смысловой фокус.'
+              assert body.count(old_direction)==1,'DIRECTION_BASELINE_DIFFERS'
+              revised=body.replace(old_direction,new_direction,1)
+              format_pattern=r'(?:Ориентир|Объём) (?:600[–-]900|1000[–-]1500) знаков, (?:один или два(?: коротких)? абзаца|два содержательных абзаца)\.'
+              revised,n=re.subn(format_pattern,'Два содержательных абзаца, ориентир 1000–1500 знаков.',revised)
+              assert n==1,'FORMAT_BASELINE_DIFFERS'
+              after=(head+opening+revised+closing+tail).encode()
+              assert after.decode().replace(opening+revised+closing,opening+body+closing,1)==s
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)/'moment-love001.php';p.write_bytes(after);subprocess.run(['php','-l',str(p)],check=True)
+              backup=home+'/site-safeguard-backups/love-format-'+str(time.time_ns())
               f.mkd(backup)
-              for n in before:
-                  put(backup+'/'+n+'.bak',before[n])
-                  put(backup+'/'+n+'.ready',after[n])
-              changed=[]
+              put(backup+'/original.php.bak',before)
+              put(backup+'/ready.php',after)
+              assert read(path)==before,'CONCURRENT_CHANGE'
               try:
-                  for n in ('moment.js','index.html'):
-                      assert read(web+n)==before[n],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+n+'.ready',web+n)
-                      changed.append(n)
-                      assert read(web+n)==after[n],'VERIFY_FAILED'
+                  f.rename(backup+'/ready.php',path)
+                  assert read(path)==after
               except BaseException:
-                  for n in reversed(changed):
-                      if read(web+n)==after[n]:f.rename(backup+'/'+n+'.bak',web+n)
+                  if read(path)!=before:put(path,before)
                   raise
-          print('LOVE_QUESTION_SCROLL_UPDATED')
+              print('LOVE_DIRECT_TWO_PARAGRAPHS_OK prompt_only=true backup=true generation_calls=0')
           PY
