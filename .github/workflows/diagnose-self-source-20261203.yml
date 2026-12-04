@@ -1,4 +1,4 @@
-name: Diagnose life errors and payment order read only
+name: Measure public site response and assets read only
 on:
   push:
     branches: [main]
@@ -10,50 +10,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read sanitized error tags and live purchase ordering
+      - name: Measure public endpoints and scripts without purchases
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,collections,gzip
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
-              f.prot_p()
+          import concurrent.futures,subprocess,ftplib,ssl,io,os,re
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          paths=['/','/moment/','/moment/questions.json','/moment/moment.js','/moment/sales-status.php','/moment/owner-ai.php','/api/numi-account.php']
+          def probe(p):
+              x=subprocess.run(['curl','-sS','-L','--connect-timeout','8','--max-time','20','-o','/dev/null','-w','http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download}',origin+p],capture_output=True,text=True)
+              return p,x.returncode,x.stdout
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+              for p,code,out in ex.map(probe,paths):print('HTTP_PROBE',p,code,out,flush=True)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              root='www/xn--c1adkkdfjbp1a4l.online/'
               def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              names=[n for n,_ in f.mlsd('logs/') if '.error.log' in n and (not n.endswith('.gz') or n.endswith('.1.gz'))]
-              for n in names:
-                  try:
-                      raw=read('logs/'+n)
-                      if n.endswith('.gz'):raw=gzip.decompress(raw)
-                      lines=raw[-5000000:].decode(errors='replace').splitlines()
-                      relevant=[]
-                      for l in lines:
-                          if not re.search(r'MOMENT_SELF_OWNER|MOMENT_PAID_GENERATION|PROVIDER_(?:NETWORK_ERROR|TIMEOUT|HTTP_[0-9]+|REFUSAL|OUTPUT_LIMIT|SERVICE_MESSAGE|MODEL_UNAVAILABLE)|MOMENT_(?:INCOMPLETE|FORMAT_INVALID)|Maximum execution time',l):continue
-                          stamp=re.search(r'(?:Dec\s+[34]\s+[0-9:]{8}|(?:03|04)-Dec-2026\s+[0-9:]{8}|2026-12-0[34][T ][0-9:]{8})',l)
-                          tags=re.findall(r'MOMENT_SELF_OWNER:[A-Za-z_]+|MOMENT_PAID_GENERATION:[A-Z0-9_]+|PROVIDER_[A-Z0-9_]+|MOMENT_INCOMPLETE|MOMENT_FORMAT_INVALID|Maximum execution time',l)
-                          if stamp: relevant.append((stamp.group(),','.join(tags)))
-                      print('RECENT_LOG',n,'matches',len(relevant))
-                      for stamp,tags in relevant[-70:]:print('SAFE_EVENT',stamp,tags)
-                  except Exception as e: print('LOG_READ_FAILED',type(e).__name__)
-              web='www/xn--c1adkkdfjbp1a4l.online/'
-              base='private/numi-account-20261031/'
-              s=read(web+'moment/self-answer.php').decode()
-              js=read(web+'moment/moment.js').decode()
-              paid=read(base+'moment-love-paid.php').decode()
-              wallet=read(base+'wallet-real.php').decode()
-              cloud=read(base+'intimacy-live.php').decode()
-              purchase=paid[paid.index('function momPaidPurchase('):]
-              print('SELF_OWNER_GATE', 'naTestOwner($account)' in s)
-              print('SELF_PROVIDER_CALL_COUNT',s.count('niCloudCall('),'NETWORK_RETRY','PROVIDER_NETWORK_ERROR' in s,'TIMEOUT_RETRY','PROVIDER_TIMEOUT' in s)
-              print('SELF_GENERIC_ERROR', 'Не удалось получить ответ. Проверь даты и попробуй ещё раз.' in js)
-              print('SELF_TIME_LIMIT',re.findall(r'set_time_limit\((\d+)\)',s))
-              print('PROVIDER_TIMEOUT_CONFIG',re.findall(r'CURLOPT_TIMEOUT=>[^\n,]+',cloud))
-              print('PURCHASE_SEQUENCE',[(name,purchase.find(name)) for name in ['momPaidEnsure(', 'momPaidMaterial(', 'naRealWalletBuy(', 'naRealWalletHasAccess(', 'already_purchased', 'naReferral']])
-              print('PAID_CACHE_READBACK','MOMENT_CACHE_READBACK_FAILED' in paid)
-              print('WALLET_TRANSACTIONS', 'beginTransaction()' in wallet,'rollBack()' in wallet)
-              print('BONUS_PATH_PRESENT', 'referral_bonus' in wallet or 'referral_bonus' in paid,'use_bonus' in wallet or 'use_bonus' in paid)
-              print('AUDIT_READ_ONLY_DONE no_generation=true no_purchase=true no_server_write=true')
+                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue()
+              assets=set()
+              for p in ['index.html','moment/index.html']:
+                  b=read(p);s=b.decode(errors='replace');print('HTML_BYTES',p,len(b))
+                  for url in re.findall(r'<script\b[^>]*\bsrc=["\x27]([^"\x27]+)',s,re.I):
+                      if re.match(r'^[a-zA-Z0-9_./?=&%-]+$',url):
+                          path=('/moment/' if p.startswith('moment/') else '/')+url.removeprefix('./') if not url.startswith('/') else url
+                          if '..' not in path:assets.add(path)
+                          print('SCRIPT',p,url)
+                      elif url.startswith('https://'):print('EXTERNAL_SCRIPT',p,url.split('/')[2])
+              for p in ['moment/moment.js','moment/questions.json']:
+                  print('FILE_BYTES',p,len(read(p)))
+              print('READ_ONLY_DONE')
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+              for p,code,out in ex.map(probe,sorted(assets)[:18]):print('ASSET_PROBE',p,code,out,flush=True)
           PY
