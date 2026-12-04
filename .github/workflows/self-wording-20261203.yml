@@ -1,4 +1,4 @@
-name: Refine life response wording
+name: Balance life question input order
 on:
   push:
     branches: [main]
@@ -12,38 +12,89 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Extend prompt without changing calculations
+      - name: Rotate five existing indicators and simplify wording
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error
+          import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error,pathlib
           path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
-          anchor="Пусть разные вопросы раскрывают разные стороны жизни."
-          addition=" Используй трактовки как смысловую основу, а не как готовый текст: не переписывай их фразы и характерные обороты, формулируй мысли своими словами, сохраняя исходный смысл. Подбирай объяснение и примеры к конкретному вопросу; не повторяй один и тот же общий мотив, если он не помогает ответить по существу. Не утверждай без оснований, что человек сам виноват в своих трудностях."
+          old="Используй трактовки как смысловую основу, а не как готовый текст: не переписывай их фразы и характерные обороты, формулируй мысли своими словами, сохраняя исходный смысл. Подбирай объяснение и примеры к конкретному вопросу; не повторяй один и тот же общий мотив, если он не помогает ответить по существу."
+          new="Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты."
+          anchor="  $payload=['вопрос'=>$question['title'],'точки матрицы'=>$points,'личный год'=>$y,'трактовка года'=>$annual['Описание'],'личный месяц'=>$month,'трактовка месяца'=>$monthly['Основной текст'],'дата периода'=>$asOf];"
+          helper="""function selfOrderedIndicators(string $id,array $points,int $y,$annual,int $month,$monthly): array {
+              $items=[
+                  'истинное я'=>$points['истинное я'],
+                  'точка роста'=>$points['точка роста'],
+                  'жизненный урок'=>$points['жизненный урок'],
+                  'личный год'=>['число'=>$y,'авторская трактовка'=>$annual],
+                  'личный месяц'=>['число'=>$month,'авторская трактовка'=>$monthly]
+              ];
+              $keys=array_keys($items);
+              $patterns=[[3,4,0,1,2],[0,2,4,1,3],[0,3,1,4,2],[0,4,3,2,1],[0,1,3,4,2]];
+              $i=(int)substr($id,5)-1;
+              if($i<0||$i>=25)throw new InvalidArgumentException('INVALID_QUESTION');
+              $pattern=$patterns[intdiv($i,5)];
+              $shift=$i%5;
+              $order=array_merge(array_slice($pattern,$shift),array_slice($pattern,0,$shift));
+              $result=[];
+              foreach($order as $k)$result[$keys[$k]]=$items[$keys[$k]];
+              return $result;
+          }
+          """
+          replacement="  $payload=['вопрос'=>$question['title'],'показатели'=>selfOrderedIndicators($id,$points,$y,$annual['Описание'],$month,$monthly['Основной текст']),'дата периода'=>$asOf];"
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def write(p,b):
+                  f.storbinary('STOR '+p,io.BytesIO(b))
+                  assert read(p)==b
               previous=read(path);s=previous.decode()
-              assert s.count(anchor)==1 and addition not in s and 'naTestOwner($account)' in s
-              updated=s.replace(anchor,anchor+addition,1).encode()
-              with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
-                  tmp.write(updated);tmp.flush();subprocess.run(['php','-l',tmp.name],check=True)
-              backup='site-safeguard-backups/self-wording-'+str(time.time_ns())+'.php.bak'
-              f.storbinary('STOR '+backup,io.BytesIO(previous));assert read(backup)==previous
+              assert s.count(old)==1 and s.count(anchor)==1 and 'function selfOrderedIndicators(' not in s,'LIVE_BASELINE_DIFFERS'
+              assert 'naTestOwner($account)' in s and 'momLovePeriod($birth,$asOf)' in s
+              opening="declare(strict_types=1);\n"
+              assert s.count(opening)==1
+              updated=s.replace(old,new,1).replace(anchor,replacement,1).replace(opening,opening+helper,1).encode()
+              assert updated.decode().replace(opening+helper,opening,1).replace(replacement,anchor,1).replace(new,old,1)==s
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)/'self-answer.php';p.write_bytes(updated);subprocess.run(['php','-l',str(p)],check=True)
+                  test=pathlib.Path(d)/'order.php'
+                  test.write_text("<?php\n"+helper+"""
+          $points=['истинное я'=>['число'=>3,'авторская трактовка'=>['a']], 'точка роста'=>['число'=>12,'авторская трактовка'=>['b']], 'жизненный урок'=>['число'=>6,'авторская трактовка'=>['c']]];
+          $expected=$points+['личный год'=>['число'=>1,'авторская трактовка'=>'d'],'личный месяц'=>['число'=>4,'авторская трактовка'=>'e']];
+          $seen=[];$counts=array_fill(0,5,[]);
+          for($i=1;$i<=25;$i++){
+            $r=selfOrderedIndicators(sprintf('self-%03d',$i),$points,1,'d',4,'e');
+            if(count($r)!==5||array_diff_key($r,$expected)||array_diff_key($expected,$r))throw new RuntimeException('KEYS');
+            foreach($r as $k=>$v)if($expected[$k]!==$v)throw new RuntimeException('VALUE_CHANGED');
+            $keys=array_keys($r);$sig=implode('|',$keys);
+            if(isset($seen[$sig]))throw new RuntimeException('DUPLICATE');
+            $seen[$sig]=true;
+            foreach($keys as $j=>$k)$counts[$j][$k]=($counts[$j][$k]??0)+1;
+          }
+          foreach($counts as $c)if(count($c)!==5||min($c)!==5||max($c)!==5)throw new RuntimeException('UNBALANCED');
+          echo "ORDER_25_UNIQUE_ALL_FIVE_VALUES_PRESERVED_BALANCED\\n";
+          """)
+                  subprocess.run(['php',str(test)],check=True)
+              backup='site-safeguard-backups/self-order-'+str(time.time_ns())+'.php.bak';write(backup,previous)
               assert read(path)==previous
+              stage=path+'.stage-'+str(time.time_ns())+'.php'
               try:
-                  f.storbinary('STOR '+path,io.BytesIO(updated));assert read(path)==updated
+                  # Stage must be outside public web directory to avoid exposing a second endpoint.
+                  stage='site-safeguard-backups/self-stage-'+str(time.time_ns())+'.php'
+                  write(stage,updated)
+                  f.rename(stage,path)
+                  assert read(path)==updated
                   origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/self-answer.php'
                   for method in ('GET','POST'):
                       req=urllib.request.Request(origin,data=b'{}' if method=='POST' else None,method=method,headers={'Content-Type':'application/json'})
                       try:
-                          with urllib.request.urlopen(req,timeout=30):raise RuntimeError('GUEST_ALLOWED')
+                          with urllib.request.urlopen(req,timeout=20):raise RuntimeError('GUEST_ALLOWED')
                       except urllib.error.HTTPError as e:assert e.code in (401,403)
               except BaseException:
-                  f.storbinary('STOR '+path,io.BytesIO(previous));assert read(path)==previous
+                  if read(path)!=previous:write(path,previous)
                   raise
-          print('PROMPT_UPDATED_OWNER_GATE_OK')
+              print('SELF_ORDER_RELEASE_OK owner_only=true backup=true generation_calls=0')
           PY
