@@ -1,4 +1,4 @@
-name: Refine life response clarity and practical value
+name: Publish life consultation prompt
 on:
   push:
     branches: [main]
@@ -12,7 +12,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Change only two prompt passages
+      - name: Replace only owner test system prompt
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -20,10 +20,7 @@ jobs:
           python3 - <<'PY'
           import ftplib,ssl,io,os,time,tempfile,subprocess,urllib.request,urllib.error,pathlib
           path='www/xn--c1adkkdfjbp1a4l.online/moment/self-answer.php'
-          changes=[
-          ("обращайся на «ты» живым, тёплым и ясным языком.", "обращайся на «ты» простым, понятным и живым языком, с теплом."),
-          ("Ответь по существу, при уместности предложи конкретный бережный шаг.", "Давай конкретные, жизненные и полезные ответы. Объясняй, как трактовки могут проявляться в реальной жизни. Предлагай конкретные действия, когда они уместны в рамках заданного вопроса.")
-          ]
+          approved="Ты опытный нумеролог, к которому женщина обратилась за советом и разъяснением своей ситуации.\n\nВнимательно изучи переданные показатели и их сочетания. Сервер уже выполнил расчёты, не пересчитывай их. Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты. Самостоятельно анализируй, сопоставляй и делай выводы.\n\nНачинай сразу с ответа на заданный вопрос. Раскрывай причины, особенности, возможные события и перспективы. Объясняй, как это может проявляться в реальной жизни. Если уместно, дай полезный совет.\n\nПиши на «ты», простым, живым и интересным языком, как умная и заботливая подруга. Сохраняй глубину мысли, индивидуальность и естественность общения.\n\nДва содержательных абзаца, ориентир 1000–1500 знаков. Без приветствий, нумерологических терминов, двоеточий, длинных тире и упоминаний ИИ. Не выдумывай факты о жизни человека и не выдавай символическую интерпретацию за достоверное знание о его жизни или будущем."
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
@@ -36,17 +33,13 @@ jobs:
               head,rest=s.split(opening,1);body,tail=rest.split(closing,1)
               assert 'function selfOrderedIndicators(' in head and 'naTestOwner($account)' in head
               assert 'Используй авторские трактовки как смысловую основу, а не как готовый текст. Не переписывай их фразы и характерные обороты.' in body
-              revised=body
-              for old,new in changes:
-                  assert revised.count(old)==1 and new not in revised,'PROMPT_BASELINE_DIFFERS'
-                  revised=revised.replace(old,new,1)
+              assert 'Давай конкретные, жизненные и полезные ответы.' in body and 'простым, понятным и живым языком' in body,'PROMPT_BASELINE_DIFFERS'
+              revised=approved
               updated=(head+opening+revised+closing+tail).encode()
-              restored=revised
-              for old,new in reversed(changes):restored=restored.replace(new,old,1)
-              assert restored==body
+              assert updated.decode().replace(opening+revised+closing,opening+body+closing,1)==s
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)/'self-answer.php';p.write_bytes(updated);subprocess.run(['php','-l',str(p)],check=True)
-              backup='site-safeguard-backups/self-practical-'+str(time.time_ns())+'.php.bak';write(backup,previous)
+              backup='site-safeguard-backups/self-consultation-'+str(time.time_ns())+'.php.bak';write(backup,previous)
               assert read(path)==previous
               stage='site-safeguard-backups/self-stage-'+str(time.time_ns())+'.php'
               try:
@@ -60,5 +53,5 @@ jobs:
               except BaseException:
                   if read(path)!=previous:write(path,previous)
                   raise
-              print('SELF_PRACTICAL_RELEASE_OK prompt_only=true order_unchanged=true owner_only=true backup=true generation_calls=0')
+              print('SELF_CONSULTATION_RELEASE_OK prompt_only=true order_unchanged=true owner_only=true backup=true generation_calls=0')
           PY
