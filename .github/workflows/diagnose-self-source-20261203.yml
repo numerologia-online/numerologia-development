@@ -1,4 +1,4 @@
-name: Measure public site response and assets read only
+name: Inspect sale integration structure read only
 on:
   push:
     branches: [main]
@@ -10,37 +10,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Measure public endpoints and scripts without purchases
+      - name: Inspect routing and sale gates only
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import concurrent.futures,subprocess,ftplib,ssl,io,os,re
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
-          paths=['/','/moment/','/moment/questions.json','/moment/moment.js','/moment/sales-status.php','/moment/owner-ai.php','/api/numi-account.php']
-          def probe(p):
-              x=subprocess.run(['curl','-sS','-L','--connect-timeout','8','--max-time','20','-o','/dev/null','-w','http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download}',origin+p],capture_output=True,text=True)
-              return p,x.returncode,x.stdout
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-              for p,code,out in ex.map(probe,paths):print('HTTP_PROBE',p,code,out,flush=True)
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              root='www/xn--c1adkkdfjbp1a4l.online/'
               def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue()
-              assets=set()
-              for p in ['index.html','moment/index.html']:
-                  b=read(p);s=b.decode(errors='replace');print('HTML_BYTES',p,len(b))
-                  for url in re.findall(r'<script\b[^>]*\bsrc=["\x27]([^"\x27]+)',s,re.I):
-                      if re.match(r'^[a-zA-Z0-9_./?=&%-]+$',url):
-                          path=('/moment/' if p.startswith('moment/') else '/')+url.removeprefix('./') if not url.startswith('/') else url
-                          if '..' not in path:assets.add(path)
-                          print('SCRIPT',p,url)
-                      elif url.startswith('https://'):print('EXTERNAL_SCRIPT',p,url.split('/')[2])
-              for p in ['moment/moment.js','moment/questions.json']:
-                  print('FILE_BYTES',p,len(read(p)))
-              print('READ_ONLY_DONE')
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-              for p,code,out in ex.map(probe,sorted(assets)[:18]):print('ASSET_PROBE',p,code,out,flush=True)
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              base='private/numi-account-20261031/'
+              web='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              for name in ['moment-love-paid.php','catalog.php','fulfillment.php','store.php']:
+                  try:s=read(base+name)
+                  except ftplib.error_perm:continue
+                  print('FILE',name)
+                  if name=='moment-love-paid.php':
+                      for l in s.splitlines():
+                          if re.search(r'function mom(Paid|Money)|money-|love-|momMoney|momPaidEnabled|momPaidQuestions',l) and not re.search(r'token|secret|password|apiKey',l,re.I):print(l[:600])
+                  else:
+                      for l in s.splitlines():
+                          if re.search(r'moment_question|moment:(love|money)|money-\[|money-\(|money-00|momPaidResolve',l):print(l[:600])
+              for name in ['moment.js','sales-status.php','paid-save.php','index.html','self-answer.php']:
+                  s=read(web+name);print('FILE',name)
+                  for l in s.splitlines():
+                      if name=='moment.js' and re.search(r'money25Sales|moneySales|toggleMoney|toggleSelf|selfTest|selfSales|q.category===.self.|itemForSale|function addLoveAnswerActions|function.*Paid',l):print(l[:800])
+                      elif name=='index.html' and ('moment.js?v=' in l or 'data-category="self"' in l):print(l[:300])
+                      elif name=='sales-status.php':print(l[:500])
+                      elif name=='paid-save.php' and re.search(r"momPaid|money-|love-|question|\\$p\\[",l):print(l[:600])
+                      elif name=='self-answer.php' and re.search(r'\\$payload=|\\$messages=|\\$answer=|\\$m=naMatrix|require_once|^function self|^  if\\(!\\$question',l):print(l[:500])
+              print('READ_ONLY_SALES_STRUCTURE_OK')
           PY
