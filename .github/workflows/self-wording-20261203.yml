@@ -1,293 +1,73 @@
-name: Release life questions with wallet validation
+name: Match life question cards to other paid sections
 on:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/self-wording-20261203.yml'
+    paths: ['.github/workflows/self-wording-20261203.yml']
 permissions:
   contents: read
 concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  verify:
+  publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: test
-          MYSQL_DATABASE: numi_money_fixture
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate life sales and publish after tests
+      - name: Remove dark card styling only
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,io,os,ssl,pathlib,tempfile,subprocess,re
+          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,re,json,urllib.request
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          def get(name):
+              req=urllib.request.Request(origin+name+'?check='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=25) as res:return res.read()
+          def sales():
+              d=json.loads(get('sales-status.php'))
+              assert d.get('ok') is True and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
+          sales()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
               f.prot_p()
-              base='private/numi-account-20261031/'
-              listing={n for n,_ in f.mlsd(base)}
-              def read(n):
-                  b=io.BytesIO()
-                  f.retrbinary('RETR '+base+n,b.write)
-                  return b.getvalue()
-              files={}
-              names=('core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled')
-              for n in names:
-                  assert n in listing,'DEPENDENCY_MISSING_'+n
-                  files[n]=read(n)
-              pending=list(files.values());seen=set(files)
-              while pending:
-                  raw=pending.pop()
-                  if not raw.startswith(b'<?php'):continue
-                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
-                      n=m.group(1).decode()
-                      if n in seen:continue
-                      seen.add(n)
-                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
-                      assert len(seen)<60,'TOO_MANY_DEPENDENCIES'
-                      assert n in listing,'MISSING_SOURCE_'+n
-                      files[n]=read(n);pending.append(files[n])
-          
-              web='www/xn--c1adkkdfjbp1a4l.online/moment/'
-              def readpath(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              owner=readpath(web+'self-answer.php').decode()
-              catalog=readpath(web+'questions.json')
-              beforeweb={n:readpath(web+n) for n in ('moment.js','index.html','sales-status.php','paid-save.php')}
-              original={n:files[n] for n in ('moment-love-paid.php','store.php','fulfillment.php','core.php')}
-              assert not {'moment-self25.php','moment-self25-questions.json','moment-self25-sales-enabled'}.intersection(listing),'ALREADY_PRESENT'
-          import json,time,urllib.request,urllib.error
-          def once(s,old,new,name):
-              assert s.count(old)==1,'BASELINE_'+name
-              return s.replace(old,new,1)
-          questions=[{'id':q['id'],'title':q['title']} for q in json.loads(catalog)['questions'] if q['category']=='self']
-          assert [q['id'] for q in questions]==[f'self-{i:03d}' for i in range(1,26)]
-          assert 'naTestOwner($account)' in owner
-          a=owner.index('function selfOrderedIndicators(')
-          b=owner.index('\n}\n',a)+3
-          helper=owner[a:b].replace('function selfOrderedIndicators(','function momSelfOrderedIndicators(',1)
-          a=owner.index('  $m=naMatrix($birth);')
-          b=owner.index('  naReply(200,',a)
-          body=owner[a:b]
-          body=once(body,"dirname(__DIR__,3).'/private/numi-life-sources-20261116/personal.json'","dirname(__DIR__).'/numi-life-sources-20261116/personal.json'",'PURPOSE')
-          body=once(body,'selfOrderedIndicators(','momSelfOrderedIndicators(','HELPER')
-          gen="<?php\ndeclare(strict_types=1);\n"+helper+"\nfunction momSelfGenerate(string $id,string $birth,string $asOf,string $title): string {\n  require_once __DIR__.'/fulfillment.php';\n  require_once __DIR__.'/moment-love001.php';\n  momLoveDate($birth);momLoveDate($asOf);\n  $question=['title'=>$title];\n"+body+"  return $answer;\n}\n"
-          assert gen.split("<<<'PROMPT'\n",1)[1].split("\nPROMPT;",1)[0]==owner.split("<<<'PROMPT'\n",1)[1].split("\nPROMPT;",1)[0]
-          files['moment-self25.php']=gen.encode()
-          files['moment-self25-questions.json']=json.dumps(questions,ensure_ascii=False).encode()
-          paid=files['moment-love-paid.php'].decode()
-          helpers="""function momSelfQuestionId(mixed $id): bool {
-              return is_string($id)&&preg_match('/^self-(?:00[1-9]|01[0-9]|02[0-5])$/D',$id)===1;
-          }
-          function momSelfQuestions(): array {
-              static $result=null;
-              if($result!==null)return $result;
-              $raw=json_decode((string)file_get_contents(__DIR__.'/moment-self25-questions.json'),true,8,JSON_THROW_ON_ERROR);
-              $out=[];
-              foreach($raw as $q){
-                  if(!momSelfQuestionId($q['id']??null)||!is_string($q['title']??null)||trim($q['title'])===''||isset($out[$q['id']]))throw new RuntimeException('SELF_CATALOG_INVALID');
-                  $out[$q['id']]=$q['title'];
-              }
-              if(count($out)!==25)throw new RuntimeException('SELF_CATALOG_INVALID');
-              return $result=$out;
-          }
-          function momSelfEnabled(): bool {
-              $marker=__DIR__.'/moment-self25-sales-enabled';
-              return is_file($marker)&&trim((string)file_get_contents($marker))==='self25-v1'
-                  &&is_file(__DIR__.'/moment-self25.php')&&is_file(__DIR__.'/moment-self25-questions.json')
-                  &&is_file(__DIR__.'/intimacy-live-config.php')&&count(momSelfQuestions())===25;
-          }
-          """
-          paid=once(paid,'function momPaidResourceEnabled(string $resource): bool {',helpers+"\nfunction momPaidResourceEnabled(string $resource): bool {\n    if(str_starts_with($resource,'moment:self-'))return momSelfEnabled()&&momPaidParse($resource)!==null;",'GATE')
-          paid=once(paid,'function momPaidTitle(string $id): ?string {',"function momPaidTitle(string $id): ?string {\n    if(momSelfQuestionId($id))return momSelfQuestions()[$id]??null;",'TITLE')
-          a=paid.index("    if(preg_match('/^moment:(money-")
-          b=paid.index("\n    if(!preg_match('/^moment:(love-",a)
-          selfparse=paid[a:b].replace('money-(?:00[1-9]|01[0-9]|02[0-9]|03[0-3])','self-(?:00[1-9]|01[0-9]|02[0-5])')
-          assert "moment:(self-" in selfparse
-          paid=paid[:a]+selfparse+'\n'+paid[a:]
-          paid=once(paid,"function momPaidResolve(array $input): string {\n    if(momMoneyQuestionId($input['question_id']??null)){","function momPaidResolve(array $input): string {\n    if(momMoneyQuestionId($input['question_id']??null)||momSelfQuestionId($input['question_id']??null)){",'RESOLVE')
-          a=paid.index('function momPaidReady(array $item): bool {')
-          b=paid.index("    if(str_starts_with($resource,'moment:money-')){",a)
-          paid=paid[:b]+"""    if(str_starts_with($resource,'moment:self-')){
-                  $p=momPaidParse($resource);
-                  $today=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
-                  return ($item['product_code']??null)==='moment_question'
-                      &&($item['availability']??null)==='FULFILLMENT_NOT_CONNECTED'
-                      &&$p!==null&&momSelfEnabled()&&$p['self']<=$today&&$p['date']>=$today;
-              }
-          """+paid[b:]
-          paid=once(paid,"        elseif($p['id']==='money-001'){","        elseif(momSelfQuestionId($p['id'])){\n            require_once __DIR__.'/moment-self25.php';\n            $answer=momSelfGenerate($p['id'],$p['self'],$p['date'],$title);\n        }\n        elseif($p['id']==='money-001'){",'GENERATE')
-          paid=once(paid,"    if(momMoneyQuestionId($input['question_id']??null)){\n        if(!momMoneyQuestionEnabled($input['question_id']))throw new RuntimeException('REAL_MATERIAL_NOT_READY');","    if(momSelfQuestionId($input['question_id']??null)){\n        if(!momSelfEnabled())throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n    }elseif(momMoneyQuestionId($input['question_id']??null)){\n        if(!momMoneyQuestionEnabled($input['question_id']))throw new RuntimeException('REAL_MATERIAL_NOT_READY');",'PURCHASE')
-          files['moment-love-paid.php']=paid.encode()
-          assert 'momPaidResourceEnabled($resource)' in files['core.php'].decode(),'CORE_GATE'
-          for n,v in [('fulfillment.php','$resource'),('store.php',"$quote['resource_id']")]:
-              old=f"str_starts_with({v},'moment:love-')||str_starts_with({v},'moment:money-')"
-              files[n]=once(files[n].decode(),old,old+f"||str_starts_with({v},'moment:self-')",n).encode()
-          js=beforeweb['moment.js'].decode()
-          for old,new,label in [
-              ('money25Sales=false, salesChecked=false;','money25Sales=false, self25Sales=false, salesChecked=false;','VAR'),
-              ("(group.dataset.category==='love'&&loveSales)||(group.dataset.category==='money'&&moneySales)","(group.dataset.category==='love'&&loveSales)||(group.dataset.category==='money'&&moneySales)||(group.dataset.category==='self'&&self25Sales)",'AVAILABLE'),
-              ("['love','money'].includes(group.dataset.category)&&!salesChecked","['love','money','self'].includes(group.dataset.category)&&!salesChecked",'PENDING'),
-              ("(active==='self'&&ownerMode)","(active==='self'&&(ownerMode||self25Sales))",'FORM'),
-              ("if(ownerMode||!moneyForm||!(q.id==='money-001'?moneySales:money25Sales))return;","if(ownerMode||!moneyForm||!(q.category==='self'?self25Sales:q.id==='money-001'?moneySales:money25Sales))return;",'HANDLER'),
-              ("if(ownerMode&&q.category==='self'){","if((ownerMode||self25Sales)&&q.category==='self'){",'RENDER'),
-              ("b.addEventListener('click',()=>toggleSelfOwner(q,item,body,b));","if(!ownerMode)b.classList.add('moment-money-sale-question');\n        b.addEventListener('click',()=>{if(ownerMode)toggleSelfOwner(q,item,body,b);else void toggleMoneySale(q,item,body,b);});",'CLICK'),
-              ("money25Sales=response.ok&&status?.ok===true&&status?.money25===true;","money25Sales=response.ok&&status?.ok===true&&status?.money25===true;\n      self25Sales=response.ok&&status?.ok===true&&status?.self25===true;",'STATUS'),
-              ("}catch(_){loveSales=false;moneySales=false;money25Sales=false;}","}catch(_){loveSales=false;moneySales=false;money25Sales=false;self25Sales=false;}",'ERROR'),
-              ("(money25Sales?'Деньги и доход: 25 вопросов доступны.':moneySales?'Деньги и доход: 1 вопрос доступен.':'');","(money25Sales?'Деньги и доход: 25 вопросов доступны. ':moneySales?'Деньги и доход: 1 вопрос доступен. ':'')+(self25Sales?'Я и моя жизнь: 25 вопросов доступны.':'');",'NOTE')
-          ]:
-              js=once(js,old,new,label)
-          js=js.replace("['love','money'].includes(active)","['love','money','self'].includes(active)")
-          status=once(beforeweb['sales-status.php'].decode(),"    naReply(200,['ok'=>true,'love'=>$live,'money'=>$money,'money25'=>$money25]);","    $self25=naRealWalletGate(naRealWalletConfig())&&momSelfEnabled();\n    naReply(200,['ok'=>true,'love'=>$live,'money'=>$money,'money25'=>$money25,'self25'=>$self25]);",'SALES_STATUS')
-          save=once(beforeweb['paid-save.php'].decode(),"str_starts_with($p['id'],'money-')?","(str_starts_with($p['id'],'money-')||str_starts_with($p['id'],'self-'))?",'SAVE')
-          html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>self25-sales-v1\2',beforeweb['index.html'].decode())
-          assert n==1
-          afterweb={'moment.js':js.encode(),'index.html':html.encode(),'sales-status.php':status.encode(),'paid-save.php':save.encode()}
-          with tempfile.TemporaryDirectory() as d:
-              for n,data in afterweb.items():
-                  p=pathlib.Path(d)/n;p.write_bytes(data)
-                  if n.endswith('.php'):subprocess.run(['php','-l',str(p)],check=True)
-                  if n.endswith('.js'):subprocess.run(['node','--check',str(p)],check=True)
-          print('STAGED_SOURCE_VALIDATED')
-          with tempfile.TemporaryDirectory() as d:
-              root=pathlib.Path(d)/'fixture';root.mkdir()
-              for n,data in files.items():(root/n).write_bytes(data)
-              paid=files['moment-love-paid.php'].decode()
-              start=paid.index('function momMoney25PreviewReady(')
-              end=paid.index('function ',start+10)
-              gate=paid[start:end]
-              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",gate):
-                  dest=(root.parent/suffix.lstrip('/')).resolve()
-                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
-                  dest.parent.mkdir(parents=True,exist_ok=True)
-                  dest.write_text('{}')
-              (root/'intimacy-live-config.php').write_text('<?php return [];')
-              (root/'moment-money25-sales-enabled').write_text('money25-v1')
-              (root/'moment-money001-sales-enabled').write_text('money001-v1')
-              fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
-              fixture=fixture.replace('money-001','self-001')
-              fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
-              fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'self-026'])")
-              fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-self25-sales-enabled'")
-              fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'self25-v1')")
-              fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); ",1)
-              alltest="""for($i=1;$i<=25;$i++){
-              $id=sprintf('self-%03d',$i);
-              $probe=array_replace($input,['question_id'=>$id]);
-              $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
-              moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
-              moneyCheck(momPaidParse($regular['resource_id'])!==null&&momPaidReady($regular)&&momPaidTitle($id)!==null,'ALL_IDENTITIES');
-          }
-          echo "ALL_25_PRICE_AND_ID_OK\n";
-          """
-              fixture=fixture.replace('unlink($marker);',alltest+chr(10)+'unlink($marker);')
-              bonus_test=""" 
-          $db->exec("CREATE TABLE numi_referral_bindings(invitee_id CHAR(36),inviter_id CHAR(36),state VARCHAR(32)) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_rewards(order_id CHAR(36),invitee_id CHAR(36),amount_kopeks INT,reward_kopeks INT,release_at DATETIME) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_pilot_grants(grant_key VARCHAR(120),account_id CHAR(36),bonus_kopeks INT,created_at DATETIME) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_redemptions(order_id CHAR(36) PRIMARY KEY,account_id CHAR(36),gross_kopeks INT,cash_kopeks INT,bonus_kopeks INT,club_price TINYINT,created_at DATETIME) ENGINE=InnoDB");
-          file_put_contents($dir.'/referrals-preview.enabled','1');
-          file_put_contents($dir.'/referrals-discounts.enabled','1');
-          $db->prepare("INSERT INTO numi_referral_pilot_grants VALUES('fixture',?,10000,UTC_TIMESTAMP())")->execute([$a]);
-          $bonusItem=array_replace($input,['question_date'=>(new DateTimeImmutable($future))->modify('+2 month')->format('Y-m-d')]);
-          $qBonus=naRealWalletQuote($db,$acc,$bonusItem,'momPaidReady');
-          moneyCheck((int)$qBonus['bonus_available_kopeks']>=4900,'BONUS_QUOTE_MISSING');
-          $cashBefore=naRealWalletBalance($db,$a);
-          $bonusItem['use_bonus']=true;$bonusItem['expected_bonus_kopeks']=4900;
-          $pBonus=momPaidPurchase($db,$acc,$config,$bonusItem,'money-bonus-fixture-01',4900,static fn()=>$answer);
-          moneyCheck(naRealWalletBalance($db,$a)===$cashBefore,'BONUS_CASH_DEBIT');
-          moneyCheck(naMaterialEntitlement($db,$acc,$pBonus['entitlement_id'])!==null,'BONUS_NO_ACCESS');
-          $againBonus=momPaidPurchase($db,$acc,$config,$bonusItem,'money-bonus-fixture-02',4900,static fn()=>throw new LogicException('DUPLICATE_GENERATION'));
-          moneyCheck($againBonus['already_purchased']&&naRealWalletBalance($db,$a)===$cashBefore,'BONUS_DUPLICATE');
-          echo "BONUS_PURCHASE_OK\\n";
-          """
-              fixture=fixture.replace('unlink($marker);',bonus_test+chr(10)+'unlink($marker);')
-              p=root/'fixture.php';p.write_text(fixture)
-              for n in ('moment-self25.php','moment-love-paid.php','store.php','fulfillment.php','core.php'):
-                  subprocess.run(['php','-l',str(root/n)],check=True)
-              r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
-              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK','BONUS_PURCHASE_OK')
-              for line in r.stdout.splitlines():
-                  if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
-              if r.returncode:
-                  print('FIXTURE_EXIT',r.returncode)
-                  for line in r.stderr.splitlines():
-                      m=re.search(r'(?:Call to undefined function [A-Za-z0-9_]+|Cannot redeclare [A-Za-z0-9_]+|Failed opening required|could not find driver)',line)
-                      if m:print('FIXTURE_DEPENDENCY',m.group())
-                  raise SystemExit(1)
-              assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
-          
-          print('SELF25_ISOLATED_PAYMENT_CHECK_OK')
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
-          def http(name,method='GET'):
-              req=urllib.request.Request(origin+name+'?release='+str(time.time_ns()),data=b'{}' if method=='POST' else None,headers={'Cache-Control':'no-cache','Content-Type':'application/json'},method=method)
-              try: resp=urllib.request.urlopen(req,timeout=25)
-              except urllib.error.HTTPError as e: resp=e
-              with resp:return resp.status,resp.read()
-          def checkstate(enabled):
-              code,raw=http('sales-status.php')
-              j=json.loads(raw)
-              assert code==200 and all(j.get(k) is True for k in ('love','money','money25')) and (j.get('self25') is True)==enabled,'SALES_FLAGS'
-          checkstate(False)
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
-              f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
-              f.prot_p()
-              def readpath(p):
+              root='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data));assert readpath(p)==data
-              assert readpath(web+'self-answer.php').decode()==owner and readpath(web+'questions.json')==catalog
-              assert all(readpath(base+n)==v for n,v in original.items())
-              listing={n for n,_ in f.mlsd(base)}
-              marker='moment-self25-sales-enabled'
-              newnames=('moment-self25.php','moment-self25-questions.json')
-              assert not set((*newnames,marker)).intersection(listing),'ALREADY_PRESENT'
-              backup='site-safeguard-backups/self25-sales-'+str(time.time_ns())
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              before={n:read(root+n) for n in ('moment.js','index.html')}
+              js=before['moment.js'].decode()
+              old="if(!ownerMode)b.classList.add('moment-money-sale-question');"
+              assert js.count(old)==1,'STYLE_BASELINE'
+              start=js.index("if((ownerMode||self25Sales)&&q.category==='self'){")
+              end=js.index("toggleSelfOwner(q,item,body,b);else void toggleMoneySale",start)
+              assert old in js[start:end],'STYLE_SCOPE'
+              js=js.replace(old,'',1)
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>self25-light-v1\2',before['index.html'].decode())
+              assert n==1
+              after={'moment.js':js.encode(),'index.html':html.encode()}
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)/'moment.js';p.write_bytes(after['moment.js'])
+                  subprocess.run(['node','--check',str(p)],check=True)
+              backup='site-safeguard-backups/self25-light-'+str(time.time_ns())
               f.mkd(backup)
-              targets=[(base+n,None,files[n],'private-'+n) for n in newnames]
-              targets.extend((base+n,v,files[n],'private-'+n) for n,v in original.items() if v!=files[n])
-              targets.extend((web+n,v,afterweb[n],'web-'+n) for n,v in beforeweb.items())
-              for p,before,after,key in targets:
-                  if before is not None:
-                      assert readpath(p)==before,'CONCURRENT_CHANGE'
-                      put(backup+'/'+key+'.bak',before)
-                  put(backup+'/'+key+'.ready',after)
-              put(backup+'/flag.ready',b'self25-v1')
-              written=[];enabled=False
+              for n,b in before.items():
+                  put(backup+'/'+n+'.bak',b);put(backup+'/'+n+'.ready',after[n])
+              changed=[]
               try:
-                  for p,before,after,key in targets:
-                      if before is not None:assert readpath(p)==before,'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+key+'.ready',p);written.append((p,before,after,key));assert readpath(p)==after
-                  checkstate(False)
-                  assert http('self-answer.php')[0] in (401,403) and http('paid-save.php','POST')[0] in (401,403),'GUEST_GATE'
-                  assert readpath(web+'self-answer.php').decode()==owner
-                  f.rename(backup+'/flag.ready',base+marker);enabled=True
-                  checkstate(True)
-                  assert b'self25Sales' in http('moment.js')[1] and b'self25-sales-v1' in http('')[1],'PUBLIC_ASSETS'
+                  for n in before:
+                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+n+'.ready',root+n)
+                      changed.append(n)
+                      assert read(root+n)==after[n]
+                  sales()
+                  assert get('moment.js')==after['moment.js'],'LIVE_JS'
+                  assert b'self25-light-v1' in get(''),'LIVE_VERSION'
               except BaseException:
-                  if enabled:f.rename(base+marker,backup+'/rolled-back-flag')
-                  for p,before,after,key in reversed(written):
-                      if readpath(p)==after:
-                          if before is None:f.delete(p)
-                          else:f.rename(backup+'/'+key+'.bak',p)
+                  for n in reversed(changed):
+                      if read(root+n)==after[n]:f.rename(backup+'/'+n+'.bak',root+n)
                   raise
-          print('SELF25_SALES_RELEASE_OK backup=true owner_unchanged=true real_payments=0 real_model_calls=0')
+          print('SELF25_LIGHT_STYLE_OK only_visual_class_removed=true sales_unchanged=true backup=true')
           PY
