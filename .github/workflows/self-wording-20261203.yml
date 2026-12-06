@@ -266,7 +266,7 @@ jobs:
           }
           moneyCheck(naRealWalletBalance($db,$a)===$giftBalance&&nrAvailable($db,$a)===$giftBonus,'GIFT_MONEY_OR_BONUS_CHANGED');
           $extra=array_replace($input,['question_id'=>'self-007']);
-          moneyReject(fn()=>momPaidPurchase($db,$acc,$config,$extra,'gift-extra-0001',0,static fn()=>throw new LogicException('MUST_NOT_GENERATE')),'REAL_PRICE_CHANGED');
+          moneyReject(fn()=>momPaidPurchase($db,$acc,$config,$extra,'gift-extra-000001',0,static fn()=>throw new LogicException('MUST_NOT_GENERATE')),'REAL_PRICE_CHANGED');
           $q=momClubGiftQuote($db,$acc,naRealWalletQuote($db,$acc,$extra,'momPaidReady'));
           moneyCheck($q['price_kopeks']===4900,'POST_GIFT_PRICE');
           moneyCheck((int)$db->query("SELECT COUNT(*) FROM numi_orders WHERE provider='club_question_gift' AND amount_kopeks=0")->fetchColumn()===5,'GIFT_ORDER_COUNT');
