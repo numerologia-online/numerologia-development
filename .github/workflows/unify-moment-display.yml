@@ -1,4 +1,4 @@
-name: Unify moment purchase display
+name: Publish independent date input fallback
 on:
   push:
     branches: [main]
@@ -11,64 +11,101 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
-      - name: Apply guarded changes to live page
+      - name: Test date input fallback and publish public assets
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          import ftplib,ssl,io,re,os,tempfile,pathlib,subprocess,time,urllib.request
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,re,os,tempfile,pathlib,subprocess,time,urllib.request,shutil
+          mask="/* Independent fallback for DD.MM.YYYY text fields. */\n(function () {\n  'use strict';\n  function isDate(el) {\n    return el && el.tagName === 'INPUT' &&\n      (el.type === 'text' || el.type === 'tel') &&\n      (String(el.getAttribute('placeholder') || '').toUpperCase() === 'ДД.ММ.ГГГГ' ||\n       el.getAttribute('autocomplete') === 'bday');\n  }\n  function digits(s) { return String(s || '').replace(/\\D/g, ''); }\n  function format(s) {\n    var d = digits(s).slice(0, 8);\n    return d.slice(0, 2) + (d.length > 2 ? '.' + d.slice(2, 4) : '') +\n      (d.length > 4 ? '.' + d.slice(4) : '');\n  }\n  function caret(s, n) {\n    if (!n) return 0;\n    for (var i = 0, count = 0; i < s.length; i++) {\n      if (/\\d/.test(s.charAt(i)) && ++count === n) return i + 1;\n    }\n    return s.length;\n  }\n  function apply(el) {\n    if (!isDate(el)) return false;\n    var old = el.value, next = format(old);\n    if (old === next || /^\\d{2}\\.$|^\\d{2}\\.\\d{2}\\.$/.test(old)) return false;\n    var a = el.selectionStart, b = el.selectionEnd, direction = el.selectionDirection;\n    el.value = next;\n    if (typeof a === 'number' && typeof b === 'number' && el === document.activeElement) {\n      try {\n        el.setSelectionRange(a === old.length ? next.length : caret(next, digits(old.slice(0, a)).length),\n          b === old.length ? next.length : caret(next, digits(old.slice(0, b)).length), direction || 'none');\n      } catch (ignore) {}\n    }\n    return true;\n  }\n  function notify(el) {\n    if (!apply(el)) return;\n    var e = document.createEvent('Event');\n    e.initEvent('input', true, false);\n    el.dispatchEvent(e);\n  }\n  document.addEventListener('input', function (e) {\n    if (!e.isComposing) apply(e.target);\n  }, false);\n  document.addEventListener('compositionend', function (e) { notify(e.target); }, false);\n  document.addEventListener('change', function (e) { notify(e.target); }, true);\n  document.addEventListener('keyup', function (e) {\n    if (!e.isComposing && e.keyCode !== 229) notify(e.target);\n  }, false);\n  document.addEventListener('paste', function (e) {\n    var el = e.target;\n    if (isDate(el)) setTimeout(function () { notify(el); }, 0);\n  }, false);\n}());\n".encode('utf-8')
+          asset='assets/numi-date-mask-20261206.js'
+          tag='<script defer src="/'+asset+'"></script>'
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)
+              (p/'mask.js').write_bytes(mask)
+              subprocess.run(['node','--check',str(p/'mask.js')],check=True)
+              fixture="""<!doctype html><meta charset="utf-8"><input id="birth" placeholder="ДД.ММ.ГГГГ"><input id="other" autocomplete="bday"><input id="year" placeholder="2026"><input id="tel" type="tel" placeholder="ДД.ММ.ГГГГ"><input id="local" placeholder="ДД.ММ.ГГГГ"><input id="event" placeholder="ДД.ММ.ГГГГ"><script src="mask.js"></script><script>
+          function check(ok,label){if(!ok)throw new Error(label);}
+          function fire(el,t){var e=document.createEvent('Event');e.initEvent(t,true,false);el.dispatchEvent(e);}
+          try {
+            var a=document.getElementById('birth');a.focus();
+            var raw='09091986', expected=['0','09','09.0','09.09','09.09.1','09.09.19','09.09.198','09.09.1986'];
+            for(var i=0;i<raw.length;i++){a.value+=raw.charAt(i);a.setSelectionRange(a.value.length,a.value.length);fire(a,'input');check(a.value===expected[i],'typing '+i);}
+            a.value='09.09.198';fire(a,'input');check(a.value==='09.09.198','delete');
+            a.value='09/09/1986';fire(a,'input');check(a.value==='09.09.1986','paste format');
+            a.value='09091986';a.setSelectionRange(3,3);fire(a,'input');check(a.selectionStart===4,'cursor');
+            var b=document.getElementById('other');b.value='01022000';fire(b,'compositionend');check(b.value==='01.02.2000','composition');
+            var c=document.getElementById('year');c.value='2026';fire(c,'input');check(c.value==='2026','unrelated');
+            var t=document.getElementById('tel');t.value='12032000';fire(t,'keyup');check(t.value==='12.03.2000','keyboard fallback');
+            var l=document.getElementById('local');l.addEventListener('input',function(){l.value='12.';});l.value='12';fire(l,'input');check(l.value==='12.','existing trailing dot');
+            var e=document.getElementById('event');e.value='06122026';fire(e,'input');check(e.value==='06.12.2026','event date');
+            var dynamic=document.createElement('input');dynamic.placeholder='ДД.ММ.ГГГГ';document.body.appendChild(dynamic);dynamic.value='31121999';fire(dynamic,'input');check(dynamic.value==='31.12.1999','dynamic');
+            document.body.setAttribute('data-result','DATE_MASK_BROWSER_OK');
+          }catch(e){document.body.setAttribute('data-result','FAIL '+e.message);}
+          </script>"""
+              (p/'test.html').write_text(fixture,encoding='utf-8')
+              chrome=shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('google-chrome-stable')
+              assert chrome,'BROWSER_NOT_AVAILABLE'
+              proc=subprocess.run([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--dump-dom',(p/'test.html').as_uri()],capture_output=True,text=True,timeout=45,check=True)
+              assert 'data-result="DATE_MASK_BROWSER_OK"' in proc.stdout, re.findall(r'data-result="[^"]+"',proc.stdout)
+              print('DATE_MASK_BROWSER_OK typing=true paste=true deletion=true cursor=true composition=true dynamic=true existing_handler=true other_fields_unchanged=true')
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
-              f.prot_p()
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              root=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data))
-                  assert read(p)==data,'STAGING_VERIFY'
-              before={n:read(root+n) for n in ('moment.js','index.html')}
-              js=before['moment.js'].decode()
-              def once(s,old,new,name):
-                  assert s.count(old)==1,'BASELINE_'+name
-                  return s.replace(old,new,1)
-              js=once(js,"  function updateTopicLabels(){","  const walletClientUrl='/wallet-client.js?v=reports-bonus-20261130';\n  function updateTopicLabels(){",'COMMON_WALLET')
-              js=once(js,"await import('/wallet-client.js?v=reports-bonus-20261130')","await import(walletClientUrl)",'LOVE_WALLET')
-              js=once(js,"await import('/wallet-client.js')","await import(walletClientUrl)",'MONEY_WALLET')
-              js=once(js,"        if((moneySales&&q.id==='money-001')||(money25Sales&&q.category==='money'))b.classList.add('moment-money-sale-question');\n",'','QUESTION_STYLE')
-              old="      state.textContent=moneyTest?'25 вопросов для владельца':group.dataset.category==='money'&&money25Sales?'25 вопросов доступны':group.dataset.category==='money'&&moneySales?'1 вопрос доступен':available?'Доступно':pending?'Проверяем':'В разработке';"
-              new="""      const count=group.querySelector('.category-count');
-              const openCount=moneyTest?25:group.dataset.category==='money'?(money25Sales?25:moneySales?1:0):available?25:0;
-              state.textContent=openCount?'Доступно '+openCount+(openCount===1?' вопрос':' вопросов'):pending?'Проверяем':'В разработке';
-              if(count)count.style.display=openCount?'none':'';
-              """
-              js=once(js,old,new,'LABEL')
-              js=once(js,"      button.setAttribute('aria-label',cat.title+', '+cat.count+' вопросов, '+state.textContent);","      button.setAttribute('aria-label',cat.title+', '+state.textContent);",'LABEL_ARIA')
-              html=before['index.html'].decode()
-              pattern=r'(moment\.js\?v=)[A-Za-z0-9._-]+'
-              html,n=re.subn(pattern,r'\g<1>moment-unified-bonus-v1',html)
-              assert n==1,'HTML_BASELINE'
-              after={'moment.js':js.encode(),'index.html':html.encode()}
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)/'moment.js';p.write_bytes(after['moment.js'])
-                  subprocess.run(['node','--check',str(p)],check=True)
-              backup=home+'/site-safeguard-backups/moment-unified-'+str(time.time_ns())
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'STAGING_VERIFY'
+              def exists(p):
+                  parent,name=p.rsplit('/',1)
+                  return name in {n for n,_ in f.mlsd(parent)}
+              candidates=['index.html','day.html','day/index.html','year/index.html','pro/index.html','child/index.html','moment/index.html','moment/yes-no/index.html','auth-free/index.html','appointment.html','pro/school/index.html','pro/schools/classic/index.html']
+              required={'index.html','year/index.html','pro/index.html','child/index.html','moment/index.html'}
+              before={};after={}
+              for rel in candidates:
+                  try: raw=read(root+rel)
+                  except ftplib.error_perm as exc:
+                      if rel in required or not str(exc).startswith('550'):raise
+                      continue
+                  html=raw.decode('utf-8')
+                  if not (rel=='day.html' or 'numi-date-fields.js' in html or 'ДД.ММ.ГГГГ' in html or re.search(r'autocomplete=["\x27]bday',html,re.I)):continue
+                  assert '</head>' in html.lower(),'NO_HEAD_'+rel
+                  if tag in html:continue
+                  updated,n=re.subn(r'</head>',lambda m:tag+'\n'+m.group(),html,count=1,flags=re.I)
+                  assert n==1 and updated.replace(tag+'\n','',1)==html,'HTML_DIFF_'+rel
+                  before[rel]=raw;after[rel]=updated.encode('utf-8')
+              assert required.issubset(after),'MISSING_REQUIRED_PAGE'
+              assert not exists(root+asset),'ASSET_ALREADY_EXISTS'
+              backup=home+'/site-safeguard-backups/date-mask-'+str(time.time_ns())
               f.mkd(backup)
-              for n in before:
-                  put(backup+'/'+n+'.bak',before[n]);put(backup+'/'+n+'.ready',after[n])
-              changed=[]
+              for i,rel in enumerate(after):
+                  put(backup+'/'+str(i)+'.bak',before[rel]);put(backup+'/'+str(i)+'.ready',after[rel])
+              put(backup+'/mask.ready',mask)
+              put(backup+'/manifest.txt',('\n'.join(after)+'\n').encode())
+              changed=[];asset_created=False
               try:
-                  for n in ('moment.js','index.html'):
-                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+n+'.ready',root+n)
-                      changed.append(n)
-                      assert read(root+n)==after[n],'VERIFY'
+                  f.rename(backup+'/mask.ready',root+asset);asset_created=True
+                  assert read(root+asset)==mask
+                  for i,rel in enumerate(after):
+                      assert read(root+rel)==before[rel],'CONCURRENT_CHANGE_'+rel
+                      f.rename(backup+'/'+str(i)+'.ready',root+rel);changed.append((i,rel))
+                      assert read(root+rel)==after[rel],'LIVE_READBACK_'+rel
+                  def get(rel):
+                      req=urllib.request.Request(origin+rel+'?date-mask-check='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=25) as resp:return resp.read()
+                  assert get(asset)==mask,'HTTP_MASK'
+                  for rel in after:
+                      assert tag.encode() in get(rel),'HTTP_PAGE_'+rel
               except BaseException:
-                  for n in reversed(changed):
-                      if read(root+n)==after[n]:f.rename(backup+'/'+n+'.bak',root+n)
+                  for i,rel in reversed(changed):
+                      if read(root+rel)==after[rel]:f.rename(backup+'/'+str(i)+'.bak',root+rel)
+                  if asset_created and read(root+asset)==mask:f.delete(root+asset)
                   raise
-          print('PUBLISHED_UNIFIED_LABEL_STYLE_AND_WALLET')
+              print('DATE_MASK_RELEASE_OK pages='+','.join(after)+' backup=true only_public_html_and_new_js=true existing_scripts_unchanged=true')
           PY
