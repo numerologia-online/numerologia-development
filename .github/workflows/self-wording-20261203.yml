@@ -197,6 +197,7 @@ jobs:
               (root/'intimacy-live-config.php').write_text('<?php return [];')
               (root/'moment-money25-sales-enabled').write_text('money25-v1')
               (root/'moment-money001-sales-enabled').write_text('money001-v1')
+              (root/'moment-self25-sales-enabled').unlink()
               fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
               fixture=fixture.replace('money-001','self-001')
               fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
