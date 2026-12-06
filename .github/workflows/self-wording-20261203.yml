@@ -1,4 +1,4 @@
-name: Prepare private individual gift envelope
+name: Apply one private individual Club gift
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect gift limits and prepare encrypted private input
+      - name: Validate and grant five extra questions to one verified account
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -24,8 +24,23 @@ jobs:
           web='www/xn--c1adkkdfjbp1a4l.online/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
           keypath=base+'manual-gift-envelope-20261206.pem'
+          grantpath=base+'manual-club-question-grants-20261206.json'
+          cipher='KEk0yiS/WqxYfJoubimWB8lTylEAyLNLIC8bkK7riFVUp9x1rI6ILLJ74/oOjsM2dhi49znNco4XumNu86qPR/uoXu1k25s6oAdABKk0g775qzZy1oMWhfe7sCBBQe8RAXXxL3xEqplDDBFx23xLNZWhKQEDoLFLbV41flF+FzE4AAgBo0k2OF+O7zohNjkd+bZnPviMDOdzCqtJUeMGgIuqQbP2KLd5WK5NCqaGcvOSM5H7fX607Flxb+Klah7Dq+xC9wJ8nzMGEbDcL6a+QDSWKlQkgFijG5o/GwvUFmJoHsBa0sfGIOh+0uLNB/26Z1BgUvb72whzHF3kB6iI+Q=='
+          helper="""function momClubGiftLimit(array $account): int {
+              $path=__DIR__.'/manual-club-question-grants-20261206.json';
+              if(!is_file($path)||is_link($path)||filesize($path)>4096)return 5;
+              $raw=file_get_contents($path);
+              if(!is_string($raw))return 5;
+              $limits=json_decode($raw,true);
+              if(!is_array($limits))return 5;
+              return ($limits[(string)($account['id']??'')]??null)===10?10:5;
+          }
+          """
+          def once(s,old,new,label):
+              assert s.count(old)==1,label
+              return s.replace(old,new,1)
           token=secrets.token_hex(32)
-          diag='moment/gift-schema-'+secrets.token_hex(18)+'.php'
+          diag='moment/gift-verify-'+secrets.token_hex(18)+'.php'
           php="""<?php
           declare(strict_types=1);
           header('Cache-Control: no-store');
@@ -33,51 +48,145 @@ jobs:
           if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}
           try {
            require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
+           require_once dirname(__DIR__,3).'/private/numi-account-20261031/moment-love-paid.php';
+           $input=json_decode(file_get_contents('php://input'),true,8,JSON_THROW_ON_ERROR);
+           $tg=$input['telegram_id']??null;
+           if(!is_string($tg)||!preg_match('/^[0-9]{1,20}$/D',$tg))throw new RuntimeException('INVALID_ID');
            $db=naDB();
-           $q=$db->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'numi_%' ORDER BY TABLE_NAME,ORDINAL_POSITION");
-           $schema=[];
-           foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
-             if(preg_match('/account|identit|telegram|profile|user/i',$row['TABLE_NAME']))$schema[$row['TABLE_NAME']][]=$row['COLUMN_NAME'];
-           }
-           echo json_encode(['ok'=>true,'schema'=>$schema],JSON_THROW_ON_ERROR);
+           $db->exec('START TRANSACTION READ ONLY');
+           $q=$db->prepare("SELECT a.id,a.email,a.email_verified_at FROM numi_identities i JOIN numi_accounts a ON a.id=i.account_id WHERE i.provider='telegram' AND i.provider_user_id=?");
+           $q->execute([$tg]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+           if(count($rows)!==1)throw new RuntimeException('IDENTITY_NOT_UNIQUE');
+           $a=$rows[0];if(naTestOwner($a))throw new RuntimeException('OWNER_NOT_ALLOWED');
+           $q=$db->prepare("SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'");
+           $q->execute([$a['id']]);$used=(int)$q->fetchColumn();
+           $remaining=momClubGiftRemaining($db,$a);
+           $limit=function_exists('momClubGiftLimit')?momClubGiftLimit($a):5;
+           $otherLimit=function_exists('momClubGiftLimit')?momClubGiftLimit(['id'=>'nonmatching-fixture-account']):5;
+           $db->rollBack();
+           echo json_encode(['ok'=>true,'id'=>$a['id'],'used'=>$used,'remaining'=>$remaining,'limit'=>$limit,'other_limit'=>$otherLimit],JSON_THROW_ON_ERROR);
           } catch(Throwable $e){http_response_code(503);echo '{"ok":false}';}
-          """.replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
+          """.replace('__DEADLINE__',str(int(time.time())+240)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
                   f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
-              # Inspect only the live gift code and public UI anchors. No customer data.
-              paid=read(base+'moment-love-paid.php').decode()
-              route=read(base+'wallet-real-payment.php').decode()
-              client=read(web+'wallet-client.js').decode()
-              asset=read(web+'moment/club-gift-status-20261206.js').decode()
-              assert "return max(0,5-(int)$q->fetchColumn());" in paid
-              for label,source in [('PAID',paid),('ROUTE',route),('CLIENT',client),('BANNER',asset)]:
-                  for line in source.splitlines():
-                      if 'club_gift_remaining' in line or 'из 5' in line:
-                          print(label,line.strip()[:500])
-              for name in ('moment/moment.js','moment/index.html'):
-                  source=read(web+name).decode()
-                  for match in re.findall(r'(?:wallet-client\.js|club-gift-status-20261206\.js|moment\.js)\?v=[A-Za-z0-9._-]+',source):
-                      print('ASSET_VERSION',name,match)
+              def http(p,payload=None,headers=None):
+                  req=urllib.request.Request(origin+p+('?' if '?' not in p else '&')+'verify='+str(time.time_ns()),data=payload,headers={'Cache-Control':'no-cache',**(headers or {})})
+                  try:r=urllib.request.urlopen(req,timeout=25)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:return r.status,r.read()
+              names={n for n,_ in f.mlsd(base)}
+              assert 'manual-gift-envelope-20261206.pem' in names,'PRIVATE_ENVELOPE_MISSING'
+              assert 'manual-club-question-grants-20261206.json' not in names,'GRANT_ALREADY_PRESENT'
+              try:
+                  with tempfile.TemporaryDirectory() as d:
+                      k=pathlib.Path(d)/'key.pem';k.write_bytes(read(keypath));k.chmod(0o600)
+                      result=subprocess.run(['openssl','pkeyutl','-decrypt','-inkey',str(k),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(cipher),capture_output=True,check=True)
+                      tg=result.stdout.decode('ascii')
+                      assert re.fullmatch(r'[0-9]{1,20}',tg),'INVALID_PRIVATE_INPUT'
+              finally:
+                  f.delete(keypath)
+              def inspect():
+                  status,raw=http(diag,json.dumps({'telegram_id':tg}).encode(),{'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
+                  assert status==200,'ACCOUNT_CHECK_FAILED'
+                  d=json.loads(raw);assert d.get('ok') is True,'ACCOUNT_CHECK_FAILED'
+                  return d
+              paidpath=base+'moment-love-paid.php'
+              routepath=base+'wallet-real-payment.php'
+              clientpath=web+'wallet-client.js'
+              bannerpath=web+'moment/club-gift-status-20261206.js'
+              momentpath=web+'moment/moment.js'
+              htmlpath=web+'moment/index.html'
+              targets=[paidpath,routepath,clientpath,bannerpath,momentpath,htmlpath]
+              before={p:read(p) for p in targets}
+              paid=before[paidpath].decode()
+              paid=once(paid,'function momClubGiftRemaining(PDO $db,array $account): int {',helper+'\nfunction momClubGiftRemaining(PDO $db,array $account): int {','GIFT_HELPER')
+              paid=once(paid,'return max(0,5-(int)$q->fetchColumn());','return max(0,momClubGiftLimit($account)-(int)$q->fetchColumn());','GIFT_LIMIT')
+              paid=once(paid,"$quote['club_gift_remaining']=$remaining;","$quote['club_gift_remaining']=$remaining;\n        $quote['club_gift_limit']=momClubGiftLimit($account);",'GIFT_QUOTE')
+              paid=once(paid,"'club_gift_remaining'=>$remaining,'material'=>$material]","'club_gift_remaining'=>$remaining,'club_gift_limit'=>momClubGiftLimit($account),'material'=>$material]",'GIFT_RESULT')
+              route=before[routepath].decode()
+              anchor="$data['club_gift_remaining']=$data['club_gift_owner_preview']?0:momClubGiftRemaining($db,$account);"
+              route=once(route,anchor,anchor+"\n                $data['club_gift_limit']=momClubGiftLimit($account);",'CATALOG_LIMIT')
+              client=before[clientpath].decode()
+              client=once(client,'const isGift=item?.product_code==="moment_question"','const giftLimit=Number.isSafeInteger(quote.club_gift_limit)&&quote.club_gift_limit===10?10:5;\n  const isGift=item?.product_code==="moment_question"','CLIENT_LIMIT')
+              client=once(client,'quote.club_gift_remaining<=5','quote.club_gift_remaining<=giftLimit','CLIENT_VALIDATION')
+              client=once(client,'+quote.club_gift_remaining+" из 5."','+quote.club_gift_remaining+" из "+giftLimit+"."','CLIENT_TEXT')
+              banner=before[bannerpath].decode()
+              banner=once(banner,'var count=d.club_gift_remaining;','var count=d.club_gift_remaining;\n      var limit=d.club_gift_limit===10?10:5;','BANNER_LIMIT')
+              banner=once(banner,'count>5','count>limit','BANNER_VALIDATION')
+              banner=once(banner,'+count+" из 5. Выбирай','+count+" из "+limit+". Выбирай','BANNER_TEXT')
+              banner=once(banner,'"Бесплатных вопросов осталось: 0 из 5. Цена','"Бесплатных вопросов осталось: 0 из "+limit+". Цена','BANNER_ZERO')
+              version='manual-club-gift-20261206'
+              moment=once(before[momentpath].decode(),'wallet-client.js?v=club-gift-visible-20261206','wallet-client.js?v='+version,'MOMENT_VERSION')
+              html=once(before[htmlpath].decode(),'moment.js?v=club-gift-visible-20261206','moment.js?v='+version,'HTML_MOMENT')
+              html=once(html,'club-gift-status-20261206.js?v=club-gift-visible-20261206','club-gift-status-20261206.js?v='+version,'HTML_BANNER')
+              after={paidpath:paid.encode(),routepath:route.encode(),clientpath:client.encode(),bannerpath:banner.encode(),momentpath:moment.encode(),htmlpath:html.encode()}
               try:
                   put(web+diag,php)
-                  req=urllib.request.Request(origin+diag,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
-                  with urllib.request.urlopen(req,timeout=25) as response:
-                      result=json.load(response)
-                      assert result.get('ok') is True
-                      print('IDENTITY_SCHEMA',json.dumps(result['schema'],ensure_ascii=True))
+                  old=inspect()
+                  assert old['limit']==5 and old['other_limit']==5 and 0<=old['used']<=5,'ORIGINAL_GIFT_STATE'
+                  assert isinstance(old['id'],str) and 1<=len(old['id'])<=128,'ACCOUNT_KEY'
+                  grant=json.dumps({old['id']:10},ensure_ascii=True,separators=(',',':')).encode()
+                  # Validate both original and individual limits in an isolated fixture; no real orders.
+                  with tempfile.TemporaryDirectory() as d:
+                      root=pathlib.Path(d)
+                      for i,p in enumerate(targets):
+                          suffix=pathlib.Path(p).suffix
+                          local=root/('target'+str(i)+suffix);local.write_bytes(after[p])
+                          if suffix=='.php':subprocess.run(['php','-l',str(local)],check=True)
+                          if suffix=='.js':subprocess.run(['node','--check',str(local)],check=True)
+                      (root/'manual-club-question-grants-20261206.json').write_text('{"fixture-target":10}')
+                      test=root/'test.php'
+                      test.write_text('<?php\n'+helper+'''
+          if(momClubGiftLimit(['id'=>'fixture-target'])!==10)exit(1);
+          if(momClubGiftLimit(['id'=>'fixture-other'])!==5)exit(2);
+          if(momClubGiftLimit([])!==5)exit(3);
+          unlink(__DIR__.'/manual-club-question-grants-20261206.json');
+          if(momClubGiftLimit(['id'=>'fixture-target'])!==5)exit(4);
+          echo "INDIVIDUAL_LIMIT_FIXTURE_OK\n";
+          ''')
+                      subprocess.run(['php',str(test)],check=True)
+                  status,raw=http('moment/sales-status.php')
+                  assert status==200 and all(json.loads(raw).get(k) is True for k in ('love','money','money25','self25')),'SALES_BASELINE'
+                  backup='site-safeguard-backups/manual-club-gift-'+str(time.time_ns());f.mkd(backup)
+                  for i,p in enumerate(targets):
+                      assert read(p)==before[p],'CONCURRENT_CHANGE'
+                      put(backup+'/'+str(i)+'.bak',before[p]);put(backup+'/'+str(i)+'.ready',after[p])
+                  # Prepare private grant without exposing identity to logs or source control.
+                  # Stage in the private directory so the customer identifier never enters a public path.
+                  grantstage=grantpath+'.ready'
+                  put(grantstage,grant)
+                  changed=[];granted=False
+                  try:
+                      for i,p in enumerate(targets):
+                          assert read(p)==before[p],'CONCURRENT_CHANGE'
+                          f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(p)==after[p]
+                      f.rename(grantstage,grantpath);granted=True;assert read(grantpath)==grant
+                      new=inspect()
+                      assert new['id']==old['id'] and new['limit']==10 and new['other_limit']==5,'INDIVIDUAL_LIMIT'
+                      assert 0<=new['used']<=10 and new['remaining']==10-new['used'],'GIFT_ELIGIBILITY'
+                      # The award adds exactly five to the same usage count; any concurrent claim is accounted for.
+                      assert new['remaining']-max(0,5-new['used'])==min(5,10-new['used']),'GIFT_ARITHMETIC'
+                      status,raw=http('moment/sales-status.php')
+                      assert status==200 and all(json.loads(raw).get(k) is True for k in ('love','money','money25','self25')),'SALES_CHANGED'
+                      for p in (clientpath,bannerpath,momentpath,htmlpath):
+                          status,raw=http(p[len(web):]);assert status==200 and raw==after[p],'LIVE_ASSET_MISMATCH'
+                      status,raw=http('api/numi-account.php',b'{"action":"wallet_quote","item":{"product_code":"club_month"}}',{'Content-Type':'application/json'})
+                      assert status in (401,403) and 'club_gift_remaining' not in json.loads(raw),'GUEST_PRIVACY'
+                  except BaseException:
+                      if granted:f.delete(grantpath)
+                      else:
+                          try:f.delete(grantstage)
+                          except ftplib.error_perm:pass
+                      for i,p in reversed(changed):
+                          if read(p)==after[p]:f.rename(backup+'/'+str(i)+'.bak',p)
+                      raise
+                  # Aggregate result only. Never log the account ID, Telegram ID, email or private grant file.
+                  print('INDIVIDUAL_GIFT_RELEASE_OK added=5 normal_limit=5 target_limit=10 old_remaining='+str(old['remaining'])+' verified_remaining='+str(new['remaining'])+' other_customers_unchanged=true sales_unchanged=true db_writes=0 private_envelope_removed=true')
               finally:
                   f.delete(web+diag)
-              assert 'manual-gift-envelope-20261206.pem' not in {n for n,_ in f.mlsd(base)},'ENVELOPE_ALREADY_EXISTS'
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)/'key.pem'
-                  subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(p)],check=True,capture_output=True)
-                  public=subprocess.check_output(['openssl','pkey','-in',str(p),'-pubout'])
-                  put(keypath,p.read_bytes())
-                  print('MANUAL_GIFT_PUBLIC_KEY',base64.b64encode(public).decode())
-          print('MANUAL_GIFT_PREFLIGHT_OK live_code_unchanged=true customer_data_unchanged=true')
           
           PY
