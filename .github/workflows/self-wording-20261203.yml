@@ -1,4 +1,4 @@
-name: Fix shared date input formatting
+name: Show verified Club gift balance on question catalog
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - name: Test date input and update shared frontend only
+      - name: Validate read-only gift counter and publish
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -21,83 +21,105 @@ jobs:
           python3 -u - <<'PY'
           import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,re,json,urllib.request,urllib.error
           root='www/xn--c1adkkdfjbp1a4l.online/'
+          base='private/numi-account-20261031/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          asset='moment/numi-date-fields-20261206.js'
-          version='date-format-20261206'
-          old="/* Preserve the current DD.MM.YYYY display and existing input handlers. */\n(() => {\n  \"use strict\";\n  const key = ({year,month,day}) => year*10000+month*100+day;\n  function todayParts(now = new Date()) {\n    const parts = Object.fromEntries(new Intl.DateTimeFormat(\"en-CA\", {\n      timeZone:\"Europe/Moscow\",year:\"numeric\",month:\"2-digit\",day:\"2-digit\"\n    }).formatToParts(now).map(p=>[p.type,p.value]));\n    return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};\n  }\n  function valid(b) {\n    if (!b || ![b.year,b.month,b.day].every(Number.isInteger) || b.year<1900 || b.year>2099) return false;\n    const d=new Date(Date.UTC(b.year,b.month-1,b.day));\n    return d.getUTCFullYear()===b.year&&d.getUTCMonth()+1===b.month&&d.getUTCDate()===b.day;\n  }\n  function isAdult(b,now) {\n    if(!valid(b))return false;\n    const t=todayParts(now);\n    return key(b)<=key({...t,year:t.year-18});\n  }\n  function isChild(b,now) {\n    return valid(b)&&key(b)<=key(todayParts(now))&&!isAdult(b,now);\n  }\n  const digits=s=>s.replace(/\\D/g,\"\");\n  function position(s,n,atEnd=false) {\n    if(atEnd)return s.length;\n    if(n<=0)return 0;\n    let seen=0;\n    for(let i=0;i<s.length;i++){\n      if(/\\d/.test(s[i])&&++seen===n){\n        let p=i+1;\n        if(s[p]===\".\")p++;\n        return p;\n      }\n    }\n    return s.length;\n  }\n  const field=t=>t instanceof HTMLInputElement&&t.type===\"text\"&&\n    (t.placeholder===\"ДД.ММ.ГГГГ\"||t.autocomplete===\"bday\");\n  const pending=new WeakMap();\n  document.addEventListener(\"input\",event=>{\n    const el=event.target;\n    if(!field(el)||event.isComposing||el.selectionStart===null)return;\n    const raw=el.value,start=el.selectionStart,end=el.selectionEnd;\n    const expected=digits(raw).slice(0,8),token={};pending.set(el,token);\n    const a=digits(raw.slice(0,start)).length,b=digits(raw.slice(0,end)).length;\n    const direction=el.selectionDirection||\"none\";\n    requestAnimationFrame(()=>{\n      if(pending.get(el)!==token||document.activeElement!==el||digits(el.value)!==expected)return;\n      try{el.setSelectionRange(position(el.value,a,start===raw.length),position(el.value,b,end===raw.length),direction);}catch(_){}\n    });\n  },true);\n  // On a complete date, typing at a single caret overwrites the next digit.\n  // Selecting one digit and replacing it continues to use native input.\n  document.addEventListener(\"beforeinput\",event=>{\n    const el=event.target;\n    if(!field(el)||!event.cancelable||event.isComposing||event.inputType!==\"insertText\"||\n       !/^\\d$/.test(event.data||\"\")||!/^\\d{2}\\.\\d{2}\\.\\d{4}$/.test(el.value)||\n       el.selectionStart!==el.selectionEnd)return;\n    let p=el.selectionStart;\n    if(p===null||p>=el.value.length)return;\n    if(el.value[p]===\".\")p++;\n    if(p>=el.value.length)return;\n    event.preventDefault();\n    el.setRangeText(event.data,p,p+1,\"end\");\n    if(el.value[el.selectionStart]===\".\")el.setSelectionRange(el.selectionStart+1,el.selectionStart+1);\n    el.dispatchEvent(new Event(\"input\",{bubbles:true}));\n  },true);\n  window.numiDateFields=Object.freeze({isAdult,isChild});\n})();"
-          new="/* Shared date input support, including older Android WebViews. */\n(function () {\n  \"use strict\";\n  function key(b) { return b.year*10000+b.month*100+b.day; }\n  function todayParts(now) {\n    var parts = {}, values = new Intl.DateTimeFormat(\"en-CA\", {\n      timeZone:\"Europe/Moscow\",year:\"numeric\",month:\"2-digit\",day:\"2-digit\"\n    }).formatToParts(now === undefined ? new Date() : now);\n    for (var i=0;i<values.length;i++) parts[values[i].type]=values[i].value;\n    return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};\n  }\n  function valid(b) {\n    if (!b || ![b.year,b.month,b.day].every(Number.isInteger) || b.year<1900 || b.year>2099) return false;\n    var d=new Date(Date.UTC(b.year,b.month-1,b.day));\n    return d.getUTCFullYear()===b.year&&d.getUTCMonth()+1===b.month&&d.getUTCDate()===b.day;\n  }\n  function isAdult(b,now) {\n    if(!valid(b))return false;\n    var t=todayParts(now);\n    return key(b)<=key({year:t.year-18,month:t.month,day:t.day});\n  }\n  function isChild(b,now) {\n    return valid(b)&&key(b)<=key(todayParts(now))&&!isAdult(b,now);\n  }\n  function digits(s) { return String(s).replace(/\\D/g,\"\"); }\n  function format(s) {\n    var v=digits(s).slice(0,8);\n    return v.slice(0,2)+(v.length>2?\".\"+v.slice(2,4):\"\")+(v.length>4?\".\"+v.slice(4):\"\");\n  }\n  function position(s,n,atEnd) {\n    if(atEnd)return s.length;\n    if(n<=0)return 0;\n    var seen=0;\n    for(var i=0;i<s.length;i++){\n      if(/\\d/.test(s.charAt(i))&&++seen===n){\n        var p=i+1;\n        if(s.charAt(p)===\".\")p++;\n        return p;\n      }\n    }\n    return s.length;\n  }\n  function field(t) {\n    return t&&t.tagName===\"INPUT\"&&(t.type===\"text\"||t.type===\"tel\")&&\n      (String(t.placeholder||\"\").toUpperCase()===\"ДД.ММ.ГГГГ\"||t.autocomplete===\"bday\");\n  }\n  var pending=typeof WeakMap===\"function\"?new WeakMap():null;\n  function setToken(el,token) {if(pending)pending.set(el,token);else el.__numiDateToken=token;}\n  function getToken(el) {return pending?pending.get(el):el.__numiDateToken;}\n  function restore(el,a,b,direction) {try{el.setSelectionRange(a,b,direction);}catch(_){}}\n  function normalize(event) {\n    var el=event.target;\n    if(!field(el)||event.isComposing)return;\n    var raw=el.value,start=el.selectionStart,end=el.selectionEnd;\n    var expected=digits(raw).slice(0,8),formatted=format(raw),token={};\n    var a=digits(raw.slice(0,start==null?raw.length:start)).length;\n    var b=digits(raw.slice(0,end==null?raw.length:end)).length;\n    var direction=el.selectionDirection||\"none\";\n    setToken(el,token);\n    if(raw!==formatted){\n      el.value=formatted;\n      if(start!=null)restore(el,position(formatted,a,start===raw.length),position(formatted,b,end===raw.length),direction);\n    }\n    if(start==null)return;\n    var frame=window.requestAnimationFrame||function(fn){return window.setTimeout(fn,0);};\n    frame(function(){\n      if(getToken(el)!==token||document.activeElement!==el||digits(el.value)!==expected)return;\n      restore(el,position(el.value,a,start===raw.length),position(el.value,b,end===raw.length),direction);\n    });\n  }\n  document.addEventListener(\"input\",normalize,true);\n  document.addEventListener(\"change\",normalize,true);\n  document.addEventListener(\"compositionend\",normalize,true);\n  function emitInput(el) {\n    var ev=document.createEvent(\"Event\");\n    ev.initEvent(\"input\",true,false);el.dispatchEvent(ev);\n  }\n  // Keep the existing overwrite behavior, and avoid getting stuck on separators.\n  document.addEventListener(\"beforeinput\",function(event){\n    var el=event.target;\n    if(!field(el)||!event.cancelable||event.isComposing||el.selectionStart!==el.selectionEnd)return;\n    var p=el.selectionStart;\n    if(p===null)return;\n    if(event.inputType===\"deleteContentBackward\"&&p>1&&el.value.charAt(p-1)===\".\"){\n      event.preventDefault();\n      el.value=el.value.slice(0,p-2)+el.value.slice(p);\n      restore(el,p-2,p-2,\"none\");emitInput(el);return;\n    }\n    if(event.inputType!==\"insertText\"||!/^\\d$/.test(event.data||\"\")||\n       !/^\\d{2}\\.\\d{2}\\.\\d{4}$/.test(el.value)||p>=el.value.length)return;\n    if(el.value.charAt(p)===\".\")p++;\n    if(p>=el.value.length)return;\n    event.preventDefault();\n    el.value=el.value.slice(0,p)+event.data+el.value.slice(p+1);\n    var next=p+1;if(el.value.charAt(next)===\".\")next++;\n    restore(el,next,next,\"none\");emitInput(el);\n  },true);\n  window.numiDateFields=Object.freeze({isAdult:isAdult,isChild:isChild});\n})();\n"
-          test="const vm=require('vm'),fs=require('fs'),assert=require('assert');\nconst code=fs.readFileSync(process.argv[2],'utf8');\nconst listeners={},frames=[];\nconst document={activeElement:null,addEventListener(n,fn){listeners[n]=fn;},createEvent(){return {initEvent(type){this.type=type;}};}};\nconst window={requestAnimationFrame(fn){frames.push(fn);},setTimeout(fn){fn();}};\nvm.runInNewContext(code,{document,window,WeakMap,Intl,Date,Number,Object,String});\nfunction field(ph='ДД.ММ.ГГГГ',type='text'){\n  const e={tagName:'INPUT',type,placeholder:ph,autocomplete:'off',value:'',selectionStart:0,selectionEnd:0,selectionDirection:'none',\n    setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d;},\n    dispatchEvent(ev){listeners[ev.type]({target:this});}};\n  document.activeElement=e;return e;\n}\nfunction input(e,raw,p=raw.length,type='input'){e.value=raw;e.setSelectionRange(p,p,'none');listeners[type]({target:e});while(frames.length)frames.shift()();return e.value;}\nconst e=field();\nfor(const [raw,want] of [['0','0'],['09','09'],['099','09.9'],['0909','09.09'],['09091','09.09.1'],['09091986','09.09.1986'],['09.09.1986','09.09.1986'],['09/09/1986','09.09.1986']])assert.strictEqual(input(e,raw),want);\nassert.strictEqual(e.selectionStart,10);\ninput(e,'09.09.1986',1);\nlet prevented=false;\nlisteners.beforeinput({target:e,cancelable:true,inputType:'insertText',data:'8',preventDefault(){prevented=true;}});\nassert(prevented);assert.strictEqual(e.value,'08.09.1986');\ninput(e,'09.09.1986',3);\nlisteners.beforeinput({target:e,cancelable:true,inputType:'deleteContentBackward',preventDefault(){}});\nassert.strictEqual(e.value,'00.91.986');\nassert.strictEqual(input(e,'09091986',8,'change'),'09.09.1986');\nconst phone=field('Телефон','tel');assert.strictEqual(input(phone,'89991234567'),'89991234567');\nconst year=field('ГГГГ');assert.strictEqual(input(year,'2027'),'2027');\nconst native=field('ДД.ММ.ГГГГ','date');assert.strictEqual(input(native,'1986-09-09'),'1986-09-09');\nconst birth=field('');birth.autocomplete='bday';assert.strictEqual(input(birth,'09091986'),'09.09.1986');\nconst dateApi=window.numiDateFields;\nassert(dateApi.isAdult({year:2008,month:12,day:6},new Date('2026-12-06T12:00:00Z')));\nassert(!dateApi.isAdult({year:2008,month:12,day:7},new Date('2026-12-06T12:00:00Z')));\nassert(dateApi.isChild({year:2015,month:1,day:1},new Date('2026-12-06T12:00:00Z')));\nassert(!dateApi.isChild({year:2015,month:2,day:30},new Date('2026-12-06T12:00:00Z')));\nconsole.log('DATE_INPUT_AND_EXISTING_AGE_RULES_OK');\n"
-          def get(path):
-              req=urllib.request.Request(origin+path+(' &'.strip() if '?' in path else '?')+'check='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
-              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          asset='moment/club-gift-status-20261206.js'
+          version='club-gift-visible-20261206'
+          js="/* Read-only Club gift counter. The server alone determines eligibility. */\n(function(){\n  \"use strict\";\n  var box=document.getElementById(\"moment-club-gift-status\");\n  if(!box)return;\n  var msg=document.getElementById(\"moment-club-gift-text\");\n  var retry=document.getElementById(\"moment-club-gift-retry\");\n  var serial=0,active=false;\n  var offer=\"При первом оплаченном вступлении в Клуб — 5 вопросов в подарок.\";\n  function render(text,canRetry){msg.textContent=text;retry.hidden=!canRetry;}\n  function refresh(){\n    if(active)return;\n    active=true;\n    var request=++serial;\n    var xhr=new XMLHttpRequest();\n    function finish(failed){\n      if(request!==serial)return;\n      active=false;\n      if(failed){render(\"Не удалось проверить остаток подарочных вопросов.\",true);return;}\n      var d;try{d=JSON.parse(xhr.responseText);}catch(e){render(\"Не удалось проверить остаток подарочных вопросов.\",true);return;}\n      if(d.error===\"LOGIN_REQUIRED\"){render(offer,false);return;}\n      if(xhr.status!==200||d.ok!==true){render(\"Не удалось проверить остаток подарочных вопросов.\",true);return;}\n      if(d.test===true||d.club_gift_owner_preview===true){render(offer,false);return;}\n      var count=d.club_gift_remaining;\n      if(typeof count!==\"number\"||count<0||count>5||Math.floor(count)!==count){render(\"Не удалось проверить остаток подарочных вопросов.\",true);return;}\n      if(count>0)render(\"Твои бесплатные вопросы: \"+count+\" из 5. Выбирай любой доступный вопрос.\",false);\n      else if(d.club_active===true)render(\"Бесплатных вопросов осталось: 0 из 5. Цена по Клубу 49 ₽.\",false);\n      else render(offer,false);\n    }\n    try{\n      xhr.open(\"POST\",\"/api/numi-account.php\",true);\n      xhr.timeout=15000;\n      xhr.setRequestHeader(\"Content-Type\",\"application/json\");\n      xhr.onload=function(){finish(false);};\n      xhr.onerror=xhr.ontimeout=function(){finish(true);};\n      xhr.send(JSON.stringify({action:\"wallet_quote\",item:{product_code:\"club_month\"}}));\n    }catch(e){finish(true);}\n  }\n  retry.addEventListener(\"click\",refresh);\n  function invalidate(){serial++;active=false;refresh();}\n  window.addEventListener(\"numi:wallet-updated\",invalidate);\n  window.addEventListener(\"numi:account-session-changed\",invalidate);\n  window.addEventListener(\"numi:club-activated\",invalidate);\n  window.addEventListener(\"pageshow\",function(event){if(event.persisted)invalidate();});\n  document.addEventListener(\"visibilitychange\",function(){if(!document.hidden)invalidate();});\n  refresh();\n})();\n"
+          test="const vm=require('vm'),fs=require('fs'),assert=require('assert');\nconst code=fs.readFileSync(process.argv[2],'utf8');\nconst handlers={},requests=[];\nconst msg={textContent:''},retry={hidden:true,addEventListener(n,f){handlers.retry=f;}};\nconst document={hidden:false,getElementById(id){return id==='moment-club-gift-text'?msg:id==='moment-club-gift-retry'?retry:{};},addEventListener(n,f){handlers[n]=f;}};\nconst window={addEventListener(n,f){handlers[n]=f;}};\nfunction XMLHttpRequest(){requests.push(this);this.open=(method,path)=>{assert.equal(method,'POST');assert.equal(path,'/api/numi-account.php');};this.setRequestHeader=()=>{};this.send=b=>{assert.equal(JSON.parse(b).item.product_code,'club_month');};}\nvm.runInNewContext(code,{document,window,XMLHttpRequest,JSON,Math});\nfunction result(data,status=200){const q=requests[requests.length-1];q.responseText=JSON.stringify(data);q.status=status;q.onload();}\nresult({ok:true,test:false,club_active:true,club_gift_remaining:5});assert(msg.textContent.includes('5 из 5'));\nhandlers['numi:wallet-updated']();result({ok:true,test:false,club_active:true,club_gift_remaining:4});assert(msg.textContent.includes('4 из 5'));\nhandlers['numi:wallet-updated']();result({ok:true,test:false,club_active:true,club_gift_remaining:0});assert(msg.textContent.includes('0 из 5'));\nhandlers['numi:account-session-changed']();result({error:'LOGIN_REQUIRED'},401);assert(msg.textContent.includes('в подарок'));\nhandlers['numi:account-session-changed']();result({ok:true,test:false,club_active:true});assert(!retry.hidden);\nhandlers.retry();result({ok:true,test:false,club_active:true,club_gift_remaining:3});assert(msg.textContent.includes('3 из 5')&&retry.hidden);\nconsole.log('GIFT_COUNTER_UI_OK');"
+          banner="<div id=\"moment-club-gift-status\" role=\"status\" aria-live=\"polite\" style=\"box-sizing:border-box;margin:12px auto;padding:12px 15px;max-width:560px;border:1px solid #d6c6a5;border-radius:14px;background:#f8f6ec;color:#234d3d;text-align:center;font-size:15px;line-height:1.5\">\n        <p id=\"moment-club-gift-text\" style=\"margin:0\">При первом оплаченном вступлении в Клуб — 5 вопросов в подарок.</p>\n        <button id=\"moment-club-gift-retry\" type=\"button\" hidden style=\"margin-top:8px;color:#234d3d;background:transparent;border:1px solid #d6c6a5;border-radius:8px;padding:7px 12px\">Проверить остаток</button>\n      </div>"
+          def once(s,old,new,name):
+              assert s.count(old)==1,'BASELINE_'+name
+              return s.replace(old,new,1)
+          def http(path,payload=None):
+              req=urllib.request.Request(origin+path+('&' if '?' in path else '?')+'verify='+str(time.time_ns()),data=None if payload is None else json.dumps(payload).encode(),headers={'Cache-Control':'no-cache','Content-Type':'application/json'})
+              try:r=urllib.request.urlopen(req,timeout=25)
+              except urllib.error.HTTPError as e:r=e
+              with r:return r.status,r.read()
           def sales():
-              d=json.loads(get('moment/sales-status.php'))
-              assert d.get('ok') is True and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
-          with tempfile.TemporaryDirectory() as d:
-              p=pathlib.Path(d)/'date.js';p.write_text(new)
-              t=pathlib.Path(d)/'test.cjs';t.write_text(test)
-              subprocess.run(['node','--check',str(p)],check=True)
-              subprocess.run(['node',str(t),str(p)],check=True)
+              code,raw=http('moment/sales-status.php')
+              d=json.loads(raw);assert code==200 and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
           sales()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
               def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue()
-              def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data))
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);assert b.getvalue()==data
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def maybe(p):
                   try:return read(p)
                   except ftplib.error_perm as e:
                       if str(e).startswith('550 '):return None
                       raise
-              assert maybe(asset) is None,'NEW_ASSET_EXISTS'
-              before={asset:None}
-              print('ROOT_HTML',','.join(n for n,info in f.mlsd(root) if n.endswith('.html')))
-              try:
-                  public_old=get('assets/numi-date-fields.js')
-                  assert public_old.decode().strip()==old.strip(),'PUBLIC_DATE_SCRIPT_DIFFERS'
-              except urllib.error.HTTPError as e:
-                  if e.code!=404:raise
-                  print('OLD_DATE_ASSET_HTTP_404')
-              after={asset:new.encode()}
-              required=['index.html','moment/index.html','child/index.html','year/index.html','pro/index.html','pro/schools/classic/index.html']
-              optional=['day.html','day/index.html','moment/yes-no/index.html','appointment.html','auth-free/index.html','pro/schools/classic/lesson/index.html']
-              for path in required+optional:
-                  b=maybe(path)
-                  if b is None:
-                      print('HTML_NOT_IN_FTP',path)
-                      if path in ('index.html','moment/index.html'):raise RuntimeError('MAIN_PAGE_MISSING_'+path)
-                      continue
-                  html=b.decode()
-                  if path not in required and not re.search(r'numi-date-fields\.js|ДД\.ММ\.ГГГГ|autocomplete=["\x27]bday',html,re.I):continue
-                  changed,n=re.subn(r'(?P<prefix>src=["\x27])[^"\x27]*?assets/numi-date-fields\.js(?:\?[^"\x27]*)?(?P<suffix>["\x27])',lambda m:m.group('prefix')+'/'+asset+'?v='+version+m.group('suffix'),html)
-                  if n==0:
-                      changed,n=re.subn(r'</head\s*>','<script defer src="/'+asset+'?v='+version+'"></script>\n</head>',html,count=1,flags=re.I)
-                  assert n==1 and changed!=html,'DATE_HTML_'+path
-                  before[path]=b;after[path]=changed.encode()
-                  print('DATE_PAGE_PREPARED',path)
-              backup='site-safeguard-backups/date-format-'+str(time.time_ns());f.mkd(backup)
-              for i,(p,b) in enumerate(before.items()):
-                  assert maybe(p)==b,'CONCURRENT_CHANGE'
-                  if b is not None:put(backup+'/'+str(i)+'.bak',b)
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              routepath=base+'wallet-real-payment.php'
+              momentpath=root+'moment/moment.js'
+              htmlpath=root+'moment/index.html'
+              clientpath=root+'wallet-client.js'
+              assetpath=root+asset
+              before={p:read(p) for p in (routepath,momentpath,htmlpath,clientpath)}
+              assert maybe(assetpath) is None,'NEW_ASSET_EXISTS'
+              before[assetpath]=None
+              gift=read(base+'moment-love-paid.php').decode()
+              assert 'function momClubGiftRemaining(' in gift and '2026-12-06 09:24:16' in gift,'GIFT_POLICY_NOT_LIVE'
+              route=before[routepath].decode()
+              old="""            if(($data['product_code']??null)==='moment_question'){
+                          require_once __DIR__.'/moment-love-paid.php';
+                          $data=momClubGiftQuote($db,$account,$data);
+                      }
+                      $entitlement=null;"""
+              new="""            if(($data['product_code']??null)==='moment_question'){
+                          require_once __DIR__.'/moment-love-paid.php';
+                          $data=momClubGiftQuote($db,$account,$data);
+                      }
+                      if(($data['product_code']??null)==='club_month'){
+                          require_once __DIR__.'/moment-love-paid.php';
+                          $data['club_gift_owner_preview']=naTestOwner($account);
+                          $data['club_gift_remaining']=$data['club_gift_owner_preview']?0:momClubGiftRemaining($db,$account);
+                      }
+                      $entitlement=null;"""
+              route=once(route,old,new,'READ_ONLY_CLUB_QUOTE')
+              assert route.replace(new,old,1)==before[routepath].decode(),'ROUTE_SCOPE'
+              moment=once(before[momentpath].decode(),'/wallet-client.js?v=club-welcome-20261206','/wallet-client.js?v='+version,'CLIENT_VERSION')
+              client=once(before[clientpath].decode(),'Подарок за первое вступление в Клуб. Осталось бесплатных вопросов:','Подарок от Клуба. Осталось бесплатных вопросов:','CLIENT_TEXT')
+              page=before[htmlpath].decode()
+              page=once(page,'      <p class="moment-preview-status">',banner+'\n      <p class="moment-preview-status">','BANNER')
+              page=once(page,'<script defer src="./moment.js?v=club-welcome-20261206"></script>','<script defer src="./moment.js?v='+version+'"></script>\n  <script defer src="/'+asset+'?v='+version+'"></script>','HTML_VERSION')
+              after={routepath:route.encode(),assetpath:js.encode(),clientpath:client.encode(),momentpath:moment.encode(),htmlpath:page.encode()}
+              assert 'numi-date-fields-20261206.js' in page,'DATE_FORMAT_PRESERVED'
+              with tempfile.TemporaryDirectory() as d:
+                  for i,p in enumerate(after):
+                      local=pathlib.Path(d)/(str(i)+('.php' if p.endswith('.php') else '.mjs'))
+                      local.write_bytes(after[p])
+                      if p.endswith('.php'):subprocess.run(['php','-l',str(local)],check=True)
+                      elif p.endswith('.js'):subprocess.run(['node','--check',str(local)],check=True)
+                  local=pathlib.Path(d)/'counter.js';local.write_text(js)
+                  t=pathlib.Path(d)/'counter-test.cjs';t.write_text(test)
+                  subprocess.run(['node',str(t),str(local)],check=True)
+              backup='site-safeguard-backups/gift-visible-'+str(time.time_ns());f.mkd(backup)
+              for i,p in enumerate(after):
+                  assert maybe(p)==before[p],'CONCURRENT_CHANGE'
+                  if before[p] is not None:put(backup+'/'+str(i)+'.bak',before[p])
                   put(backup+'/'+str(i)+'.ready',after[p])
               changed=[]
               try:
-                  for i,p in enumerate(before):
+                  for i,p in enumerate(after):
                       assert maybe(p)==before[p],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+str(i)+'.ready',root+p);changed.append((i,p));assert read(p)==after[p]
-                  assert get(asset+'?v='+version)==after[asset],'LIVE_SCRIPT'
-                  for p in before:
-                      if p==asset:continue
-                      assert ('/'+asset+'?v='+version).encode() in get(p),'LIVE_HTML_'+p
+                      f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(p)==after[p]
+                  for p in (assetpath,clientpath,momentpath):
+                      code,raw=http(p[len(root):]+'?v='+version)
+                      assert code==200 and raw==after[p],'PUBLIC_ASSET_'+p
+                  code,raw=http('moment/')
+                  assert code==200 and b'moment-club-gift-status' in raw and version.encode() in raw and b'numi-date-fields-20261206.js' in raw,'LIVE_HTML'
+                  code,raw=http('api/numi-account.php',{'action':'wallet_quote','item':{'product_code':'club_month'}})
+                  assert code in (401,403) and 'club_gift_remaining' not in json.loads(raw),'GUEST_PRIVACY'
                   sales()
+                  assert read(base+'moment-love-paid.php').decode()==gift,'GIFT_POLICY_CHANGED'
               except BaseException:
                   for i,p in reversed(changed):
                       if maybe(p)==after[p]:
-                          if before[p] is None:f.delete(root+p)
-                          else:f.rename(backup+'/'+str(i)+'.bak',root+p)
+                          if before[p] is None:f.delete(p)
+                          else:f.rename(backup+'/'+str(i)+'.bak',p)
                   raise
-              print('DATE_FORMAT_RELEASE_OK pages='+str(len(before)-1)+' files='+','.join(before.keys())+' backup=true payments_unchanged=true')
+          print('GIFT_VISIBLE_RELEASE_OK counter=true cache_version=true gift_policy_unchanged=true sales_unchanged=true date_format_preserved=true backup=true actual_payments=0')
           PY
