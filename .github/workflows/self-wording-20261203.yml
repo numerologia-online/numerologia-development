@@ -1,4 +1,4 @@
-name: Use independent matrix interpretation for all life questions
+name: Prepare private individual gift envelope
 on:
   push:
     branches: [main]
@@ -13,114 +13,71 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Validate and publish independent life question inputs
+      - name: Inspect gift limits and prepare encrypted private input
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,json,urllib.request,urllib.error,hashlib,re
+          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,hashlib,secrets,json,urllib.request,urllib.error,base64,re
           base='private/numi-account-20261031/'
           web='www/xn--c1adkkdfjbp1a4l.online/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          prompt="Ты опытный, добрый и заботливый нумеролог с глубоким пониманием человеческой природы и жизненных обстоятельств. Ты внимательно изучила индивидуальные расчёты и теперь объясняешь женщине их смысл простыми, живыми словами, обращаясь на «ты». Твой тон тёплый, спокойный и искренний, как у человека, которому важно помочь разобраться. Неприятный вывод объясняй, не приукрашивая.\n\nСервер уже рассчитал показатели, не пересчитывай. Сопоставляй именно полученные числа и их сочетания.\n\nСтрого соблюдай иерархию показателей. Первый определяет главный вывод и основное содержание ответа. Второй раскрывает причины и детали именно этого вывода. Третий и четвёртый только уточняют его, не становясь самостоятельной темой. Если личный год или месяц не первый показатель, используй его лишь в связи с главным выводом, без отдельного описания периода. Если первым указан личный период, раскрывай его применительно к заданному вопросу.\n\nИз авторских трактовок извлекай конкретные смыслы, а не готовые фразы, сравнения и метафоры. Вместо пересказа, даже другими словами, делай собственные индивидуальные выводы из сочетания чисел. Выбирай только те стороны трактовок, которые помогают ответить именно на этот вопрос.\n\nПервое предложение должно начинаться с непосредственного ответа на заданный вопрос, без приветствия. Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах. Возможны самые разные жизненные тенденции, от благоприятных перемен и новых возможностей до сложностей и периодов неопределённости. Не ищи искусственно ни хорошего, ни плохого. Объясняй конкретно и естественно, без лести, ярлыков и сложных терминов. Не называй в клиентском тексте арканы, названия энергий, номера или точки расчёта. Давай мудрые жизненные рекомендации, опираясь на сочетание полученных чисел. Естественно вплетай их во второй абзац ответа, объясняя, как лучше поступить, чего избегать и какие возможности использовать. Не придумывай фактов.\n\nДва содержательных абзаца, ориентир 1000–1500 знаков. Свободно выбирай структуру по смыслу конкретного вопроса. Тон должен быть заботливый, как будто совет дают человеку, которого хотят поддержать и предостеречь. Используй обычную грамотную пунктуацию, без длинных тире и лишних двоеточий. Верни только готовый ответ."
-          nextPrompt="Ты опытный, добрый и заботливый нумеролог с глубоким пониманием человеческой природы и жизненных обстоятельств. Ты внимательно изучила индивидуальные расчёты и теперь объясняешь женщине их смысл простыми, живыми словами, обращаясь на «ты». Твой тон тёплый, спокойный и искренний, как у человека, которому важно помочь разобраться. Неприятный вывод объясняй, не приукрашивая.\n\nСервер уже рассчитал показатели, не пересчитывай. Сопоставляй именно полученные числа и их сочетания.\n\nСтрого соблюдай иерархию показателей. Первый определяет главный вывод и основное содержание ответа. Второй раскрывает причины и детали именно этого вывода. Третий и четвёртый только уточняют его, не становясь самостоятельной темой. Если личный год или месяц не первый показатель, используй его лишь в связи с главным выводом, без отдельного описания периода. Если первым указан личный период, раскрывай его применительно к заданному вопросу.\n\nЛичные год и месяц интерпретируй по классической нумерологии от 1 до 9 с опорой на переданные авторские трактовки. Остальные показатели самостоятельно интерпретируй по методике матрицы судьбы, 22 энергии, учитывая точное назначение каждой точки и её число. Синтезируй все выбранные показатели по их приоритету, не подменяй анализ матрицы пересказом личного периода. Если личные периоды не переданы, не описывай их. Из авторских трактовок извлекай смыслы, не копируй готовые фразы и метафоры. Делай собственные выводы применительно к заданному вопросу.\n\nПервое предложение должно начинаться с непосредственного ответа на заданный вопрос, без приветствия. Остальные расчёты помогают понять ответ, но не требуют отдельного рассказа о характере или периодах. Возможны самые разные жизненные тенденции, от благоприятных перемен и новых возможностей до сложностей и периодов неопределённости. Не ищи искусственно ни хорошего, ни плохого. Объясняй конкретно и естественно, без лести, ярлыков и сложных терминов. Не называй в клиентском тексте арканы, названия энергий, номера или точки расчёта. Давай мудрые жизненные рекомендации, опираясь на сочетание полученных чисел. Естественно вплетай их во второй абзац ответа, объясняя, как лучше поступить, чего избегать и какие возможности использовать. Не придумывай фактов.\n\nДва содержательных абзаца, ориентир 1000–1500 знаков. Свободно выбирай структуру по смыслу конкретного вопроса. Тон должен быть заботливый, как будто совет дают человеку, которого хотят поддержать и предостеречь. Используй обычную грамотную пунктуацию, без длинных тире и лишних двоеточий. Верни только готовый ответ."
-          previous="function selfOrderedIndicators(string $id,array $m,int $y,$annual,int $month,$monthly): array {\n    $patterns=[\n        'self-001'=>['M','S','T'],\n        'self-002'=>['L','R','C'],\n        'self-003'=>['Y','A','I'],\n        'self-004'=>['C','M','F'],\n        'self-005'=>['Y','L','R'],\n        'self-006'=>['T','V','A'],\n        'self-007'=>['L','P','T'],\n        'self-008'=>['F','H','C'],\n        'self-009'=>['M','A','R'],\n        'self-010'=>['L','M','A'],\n        'self-011'=>['C','P','G'],\n        'self-012'=>['R','C','S'],\n        'self-013'=>['M','V','H'],\n        'self-014'=>['H','Y','S'],\n        'self-015'=>['A','S','G'],\n        'self-016'=>['M','B','Y'],\n        'self-017'=>['M','E','D'],\n        'self-018'=>['T','A','C'],\n        'self-019'=>['G','A','M'],\n        'self-020'=>['I','P','S'],\n        'self-021'=>['R','M','H'],\n        'self-022'=>['S','H','R'],\n        'self-023'=>['E','S','C'],\n        'self-024'=>['A','H','M'],\n        'self-025'=>['I','M','T'],\n    ];\n    $definitions=[\n        'Y'=>['личный год','year'],\n        'M'=>['личный месяц','month'],\n        'T'=>['истинное я','trueSelf','center'],\n        'G'=>['точка роста','growth','corners','bottomRight'],\n        'L'=>['жизненный урок','lifeLesson','bottom'],\n        'C'=>['характер','character','left'],\n        'R'=>['где утекают силы','energyLeak','center'],\n        'I'=>['как видят окружающие','impression','left'],\n        'P'=>['родительский сценарий','parentsPain','corners','topLeft'],\n        'F'=>['родовой сценарий','familyError','bottom'],\n        'V'=>['что для меня настоящая любовь','trueLove','channels','lovePoint'],\n        'B'=>['что мешает финансовой устойчивости','moneyBlock','rightSpoke','outer'],\n        'D'=>['как включить денежный поток','moneyFlow','rightSpoke','near'],\n        'E'=>['где легче реализоваться в работе','earning','channels','moneyPoint'],\n        'A'=>['личное предназначение','purpose','personal'],\n        'S'=>['социальное предназначение','purpose','social'],\n        'H'=>['общее предназначение','purpose','general'],\n    ];\n    if(!isset($patterns[$id]))throw new InvalidArgumentException('INVALID_QUESTION');\n    $result=[];\n    foreach($patterns[$id] as $key){\n        $d=$definitions[$key];$label=$d[0];$kind=$d[1];\n        if($kind==='year'){$result[$label]=['число'=>$y,'авторская трактовка'=>$annual];continue;}\n        if($kind==='month'){$result[$label]=['число'=>$month,'авторская трактовка'=>$monthly];continue;}\n        if($kind==='purpose'){\n            $scope=$d[2];$number=$m['purpose'][$scope];\n            $path=__PURPOSE_PATH__.'/'.$scope.'.json';\n            if(!is_file($path)||is_link($path)||filesize($path)>2000000)throw new RuntimeException('LIFE_PURPOSE_UNAVAILABLE');\n            $source=json_decode((string)file_get_contents($path),true,64,JSON_THROW_ON_ERROR);\n            $reading=$source['readings'][(string)$number]??null;\n            if(($source['scope']??null)!==$scope||!is_string($reading)||trim($reading)==='')throw new RuntimeException('LIFE_PURPOSE_UNAVAILABLE');\n            $result[$label]=['число'=>$number,'авторская трактовка'=>$reading];continue;\n        }\n        $value=$m;\n        foreach(array_slice($d,2) as $position)$value=$value[$position];\n        $data=naMaterialJson('knowledge/full-report/sections/energy-'.$value.'.json');\n        $section=naMaterialSection($data['sections'][$kind]??[],$label);\n        $result[$label]=['число'=>$value,'авторская трактовка'=>$section['paragraphs']];\n    }\n    return $result;\n}\n"
-          helper="function selfOrderedIndicators(string $id,array $m,string $birth,string $asOf,int $y,int $month): array {\n    $patterns=[\n        'self-001'=>['Y','M','N'],\n        'self-002'=>['L','C','R'],\n        'self-003'=>['Y','M','W'],\n        'self-004'=>['M','W','L'],\n        'self-005'=>['Y','M','L'],\n        'self-006'=>['T','A','L'],\n        'self-007'=>['C','P','L'],\n        'self-008'=>['K','F','T'],\n        'self-009'=>['M','Y','R'],\n        'self-010'=>['M','W','T'],\n        'self-011'=>['C','W','L'],\n        'self-012'=>['R','U','W'],\n        'self-013'=>['M','N','O'],\n        'self-014'=>['Y','A','H'],\n        'self-015'=>['Y','A','W'],\n        'self-016'=>['Y','M','C'],\n        'self-017'=>['Y','M','E'],\n        'self-018'=>['T','W','A'],\n        'self-019'=>['A','W','M'],\n        'self-020'=>['C','O','W'],\n        'self-021'=>['R','M','U'],\n        'self-022'=>['O','T','W'],\n        'self-023'=>['O','U','J'],\n        'self-024'=>['A','S','H'],\n        'self-025'=>['M','I','T'],\n    ];\n    $definitions=[\n        'Y'=>['личный год'],\n        'M'=>['личный месяц'],\n        'N'=>['следующий личный месяц'],\n        'L'=>['важнейший урок жизни','bottom'],\n        'C'=>['характер','left'],\n        'R'=>['где утекают силы','center'],\n        'W'=>['как вы проявляетесь в этом мире','right'],\n        'T'=>['кто вы есть на самом деле','center'],\n        'A'=>['личное предназначение','purpose','personal'],\n        'P'=>['родительская тема','corners','topLeft'],\n        'K'=>['повторяющийся сценарий, середина кармического хвоста','tail','second'],\n        'F'=>['ошибка рода','bottom'],\n        'U'=>['что вам даётся легче других, средняя точка талантов','topSpoke','near'],\n        'O'=>['что вам дано от рождения, верхняя точка талантов','top'],\n        'H'=>['общее предназначение','purpose','general'],\n        'E'=>['профессия и реализация, точка под долларом','channels','moneyPoint'],\n        'J'=>['как раскрывается талант, внешняя верхняя точка','topSpoke','outer'],\n        'S'=>['социальное предназначение','purpose','social'],\n        'I'=>['как видят окружающие','left'],\n    ];\n    if(!isset($patterns[$id]))throw new InvalidArgumentException('INVALID_QUESTION');\n    $result=[];$banks=[];\n    foreach($patterns[$id] as $key){\n        $d=$definitions[$key];$label=$d[0];\n        if(in_array($key,['Y','M','N'],true)){\n            $date=$asOf;$py=$y;$pm=$month;\n            if($key==='N'){\n                $date=(new DateTimeImmutable($asOf,new DateTimeZone('UTC')))->modify('first day of next month')->format('Y-m-d');\n                $period=momLovePeriod($birth,$date);$py=$period['личный_год'];$pm=$period['личный_месяц'];\n            }\n            $calendarYear=(int)substr($date,0,4);\n            $file='data/year/'.($calendarYear%2?'odd/':'').'energy-'.$py.'.txt';\n            if(!isset($banks[$file]))$banks[$file]=naYearParse(naMaterialRead($file));\n            $bank=$banks[$file];\n            $reading=$key==='Y'?($bank['Год']['Описание']??''):($bank['Связка '.$py.'-'.$pm]['Основной текст']??'');\n            if(!is_string($reading)||trim($reading)==='')throw new RuntimeException('PERIOD_NOT_READY');\n            $result[$label]=['число'=>$key==='Y'?$py:$pm,'авторская трактовка'=>$reading];\n            if($key==='N')$result[$label]['дата периода']=$date;\n            continue;\n        }\n        $value=$m;\n        foreach(array_slice($d,1) as $position)$value=$value[$position];\n        if(!is_int($value)||$value<1||$value>22)throw new RuntimeException('INVALID_MATRIX_POINT');\n        $result[$label]=['число'=>$value];\n    }\n    return $result;\n}\n"
-          expected=json.loads("[[\"личный год\",\"личный месяц\",\"следующий личный месяц\"],[\"важнейший урок жизни\",\"характер\",\"где утекают силы\"],[\"личный год\",\"личный месяц\",\"как вы проявляетесь в этом мире\"],[\"личный месяц\",\"как вы проявляетесь в этом мире\",\"важнейший урок жизни\"],[\"личный год\",\"личный месяц\",\"важнейший урок жизни\"],[\"кто вы есть на самом деле\",\"личное предназначение\",\"важнейший урок жизни\"],[\"характер\",\"родительская тема\",\"важнейший урок жизни\"],[\"повторяющийся сценарий, середина кармического хвоста\",\"ошибка рода\",\"кто вы есть на самом деле\"],[\"личный месяц\",\"личный год\",\"где утекают силы\"],[\"личный месяц\",\"как вы проявляетесь в этом мире\",\"кто вы есть на самом деле\"],[\"характер\",\"как вы проявляетесь в этом мире\",\"важнейший урок жизни\"],[\"где утекают силы\",\"что вам даётся легче других, средняя точка талантов\",\"как вы проявляетесь в этом мире\"],[\"личный месяц\",\"следующий личный месяц\",\"что вам дано от рождения, верхняя точка талантов\"],[\"личный год\",\"личное предназначение\",\"общее предназначение\"],[\"личный год\",\"личное предназначение\",\"как вы проявляетесь в этом мире\"],[\"личный год\",\"личный месяц\",\"характер\"],[\"личный год\",\"личный месяц\",\"профессия и реализация, точка под долларом\"],[\"кто вы есть на самом деле\",\"как вы проявляетесь в этом мире\",\"личное предназначение\"],[\"личное предназначение\",\"как вы проявляетесь в этом мире\",\"личный месяц\"],[\"характер\",\"что вам дано от рождения, верхняя точка талантов\",\"как вы проявляетесь в этом мире\"],[\"где утекают силы\",\"личный месяц\",\"что вам даётся легче других, средняя точка талантов\"],[\"что вам дано от рождения, верхняя точка талантов\",\"кто вы есть на самом деле\",\"как вы проявляетесь в этом мире\"],[\"что вам дано от рождения, верхняя точка талантов\",\"что вам даётся легче других, средняя точка талантов\",\"как раскрывается талант, внешняя верхняя точка\"],[\"личное предназначение\",\"социальное предназначение\",\"общее предназначение\"],[\"личный месяц\",\"как видят окружающие\",\"кто вы есть на самом деле\"]]")
-          targets=[base+'moment-self25.php',web+'moment/self-answer.php']
-          def check():
-              req=urllib.request.Request(origin+'moment/sales-status.php?self-numbers='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
-              with urllib.request.urlopen(req,timeout=25) as response:
-                  d=json.load(response)
-                  assert all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
-          check()
+          keypath=base+'manual-gift-envelope-20261206.pem'
+          token=secrets.token_hex(32)
+          diag='moment/gift-schema-'+secrets.token_hex(18)+'.php'
+          php="""<?php
+          declare(strict_types=1);
+          header('Cache-Control: no-store');
+          header('Content-Type: application/json');
+          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}
+          try {
+           require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
+           $db=naDB();
+           $q=$db->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'numi_%' ORDER BY TABLE_NAME,ORDINAL_POSITION");
+           $schema=[];
+           foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+             if(preg_match('/account|identit|telegram|profile|user/i',$row['TABLE_NAME']))$schema[$row['TABLE_NAME']][]=$row['COLUMN_NAME'];
+           }
+           echo json_encode(['ok'=>true,'schema'=>$schema],JSON_THROW_ON_ERROR);
+          } catch(Throwable $e){http_response_code(503);echo '{"ok":false}';}
+          """.replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
                   f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
-              before={p:read(p) for p in targets}
-              after={}
-              for i,p in enumerate(targets):
-                  s=before[p].decode()
-                  assert s.split("<<<'PROMPT'\n",1)[1].split("\nPROMPT;",1)[0]==prompt,'PROMPT_CHANGED'
-                  name='momSelfOrderedIndicators' if i==0 else 'selfOrderedIndicators'
-                  oldhelper=previous.replace('function selfOrderedIndicators','function '+name,1).replace('__PURPOSE_PATH__',"dirname(__DIR__).'/numi-life-sources-20261116'" if i==0 else "dirname(__DIR__,3).'/private/numi-life-sources-20261116'")
-                  newhelper=helper.replace('function selfOrderedIndicators','function '+name,1)
-                  a=s.index('function '+name+'(');b=s.index('\n}\n',a)+3
-                  assert s[a:b]==oldhelper,'SELECTION_BASELINE'
-                  c=s.index('  $bank=naYearParse(',b);d=s.index('  $prompt=',c)
-                  oldbody=s[c:d]
-                  assert name+'($id,$m,$y,$annual' in oldbody,'PAYLOAD_BASELINE'
-                  newbody="  $indicators="+name+"($id,$m,$birth,$asOf,$y,$month);\n  $payload=['вопрос'=>$question['title'],'показатели'=>$indicators];\n  if(isset($indicators['личный год'])||isset($indicators['личный месяц'])||isset($indicators['следующий личный месяц']))$payload['дата периода']=$asOf;\n"
-                  revised=s[:a]+newhelper+s[b:c]+newbody+s[d:]
-                  revised=revised.replace(prompt,nextPrompt,1)
-                  assert revised[revised.index('  $prompt='):].replace(nextPrompt,prompt,1)==s[d:],'GENERATION_CHANGED'
-                  after[p]=revised.encode()
-              with tempfile.TemporaryDirectory() as d:
-                  root=pathlib.Path(d)
-                  manifest=read(base+'store-assets.json')
-                  (root/'store-assets.json').write_bytes(manifest)
-                  files=json.loads(manifest)['files']
-                  for prefix in ('','odd/'):
-                      for n in range(1,10):
-                          rel='data/year/'+prefix+'energy-'+str(n)+'.txt'
-                          raw=read(base+'store-content/'+rel)
-                          assert hashlib.sha256(raw).hexdigest()==files[rel],'PERIOD_SOURCE_HASH'
-                          target=root/'store-content'/rel;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
-                  (root/'fulfillment.php').write_bytes(read(base+'fulfillment.php'))
-                  love=read(base+'moment-love001.php').decode()
-                  period_functions=[]
-                  for name in ('momLoveDate','momLoveR9','momLovePeriod'):
-                      a=love.index('function '+name+'(');b=love.index('\n}',a)+2;period_functions.append(love[a:b])
-                  for i,p in enumerate(targets):
-                      local=root/('generator'+str(i)+'.php');local.write_bytes(after[p])
-                      subprocess.run(['php','-l',str(local)],check=True)
-                  test=root/'test.php'
-                  test.write_text("<?php\nrequire __DIR__.'/fulfillment.php';\nfunction naCatalogDate($date){return true;}\n"+'\n'.join(period_functions)+"\n"+helper+"\n$expected=json_decode("+json.dumps(json.dumps(expected,ensure_ascii=False),ensure_ascii=False)+",true);\n"+'''foreach(['1986-09-09','1992-02-28','2000-12-31','1979-07-14','1995-11-22'] as $date){
-                      $m=naMatrix($date);
-                      foreach(['2026-12-06','2027-01-15','2026-08-31'] as $asOf){
-                          $p=momLovePeriod($date,$asOf);
-                          for($i=1;$i<=25;$i++){
-                              $id=sprintf('self-%03d',$i);
-                              $r=selfOrderedIndicators($id,$m,$date,$asOf,$p['личный_год'],$p['личный_месяц']);
-                              if(array_keys($r)!==$expected[$i-1]||count($r)!==3)throw new RuntimeException('ORDER_'.$id);
-                              foreach($r as $k=>$v){
-                                  $isPeriod=in_array($k,['личный год','личный месяц','следующий личный месяц'],true);
-                                  if(!is_int($v['число'])||($isPeriod?empty($v['авторская трактовка']):array_keys($v)!==['число']))throw new RuntimeException('INPUT_'.$id);
-                              }
-                              if($i===1){
-                                  $next=(new DateTimeImmutable($asOf))->modify('first day of next month')->format('Y-m-d');
-                                  $np=momLovePeriod($date,$next);
-                                  if($r['следующий личный месяц']['число']!==$np['личный_месяц']||$r['следующий личный месяц']['дата периода']!==$next)throw new RuntimeException('NEXT_MONTH');
-                              }
-                              if($date==='1986-09-09'&&$asOf==='2026-12-06')echo $id.' '.implode(',',array_column($r,'число')).PHP_EOL;
-                          }
-                      }
-                  }
-                  echo "SELF_NUMBERS_375_OK\n";''')
-                  result=subprocess.run(['php',str(test)],check=True,capture_output=True,text=True)
-                  print(result.stdout)
-                  assert 'SELF_NUMBERS_375_OK' in result.stdout
-              backup='site-safeguard-backups/self-numbers-'+str(time.time_ns());f.mkd(backup)
-              for i,p in enumerate(targets):
-                  assert read(p)==before[p],'CONCURRENT_CHANGE'
-                  put(backup+'/'+str(i)+'.bak',before[p]);put(backup+'/'+str(i)+'.ready',after[p])
-              changed=[]
+              # Inspect only the live gift code and public UI anchors. No customer data.
+              paid=read(base+'moment-love-paid.php').decode()
+              route=read(base+'wallet-real-payment.php').decode()
+              client=read(web+'wallet-client.js').decode()
+              asset=read(web+'moment/club-gift-status-20261206.js').decode()
+              assert "return max(0,5-(int)$q->fetchColumn());" in paid
+              for label,source in [('PAID',paid),('ROUTE',route),('CLIENT',client),('BANNER',asset)]:
+                  for line in source.splitlines():
+                      if 'club_gift_remaining' in line or 'из 5' in line:
+                          print(label,line.strip()[:500])
+              for name in ('moment/moment.js','moment/index.html'):
+                  source=read(web+name).decode()
+                  for match in re.findall(r'(?:wallet-client\.js|club-gift-status-20261206\.js|moment\.js)\?v=[A-Za-z0-9._-]+',source):
+                      print('ASSET_VERSION',name,match)
               try:
-                  for i,p in enumerate(targets):
-                      assert read(p)==before[p],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(p)==after[p]
-                  check()
-                  req=urllib.request.Request(origin+'moment/self-answer.php?verify='+str(time.time_ns()),data=b'{}',headers={'Content-Type':'application/json'})
-                  try:
-                      with urllib.request.urlopen(req,timeout=20):raise RuntimeError('GUEST_ALLOWED')
-                  except urllib.error.HTTPError as e:assert e.code in (401,403),'OWNER_GATE'
-              except BaseException:
-                  for i,p in reversed(changed):
-                      if read(p)==after[p]:f.rename(backup+'/'+str(i)+'.bak',p)
-                  raise
-          print('SELF_NUMBERS_RELEASE_OK 25_questions=true owner_and_paid=true matrix_texts_removed=true period_texts_preserved=true sales_unchanged=true previous_answers_preserved=true actual_model_calls=0 backup=true')
+                  put(web+diag,php)
+                  req=urllib.request.Request(origin+diag,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
+                  with urllib.request.urlopen(req,timeout=25) as response:
+                      result=json.load(response)
+                      assert result.get('ok') is True
+                      print('IDENTITY_SCHEMA',json.dumps(result['schema'],ensure_ascii=True))
+              finally:
+                  f.delete(web+diag)
+              assert 'manual-gift-envelope-20261206.pem' not in {n for n,_ in f.mlsd(base)},'ENVELOPE_ALREADY_EXISTS'
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)/'key.pem'
+                  subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(p)],check=True,capture_output=True)
+                  public=subprocess.check_output(['openssl','pkey','-in',str(p),'-pubout'])
+                  put(keypath,p.read_bytes())
+                  print('MANUAL_GIFT_PUBLIC_KEY',base64.b64encode(public).decode())
+          print('MANUAL_GIFT_PREFLIGHT_OK live_code_unchanged=true customer_data_unchanged=true')
+          
           PY
