@@ -41,6 +41,18 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               before={n:read(n) for n in paths}
               dependencies={n:read(base+n) for n in deps}
+              seen=set(dependencies)|set(private)
+              pending=list(dependencies.values())+[before[base+n] for n in private]
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m[1].decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<90,'TOO_MANY_DEPENDENCIES'
+                      dependencies[n]=read(base+n);pending.append(dependencies[n])
           after={}
           def p(n):return before[base+n].decode()
           def w(n):return before[web+n].decode()
