@@ -1,4 +1,4 @@
-name: Inspect repeat purchase dependencies without changing sales
+name: Audit all eight Red Flag free questions without generation
 on:
   push:
     branches: [main]
@@ -8,45 +8,78 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Read-only structural inspection of purchase routes
+      - name: Inspect free routes, cached answer shapes and sanitized errors
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json
+          import ftplib,ssl,io,os,re,json,urllib.request,urllib.error,datetime
+          root='www/xn--c1adkkdfjbp1a4l.online/'
           base='private/numi-account-20261031/'
-          web='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          specs=[('money','gift','money-editor-live.php','numi-money-editor-free.php','money-editor-answer-cache'),('flags','say-no','flags-fidelity-live.php','numi-flags-fidelity-free.php','flags-fidelity-answer-cache'),('infidelity','faithful','flags-fidelity-live.php','numi-flags-fidelity-free.php','flags-fidelity-answer-cache'),('intimacy','fire','intimacy-live.php','numi-intimacy-free.php','intimacy-answer-cache'),('family','independent','family-live.php','numi-family-free.php','family-answer-cache'),('language','love-language','language-live.php','numi-language-free.php','language-answer-cache'),('verdict','final','verdict-live.php','numi-verdict-free.php','verdict-answer-cache'),('love','first-step','love-live.php','numi-love-free.php','love-answer-cache')]
+          # Deliberately never submit a valid birth date to any live free-answer endpoint.
+          def http(p,body=None):
+              req=urllib.request.Request(origin+p,data=None if body is None else json.dumps(body).encode(),headers={'Origin':origin.rstrip('/'),'Content-Type':'application/json','Accept':'application/json','User-Agent':'Numi regression audit','Cache-Control':'no-cache'})
+              try:
+                  with urllib.request.urlopen(req,timeout=20) as r:status=r.status;raw=r.read(10000)
+              except urllib.error.HTTPError as e:status=e.code;raw=e.read(10000)
+              try:obj=json.loads(raw)
+              except Exception:obj={}
+              return status,obj.get('error'),obj.get('ok')
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
-              names=[n for n,info in f.mlsd(base) if n.endswith('.php') and re.search(r'wallet|redflag|moment|store|fulfillment|core',n)]
-              for n in names:
-                  s=read(base+n)
-                  funcs=re.findall(r'^function\s+([A-Za-z0-9_]+)\s*\(',s,re.M)
-                  if re.search(r'wallet|fulfillment|store|core|moment-love-paid|redflag',n):
-                      print('FUNCTIONS',n,','.join(funcs),flush=True)
-                  if n not in ['core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','moment-love-paid.php'] and 'redflag' not in n:continue
-                  # Inspect only payment routing, identity and immutable storage structures; never prompts, keys, answer text, config or accounts.
-                  function=''
-                  for i,line in enumerate(s.splitlines(),1):
-                      m=re.match(r'^function\s+(\w+)\(',line)
-                      if m:function=m[1]
-                      if not re.search(r'(Resolve|Quote|Purchase|Buy|Parse|Read|Path|Material|Existing|Owned|GiftRedeem|Purchases|Schema|Entitlement|Route|Handle|Wallet)',function,re.I):continue
-                      if re.search(r'prompt|secret|api.key|credential|password|token|https?://|Authorization|config\[',line,re.I):continue
-                      if not re.search(r'resource_id|resourceId|\$resource\b|already_purchased|\bowned\b|request_key|provider_payment_id|numi_entitlements|numi_orders|function\s|momPaid(Read|Parse|Write|Material)|redflag.*(Read|Parse|Write|Material)|naRealWalletBuy|naCatalogResolve|naMaterialBuild|naRealWalletQuote',line,re.I):continue
-                      if len(line)>360:continue
-                      print('ROUTE',n,i,function,line.strip(),flush=True)
-              for n in ['wallet-client.js','moment/moment.js','redflag-feature.js','account-browser.js','store-material.js']:
-                  s=read(web+n)
-                  print('FRONTEND',n, 'bytes',len(s.encode()),flush=True)
-                  for i,l in enumerate(s.splitlines(),1):
-                      if len(l)>320:continue
-                      if re.search(r'function (showInlinePurchase|keyFor|savedPurchaseTitle|loadSavedCatalog|toggleMoneySale)|quote\.owned|pending\.(get|set|delete)|wallet_buy|wallet_quote|showInlinePurchase\(|entitlement_id|resource_id|store-catalog\.json|wallet-client\.js|previous.*[Aa]nswer|paid.*[Cc]ache',l):
-                          print('CLIENT',n,i,l.strip(),flush=True)
-              print('REPEAT_PREFLIGHT_OK writes=0 model_calls=0 database_calls=0',flush=True)
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def ls(p):
+                  try:return list(f.mlsd(p))
+                  except ftplib.error_perm:return []
+              listing={n for n,_ in ls(base)}
+              js=read(root+'redflag-feature.js').decode()
+              catalog=read(root+'redflag-public-catalog.js').decode()
+              start=catalog.index('export const PUBLIC_QUESTIONS = ')+len('export const PUBLIC_QUESTIONS = ')
+              j=json.JSONDecoder().raw_decode(catalog[start:].lstrip())[0]
+              for cat,id,engine,endpoint,cache in specs:
+                  q=j[cat][0];assert q['id']==id,'CATALOG_MISMATCH'
+                  s=read(base+engine).decode()
+                  ep=read(root+'api/'+endpoint).decode()
+                  # The screenshot's date is only used to inspect cache existence, never in an API call.
+                  # Do not log filenames or any actual answer.
+                  paths=ls(base+cache)
+                  if cat=='money':
+                      dirs=re.findall(r"__DIR__\s*\.\s*'/(money[^']+cache[^']*)'",s)
+                      if dirs:paths=ls(base+dirs[0])
+                  candidates=[n for n,_ in paths if n.endswith('.json') and id in n and ('19870715' in n or '15-7' in n)]
+                  exact=[]
+                  for n in candidates[:12]:
+                      try:
+                          v=json.loads(read(base+cache+'/'+n));a=v.get('answer')
+                          if isinstance(a,str):exact.append({'length':len(a),'paragraphs':len([p for p in re.split(r'\n\s*\n',a) if p.strip()])})
+                      except Exception:pass
+                  print('FREE_CHECK',json.dumps({'category':cat,'id':id,'handler_present':endpoint in js,'cache_dir_exists':bool(paths),'cached_entries':sum(n.endswith('.json') and id in n for n,_ in paths),'target_cache_candidates':len(candidates),'target_cache_shape':exact,'static_fallback':bool(q.get('variants') or q.get('textFile')),'owner_preview_guard':'OWNER_PREVIEW_REQUIRED' in ep,'daily_limit_in_engine':'FREE_DAILY_LIMIT' in s,'requires_repeat_helper':'naRepeatCacheDir' in s,'repeat_helper_present':'question-repeat.php' in listing}),flush=True)
+                  status,error,ok=http('api/'+endpoint,{'category':cat,'question_id':id,'birth_date':'not-a-date'})
+                  print('FREE_INVALID_PROBE',cat,status,error,flush=True)
+              print('OWNER_GUEST_PROBE',http('redflag-ai-lab/style-test-api.php'),flush=True)
+              # Only emit aggregate error codes from accessible recent PHP error logs; never raw log lines.
+              possible=['logs','log','www/'+root.split('/')[1]+'/logs',root.rstrip('/'),base.rstrip('/')]
+              counts={};files=0
+              for folder in dict.fromkeys(possible):
+                  for n,info in ls(folder):
+                      if info.get('type')!='file' or not re.search(r'(error.*log|php.*log|error_log)',n,re.I):continue
+                      if int(info.get('size','0'))>4000000:continue
+                      try:
+                          raw=read(folder+'/'+n).decode('utf-8','replace')
+                          files+=1
+                          for line in raw.splitlines()[-2000:]:
+                              if not re.search(r'(INTIMACY_FREE|FAMILY_FREE|LANGUAGE_FREE|VERDICT_FREE|LOVE_FREE|REDFLAG_FREE|MONEY_EDITOR_ENDPOINT|naRepeatCacheDir|question-repeat\.php)',line):continue
+                              m=re.search(r'(?:INTIMACY_FREE|FAMILY_FREE|LANGUAGE_FREE|VERDICT_FREE|LOVE_FREE|REDFLAG_FREE|MONEY_EDITOR_ENDPOINT)(?:_UNEXPECTED)?:([A-Za-z0-9_]{3,80})',line)
+                              key=m[0] if m else 'related_php_error'
+                              counts[key]=counts.get(key,0)+1
+                      except Exception:pass
+              print('FREE_ERROR_LOG_AGGREGATE',json.dumps({'files':files,'counts':counts}),flush=True)
+          print('FREE_READONLY_AUDIT_OK valid_live_requests=0 model_calls=0 writes=0',flush=True)
           
           PY
