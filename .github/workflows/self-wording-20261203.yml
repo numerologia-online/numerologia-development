@@ -128,7 +128,7 @@ jobs:
               for n in private:(pth/n).write_bytes(after[base+n])
               for n in private+lab:
                   if n.endswith('.php'):
-                      file=pth/n.rsplit('/',1)[1]
+                      file=pth/n.rsplit('/',1)[-1]
                       if n in lab:file.write_bytes(after[web+n])
                       subprocess.run(['php','-l',str(file)],check=True)
               for n in assets:
