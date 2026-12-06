@@ -1,0 +1,48 @@
+name: Backup life sale integration before changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/self-sales-backup-20261206.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Copy existing integration files to private backup
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,datetime,hashlib,json
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              base='private/numi-account-20261031/'
+              web='www/xn--c1adkkdfjbp1a4l.online/moment/'
+              sources=[base+n for n in ['core.php','store.php','fulfillment.php','wallet-real.php','moment-love-paid.php']]
+              sources += [web+n for n in ['self-answer.php','moment.js','index.html','questions.json','sales-status.php','paid-save.php']]
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              files={p:read(p) for p in sources}
+              dest=base+'backup-self-sales-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(dest)
+              manifest={}
+              for i,(p,data) in enumerate(files.items()):
+                  target=dest+'/'+str(i)+'-'+p.rsplit('/',1)[1]
+                  f.storbinary('STOR '+target,io.BytesIO(data))
+                  assert read(target)==data,'BACKUP_READBACK_FAILED'
+                  manifest[p]={'backup':target,'sha256':hashlib.sha256(data).hexdigest()}
+              raw=json.dumps(manifest,ensure_ascii=False,indent=2).encode()
+              f.storbinary('STOR '+dest+'/manifest.json',io.BytesIO(raw))
+              assert read(dest+'/manifest.json')==raw,'MANIFEST_READBACK_FAILED'
+              print('BACKUP_VERIFIED files='+str(len(files)))
+              print('BACKUP_DIRECTORY '+dest)
+              print('NO_LIVE_FILES_CHANGED')
+          PY
