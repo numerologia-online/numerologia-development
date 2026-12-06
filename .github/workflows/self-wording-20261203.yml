@@ -1,256 +1,86 @@
-name: Extend Club welcome questions to existing paid members
+name: Fix shared date input formatting
 on:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/self-wording-20261203.yml'
+    paths: ['.github/workflows/self-wording-20261203.yml']
 permissions:
   contents: read
 concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  verify:
+  publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: test
-          MYSQL_DATABASE: numi_money_fixture
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Test one-time existing member eligibility and publish
+      - name: Test date input and update shared frontend only
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,io,os,ssl,pathlib,tempfile,subprocess,re
+          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,re,json,urllib.request
+          root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          asset='assets/numi-date-fields.js'
+          version='date-format-20261206'
+          old="/* Preserve the current DD.MM.YYYY display and existing input handlers. */\n(() => {\n  \"use strict\";\n  const key = ({year,month,day}) => year*10000+month*100+day;\n  function todayParts(now = new Date()) {\n    const parts = Object.fromEntries(new Intl.DateTimeFormat(\"en-CA\", {\n      timeZone:\"Europe/Moscow\",year:\"numeric\",month:\"2-digit\",day:\"2-digit\"\n    }).formatToParts(now).map(p=>[p.type,p.value]));\n    return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};\n  }\n  function valid(b) {\n    if (!b || ![b.year,b.month,b.day].every(Number.isInteger) || b.year<1900 || b.year>2099) return false;\n    const d=new Date(Date.UTC(b.year,b.month-1,b.day));\n    return d.getUTCFullYear()===b.year&&d.getUTCMonth()+1===b.month&&d.getUTCDate()===b.day;\n  }\n  function isAdult(b,now) {\n    if(!valid(b))return false;\n    const t=todayParts(now);\n    return key(b)<=key({...t,year:t.year-18});\n  }\n  function isChild(b,now) {\n    return valid(b)&&key(b)<=key(todayParts(now))&&!isAdult(b,now);\n  }\n  const digits=s=>s.replace(/\\D/g,\"\");\n  function position(s,n,atEnd=false) {\n    if(atEnd)return s.length;\n    if(n<=0)return 0;\n    let seen=0;\n    for(let i=0;i<s.length;i++){\n      if(/\\d/.test(s[i])&&++seen===n){\n        let p=i+1;\n        if(s[p]===\".\")p++;\n        return p;\n      }\n    }\n    return s.length;\n  }\n  const field=t=>t instanceof HTMLInputElement&&t.type===\"text\"&&\n    (t.placeholder===\"ДД.ММ.ГГГГ\"||t.autocomplete===\"bday\");\n  const pending=new WeakMap();\n  document.addEventListener(\"input\",event=>{\n    const el=event.target;\n    if(!field(el)||event.isComposing||el.selectionStart===null)return;\n    const raw=el.value,start=el.selectionStart,end=el.selectionEnd;\n    const expected=digits(raw).slice(0,8),token={};pending.set(el,token);\n    const a=digits(raw.slice(0,start)).length,b=digits(raw.slice(0,end)).length;\n    const direction=el.selectionDirection||\"none\";\n    requestAnimationFrame(()=>{\n      if(pending.get(el)!==token||document.activeElement!==el||digits(el.value)!==expected)return;\n      try{el.setSelectionRange(position(el.value,a,start===raw.length),position(el.value,b,end===raw.length),direction);}catch(_){}\n    });\n  },true);\n  // On a complete date, typing at a single caret overwrites the next digit.\n  // Selecting one digit and replacing it continues to use native input.\n  document.addEventListener(\"beforeinput\",event=>{\n    const el=event.target;\n    if(!field(el)||!event.cancelable||event.isComposing||event.inputType!==\"insertText\"||\n       !/^\\d$/.test(event.data||\"\")||!/^\\d{2}\\.\\d{2}\\.\\d{4}$/.test(el.value)||\n       el.selectionStart!==el.selectionEnd)return;\n    let p=el.selectionStart;\n    if(p===null||p>=el.value.length)return;\n    if(el.value[p]===\".\")p++;\n    if(p>=el.value.length)return;\n    event.preventDefault();\n    el.setRangeText(event.data,p,p+1,\"end\");\n    if(el.value[el.selectionStart]===\".\")el.setSelectionRange(el.selectionStart+1,el.selectionStart+1);\n    el.dispatchEvent(new Event(\"input\",{bubbles:true}));\n  },true);\n  window.numiDateFields=Object.freeze({isAdult,isChild});\n})();"
+          new="/* Shared date input support, including older Android WebViews. */\n(function () {\n  \"use strict\";\n  function key(b) { return b.year*10000+b.month*100+b.day; }\n  function todayParts(now) {\n    var parts = {}, values = new Intl.DateTimeFormat(\"en-CA\", {\n      timeZone:\"Europe/Moscow\",year:\"numeric\",month:\"2-digit\",day:\"2-digit\"\n    }).formatToParts(now === undefined ? new Date() : now);\n    for (var i=0;i<values.length;i++) parts[values[i].type]=values[i].value;\n    return {year:Number(parts.year),month:Number(parts.month),day:Number(parts.day)};\n  }\n  function valid(b) {\n    if (!b || ![b.year,b.month,b.day].every(Number.isInteger) || b.year<1900 || b.year>2099) return false;\n    var d=new Date(Date.UTC(b.year,b.month-1,b.day));\n    return d.getUTCFullYear()===b.year&&d.getUTCMonth()+1===b.month&&d.getUTCDate()===b.day;\n  }\n  function isAdult(b,now) {\n    if(!valid(b))return false;\n    var t=todayParts(now);\n    return key(b)<=key({year:t.year-18,month:t.month,day:t.day});\n  }\n  function isChild(b,now) {\n    return valid(b)&&key(b)<=key(todayParts(now))&&!isAdult(b,now);\n  }\n  function digits(s) { return String(s).replace(/\\D/g,\"\"); }\n  function format(s) {\n    var v=digits(s).slice(0,8);\n    return v.slice(0,2)+(v.length>2?\".\"+v.slice(2,4):\"\")+(v.length>4?\".\"+v.slice(4):\"\");\n  }\n  function position(s,n,atEnd) {\n    if(atEnd)return s.length;\n    if(n<=0)return 0;\n    var seen=0;\n    for(var i=0;i<s.length;i++){\n      if(/\\d/.test(s.charAt(i))&&++seen===n){\n        var p=i+1;\n        if(s.charAt(p)===\".\")p++;\n        return p;\n      }\n    }\n    return s.length;\n  }\n  function field(t) {\n    return t&&t.tagName===\"INPUT\"&&(t.type===\"text\"||t.type===\"tel\")&&\n      (String(t.placeholder||\"\").toUpperCase()===\"ДД.ММ.ГГГГ\"||t.autocomplete===\"bday\");\n  }\n  var pending=typeof WeakMap===\"function\"?new WeakMap():null;\n  function setToken(el,token) {if(pending)pending.set(el,token);else el.__numiDateToken=token;}\n  function getToken(el) {return pending?pending.get(el):el.__numiDateToken;}\n  function restore(el,a,b,direction) {try{el.setSelectionRange(a,b,direction);}catch(_){}}\n  function normalize(event) {\n    var el=event.target;\n    if(!field(el)||event.isComposing)return;\n    var raw=el.value,start=el.selectionStart,end=el.selectionEnd;\n    var expected=digits(raw).slice(0,8),formatted=format(raw),token={};\n    var a=digits(raw.slice(0,start==null?raw.length:start)).length;\n    var b=digits(raw.slice(0,end==null?raw.length:end)).length;\n    var direction=el.selectionDirection||\"none\";\n    setToken(el,token);\n    if(raw!==formatted){\n      el.value=formatted;\n      if(start!=null)restore(el,position(formatted,a,start===raw.length),position(formatted,b,end===raw.length),direction);\n    }\n    if(start==null)return;\n    var frame=window.requestAnimationFrame||function(fn){return window.setTimeout(fn,0);};\n    frame(function(){\n      if(getToken(el)!==token||document.activeElement!==el||digits(el.value)!==expected)return;\n      restore(el,position(el.value,a,start===raw.length),position(el.value,b,end===raw.length),direction);\n    });\n  }\n  document.addEventListener(\"input\",normalize,true);\n  document.addEventListener(\"change\",normalize,true);\n  document.addEventListener(\"compositionend\",normalize,true);\n  function emitInput(el) {\n    var ev=document.createEvent(\"Event\");\n    ev.initEvent(\"input\",true,false);el.dispatchEvent(ev);\n  }\n  // Keep the existing overwrite behavior, and avoid getting stuck on separators.\n  document.addEventListener(\"beforeinput\",function(event){\n    var el=event.target;\n    if(!field(el)||!event.cancelable||event.isComposing||el.selectionStart!==el.selectionEnd)return;\n    var p=el.selectionStart;\n    if(p===null)return;\n    if(event.inputType===\"deleteContentBackward\"&&p>1&&el.value.charAt(p-1)===\".\"){\n      event.preventDefault();\n      el.value=el.value.slice(0,p-2)+el.value.slice(p);\n      restore(el,p-2,p-2,\"none\");emitInput(el);return;\n    }\n    if(event.inputType!==\"insertText\"||!/^\\d$/.test(event.data||\"\")||\n       !/^\\d{2}\\.\\d{2}\\.\\d{4}$/.test(el.value)||p>=el.value.length)return;\n    if(el.value.charAt(p)===\".\")p++;\n    if(p>=el.value.length)return;\n    event.preventDefault();\n    el.value=el.value.slice(0,p)+event.data+el.value.slice(p+1);\n    var next=p+1;if(el.value.charAt(next)===\".\")next++;\n    restore(el,next,next,\"none\");emitInput(el);\n  },true);\n  window.numiDateFields=Object.freeze({isAdult:isAdult,isChild:isChild});\n})();\n"
+          test="const vm=require('vm'),fs=require('fs'),assert=require('assert');\nconst code=fs.readFileSync(process.argv[2],'utf8');\nconst listeners={},frames=[];\nconst document={activeElement:null,addEventListener(n,fn){listeners[n]=fn;},createEvent(){return {initEvent(type){this.type=type;}};}};\nconst window={requestAnimationFrame(fn){frames.push(fn);},setTimeout(fn){fn();}};\nvm.runInNewContext(code,{document,window,WeakMap,Intl,Date,Number,Object,String});\nfunction field(ph='ДД.ММ.ГГГГ',type='text'){\n  const e={tagName:'INPUT',type,placeholder:ph,autocomplete:'off',value:'',selectionStart:0,selectionEnd:0,selectionDirection:'none',\n    setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d;},\n    dispatchEvent(ev){listeners[ev.type]({target:this});}};\n  document.activeElement=e;return e;\n}\nfunction input(e,raw,p=raw.length,type='input'){e.value=raw;e.setSelectionRange(p,p,'none');listeners[type]({target:e});while(frames.length)frames.shift()();return e.value;}\nconst e=field();\nfor(const [raw,want] of [['0','0'],['09','09'],['099','09.9'],['0909','09.09'],['09091','09.09.1'],['09091986','09.09.1986'],['09.09.1986','09.09.1986'],['09/09/1986','09.09.1986']])assert.strictEqual(input(e,raw),want);\nassert.strictEqual(e.selectionStart,10);\ninput(e,'09.09.1986',1);\nlet prevented=false;\nlisteners.beforeinput({target:e,cancelable:true,inputType:'insertText',data:'8',preventDefault(){prevented=true;}});\nassert(prevented);assert.strictEqual(e.value,'08.09.1986');\ninput(e,'09.09.1986',3);\nlisteners.beforeinput({target:e,cancelable:true,inputType:'deleteContentBackward',preventDefault(){}});\nassert.strictEqual(e.value,'00.91.986');\nassert.strictEqual(input(e,'09091986',8,'change'),'09.09.1986');\nconst phone=field('Телефон','tel');assert.strictEqual(input(phone,'89991234567'),'89991234567');\nconst year=field('ГГГГ');assert.strictEqual(input(year,'2027'),'2027');\nconst native=field('ДД.ММ.ГГГГ','date');assert.strictEqual(input(native,'1986-09-09'),'1986-09-09');\nconst birth=field('');birth.autocomplete='bday';assert.strictEqual(input(birth,'09091986'),'09.09.1986');\nconst dateApi=window.numiDateFields;\nassert(dateApi.isAdult({year:2008,month:12,day:6},new Date('2026-12-06T12:00:00Z')));\nassert(!dateApi.isAdult({year:2008,month:12,day:7},new Date('2026-12-06T12:00:00Z')));\nassert(dateApi.isChild({year:2015,month:1,day:1},new Date('2026-12-06T12:00:00Z')));\nassert(!dateApi.isChild({year:2015,month:2,day:30},new Date('2026-12-06T12:00:00Z')));\nconsole.log('DATE_INPUT_AND_EXISTING_AGE_RULES_OK');\n"
+          def get(path):
+              req=urllib.request.Request(origin+path+(' &'.strip() if '?' in path else '?')+'check='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          def sales():
+              d=json.loads(get('moment/sales-status.php'))
+              assert d.get('ok') is True and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)/'date.js';p.write_text(new)
+              t=pathlib.Path(d)/'test.cjs';t.write_text(test)
+              subprocess.run(['node','--check',str(p)],check=True)
+              subprocess.run(['node',str(t),str(p)],check=True)
+          sales()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD'])
-              f.prot_p()
-              base='private/numi-account-20261031/'
-              listing={n for n,_ in f.mlsd(base)}
-              def read(n):
-                  b=io.BytesIO()
-                  f.retrbinary('RETR '+base+n,b.write)
-                  return b.getvalue()
-              files={}
-              names=('core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled','moment-self25.php','moment-self25-questions.json','moment-self25-sales-enabled')
-              for n in names:
-                  assert n in listing,'DEPENDENCY_MISSING_'+n
-                  files[n]=read(n)
-              pending=list(files.values());seen=set(files)
-              while pending:
-                  raw=pending.pop()
-                  if not raw.startswith(b'<?php'):continue
-                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
-                      n=m.group(1).decode()
-                      if n in seen:continue
-                      seen.add(n)
-                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
-                      assert len(seen)<60,'TOO_MANY_DEPENDENCIES'
-                      assert n in listing,'MISSING_SOURCE_'+n
-                      files[n]=read(n);pending.append(files[n])
-          
-          
-          import time,json,urllib.request,urllib.error
-          original=files['moment-love-paid.php']
-          old="function momClubGiftRemaining(PDO $db,array $account): int {\n    $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n        FROM numi_orders o LEFT JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n          AND e.product_code='club_month' AND e.resource_id='club'\n        WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n          AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n        ORDER BY o.verified_at,o.created_at,o.id LIMIT 1\");\n    $q->execute([$account['id']]);\n    if((int)$q->fetchColumn()!==1)return 0;\n    $q=$db->prepare(\"SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'\");\n    $q->execute([$account['id']]);\n    return max(0,5-(int)$q->fetchColumn());\n}"
-          new="function momClubGiftRemaining(PDO $db,array $account): int {\n    $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n        FROM numi_orders o LEFT JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n          AND e.product_code='club_month' AND e.resource_id='club'\n        WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n          AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n        ORDER BY o.verified_at,o.created_at,o.id LIMIT 1\");\n    $q->execute([$account['id']]);\n    $eligible=(int)$q->fetchColumn()===1;\n    if(!$eligible){\n        // Fixed launch cohort: the earliest paid period covering the original welcome launch.\n        // Never advance this cutoff or select a later renewal.\n        $cutoff='2026-12-06 09:24:16';\n        $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n            FROM numi_orders o JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n              AND e.product_code='club_month' AND e.resource_id='club'\n            WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n              AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n              AND o.verified_at<=? AND e.expires_at>?\n            ORDER BY e.expires_at,o.verified_at,o.id LIMIT 1\");\n        $q->execute([$account['id'],$cutoff,$cutoff]);\n        if((int)$q->fetchColumn()!==1)return 0;\n    }\n    $q=$db->prepare(\"SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'\");\n    $q->execute([$account['id']]);\n    return max(0,5-(int)$q->fetchColumn());\n}"
-          paid=original.decode()
-          assert paid.count(old)==1,'LIVE_GIFT_BASELINE'
-          files['moment-love-paid.php']=paid.replace(old,new,1).encode()
-          with tempfile.TemporaryDirectory() as d:
-              p=pathlib.Path(d)/'moment-love-paid.php';p.write_bytes(files['moment-love-paid.php']);subprocess.run(['php','-l',str(p)],check=True)
-          with tempfile.TemporaryDirectory() as d:
-              root=pathlib.Path(d)/'fixture';root.mkdir()
-              for n,data in files.items():(root/n).write_bytes(data)
-              paid=files['moment-love-paid.php'].decode()
-              start=paid.index('function momMoney25PreviewReady(')
-              end=paid.index('function ',start+10)
-              gate=paid[start:end]
-              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",gate):
-                  dest=(root.parent/suffix.lstrip('/')).resolve()
-                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
-                  dest.parent.mkdir(parents=True,exist_ok=True)
-                  dest.write_text('{}')
-              (root/'intimacy-live-config.php').write_text('<?php return [];')
-              (root/'moment-money25-sales-enabled').write_text('money25-v1')
-              (root/'moment-money001-sales-enabled').write_text('money001-v1')
-              (root/'moment-self25-sales-enabled').unlink()
-              fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
-              fixture=fixture.replace('money-001','self-001')
-              fixture='\n'.join(line for line in fixture.split('\n') if "'UNAPPROVED_QUESTION'" not in line)
-              fixture=fixture.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'self-026'])")
-              fixture=fixture.replace("'/moment-money001-sales-enabled'","'/moment-self25-sales-enabled'")
-              fixture=fixture.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'self25-v1')")
-              fixture=fixture.replace("$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady');", "$quote=naRealWalletQuote($db,$acc,$input,'momPaidReady'); ",1)
-              alltest="""for($i=1;$i<=25;$i++){
-              $id=sprintf('self-%03d',$i);
-              $probe=array_replace($input,['question_id'=>$id]);
-              $regular=naCatalogResolve($probe,false);$club=naCatalogResolve($probe,true);
-              moneyCheck($regular['price_kopeks']===10000&&$club['price_kopeks']===4900,'ALL_PRICES');
-              moneyCheck(momPaidParse($regular['resource_id'])!==null&&momPaidReady($regular)&&momPaidTitle($id)!==null,'ALL_IDENTITIES');
-          }
-          echo "ALL_25_PRICE_AND_ID_OK\n";
-          """
-              fixture=fixture.replace('unlink($marker);',alltest+chr(10)+'unlink($marker);')
-              bonus_test=""" 
-          $db->exec("CREATE TABLE numi_referral_bindings(invitee_id CHAR(36),inviter_id CHAR(36),state VARCHAR(32)) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_rewards(order_id CHAR(36),invitee_id CHAR(36),amount_kopeks INT,reward_kopeks INT,release_at DATETIME) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_pilot_grants(grant_key VARCHAR(120),account_id CHAR(36),bonus_kopeks INT,created_at DATETIME) ENGINE=InnoDB");
-          $db->exec("CREATE TABLE numi_referral_redemptions(order_id CHAR(36) PRIMARY KEY,account_id CHAR(36),gross_kopeks INT,cash_kopeks INT,bonus_kopeks INT,club_price TINYINT,created_at DATETIME) ENGINE=InnoDB");
-          file_put_contents($dir.'/referrals-preview.enabled','1');
-          file_put_contents($dir.'/referrals-discounts.enabled','1');
-          $db->prepare("INSERT INTO numi_referral_pilot_grants VALUES('fixture',?,10000,UTC_TIMESTAMP())")->execute([$a]);
-          $bonusItem=array_replace($input,['question_date'=>(new DateTimeImmutable($future))->modify('+2 month')->format('Y-m-d')]);
-          $qBonus=naRealWalletQuote($db,$acc,$bonusItem,'momPaidReady');
-          moneyCheck((int)$qBonus['bonus_available_kopeks']>=4900,'BONUS_QUOTE_MISSING');
-          $cashBefore=naRealWalletBalance($db,$a);
-          $bonusItem['use_bonus']=true;$bonusItem['expected_bonus_kopeks']=4900;
-          $pBonus=momPaidPurchase($db,$acc,$config,$bonusItem,'money-bonus-fixture-01',4900,static fn()=>$answer);
-          moneyCheck(naRealWalletBalance($db,$a)===$cashBefore,'BONUS_CASH_DEBIT');
-          moneyCheck(naMaterialEntitlement($db,$acc,$pBonus['entitlement_id'])!==null,'BONUS_NO_ACCESS');
-          $againBonus=momPaidPurchase($db,$acc,$config,$bonusItem,'money-bonus-fixture-02',4900,static fn()=>throw new LogicException('DUPLICATE_GENERATION'));
-          moneyCheck($againBonus['already_purchased']&&naRealWalletBalance($db,$a)===$cashBefore,'BONUS_DUPLICATE');
-          echo "BONUS_PURCHASE_OK\\n";
-          """
-              fixture=fixture.replace('unlink($marker);',bonus_test+chr(10)+'unlink($marker);')
-              # Existing real wallet and bonus cases must still pass.
-              fixture=fixture.replace("file_put_contents($marker,'self25-v1');","file_put_contents($marker,'self25-v1');\nmoneyCheck(momClubGiftRemaining($db,$acc)===0,'GIFT_WITHOUT_SUBSCRIPTION');")
-              gift_test=r'''
-          moneyCheck(momClubGiftRemaining($db,$acc)===5,'FIRST_PAID_CLUB_FIVE');
-          moneyCheck(momClubGiftRemaining($db,$foreign)===0,'FOREIGN_GIFT');
-          $giftBalance=naRealWalletBalance($db,$a);
-          $giftBonus=nrAvailable($db,$a);
-          $gift=array_replace($input,['question_id'=>'self-005']);
-          $gq=momClubGiftQuote($db,$acc,naRealWalletQuote($db,$acc,$gift,'momPaidReady'));
-          moneyCheck($gq['price_kopeks']===0&&$gq['club_gift_remaining']===5,'GIFT_QUOTE');
-          moneyReject(fn()=>momPaidPurchase($db,$acc,$config,$gift,'gift-failure-0001',0,static fn()=>throw new RuntimeException('FIXTURE_FAILURE')),'REAL_MATERIAL_NOT_READY');
-          moneyCheck(momClubGiftRemaining($db,$acc)===5&&naRealWalletBalance($db,$a)===$giftBalance,'GIFT_FAILED_CONSUMED');
-          $giftList=[
-            array_replace($input,['question_id'=>'self-005']),
-            array_replace($input,['question_id'=>'self-006']),
-            array_replace($input,['question_id'=>'money-001']),
-            $love,
-            array_replace($input,['question_id'=>'self-025'])
-          ];
-          foreach($giftList as $i=>$item){
-            $key='gift-redeem-000'.$i;
-            $firstGift=momPaidPurchase($db,$acc,$config,$item,$key,0,static fn()=>$answer);
-            moneyCheck($firstGift['price_kopeks']===0&&momClubGiftRemaining($db,$acc)===4-$i,'GIFT_LIMIT_COUNT');
-            moneyCheck(naMaterialEntitlement($db,$acc,$firstGift['entitlement_id'])!==null,'GIFT_ACCESS');
-            moneyCheck(naMaterialEntitlement($db,$foreign,$firstGift['entitlement_id'])===null,'GIFT_FOREIGN_ACCESS');
-            $again=momPaidPurchase($db,$acc,$config,$item,'gift-reopen-000'.$i,0,static fn()=>throw new LogicException('DUPLICATE_GENERATION'));
-            moneyCheck($again['already_purchased']&&$again['entitlement_id']===$firstGift['entitlement_id']&&momClubGiftRemaining($db,$acc)===4-$i,'GIFT_REOPEN');
-          }
-          moneyCheck(naRealWalletBalance($db,$a)===$giftBalance&&nrAvailable($db,$a)===$giftBonus,'GIFT_MONEY_OR_BONUS_CHANGED');
-          $extra=array_replace($input,['question_id'=>'self-007']);
-          moneyReject(fn()=>momPaidPurchase($db,$acc,$config,$extra,'gift-extra-000001',0,static fn()=>throw new LogicException('MUST_NOT_GENERATE')),'REAL_PRICE_CHANGED');
-          $q=momClubGiftQuote($db,$acc,naRealWalletQuote($db,$acc,$extra,'momPaidReady'));
-          moneyCheck($q['price_kopeks']===4900,'POST_GIFT_PRICE');
-          moneyCheck((int)$db->query("SELECT COUNT(*) FROM numi_orders WHERE provider='club_question_gift' AND amount_kopeks=0")->fetchColumn()===5,'GIFT_ORDER_COUNT');
-          $db->prepare("UPDATE numi_entitlements SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) WHERE account_id=? AND product_code='club_month'")->execute([$a]);
-          $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at,created_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),UTC_TIMESTAMP())")->execute([$renew=naUuid(),$a]);
-          $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MONTH))")->execute([naUuid(),$a,$renew]);
-          moneyCheck(momClubGiftRemaining($db,$acc)===0,'REJOIN_NO_GIFT');
-          moneyCheck(naMaterialEntitlement($db,$acc,$firstGift['entitlement_id'])!==null,'GIFT_PERMANENT_ACCESS');
-          // A member who has not used gifts loses the allowance when the first period ends.
-          $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',UTC_TIMESTAMP())")->execute([$direct=naUuid(),$b]);
-          $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MONTH))")->execute([naUuid(),$b,$direct]);
-          moneyCheck(momClubGiftRemaining($db,$foreign)===5,'DIRECT_FIRST_PAID');
-          $db->prepare("UPDATE numi_entitlements SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) WHERE order_id=?")->execute([$direct]);
-          moneyCheck(momClubGiftRemaining($db,$foreign)===0,'UNUSED_EXPIRED');
-          $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND))")->execute([$direct2=naUuid(),$b]);
-          $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MONTH))")->execute([naUuid(),$b,$direct2]);
-          moneyCheck(momClubGiftRemaining($db,$foreign)===0,'EXPIRED_UNUSED_NO_REGRANT');
-
-          $c='00000000-0000-4000-8000-000000000103';$d='00000000-0000-4000-8000-000000000104';$e='00000000-0000-4000-8000-000000000105';
-          foreach([$c,$d,$e] as $id)$db->prepare('INSERT INTO numi_accounts(id) VALUES(?)')->execute([$id]);
-          $addPeriod=static function(string $id,string $verified,string $expiry)use($db):string {
-              $o=naUuid();
-              $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',?)")->execute([$o,$id,$verified]);
-              $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',?)")->execute([naUuid(),$id,$o,$expiry]);
-              return $o;
-          };
-          $addPeriod($c,'2026-10-01 10:00:00','2026-11-01 10:00:00');
-          $cohort=$addPeriod($c,'2026-12-01 10:00:00','2027-01-01 10:00:00');
-          $addPeriod($c,'2026-12-05 10:00:00','2027-02-01 10:00:00');
-          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===5,'EXISTING_RENEWED_MEMBER_FIVE');
-          $ci=array_replace($input,['question_id'=>'self-009']);
-          $cq=momClubGiftQuote($db,['id'=>$c],naRealWalletQuote($db,['id'=>$c],$ci,'momPaidReady'));
-          moneyCheck($cq['price_kopeks']===0&&$cq['club_gift_remaining']===5,'EXISTING_MEMBER_QUOTE');
-          $giftC=momPaidPurchase($db,['id'=>$c],$config,$ci,'existing-member-gift-0001',0,static fn()=>$answer);
-          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===4&&naMaterialEntitlement($db,['id'=>$c],$giftC['entitlement_id'])!==null,'EXISTING_MEMBER_CONSUMPTION');
-          // Keep the original expiration after the launch but before a simulated future clock.
-          $db->exec("SET timestamp=UNIX_TIMESTAMP('2027-01-02 10:00:00')");
-          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===0,'EXISTING_EARLY_RENEWAL_NO_EXTENSION');
-          $db->exec("SET timestamp=0");
-          $addPeriod($d,'2026-10-01 10:00:00','2026-11-01 10:00:00');
-          $addPeriod($d,'2026-12-06 09:25:00','2027-01-06 09:25:00');
-          moneyCheck(momClubGiftRemaining($db,['id'=>$d])===0,'AFTER_CUTOFF_REJOIN_NO_GIFT');
-          $addPeriod($e,'2026-12-01 10:00:00','2027-01-01 10:00:00');
-          moneyCheck(momClubGiftRemaining($db,['id'=>$e])===5,'EXISTING_FIRST_PERIOD_NO_DOUBLE');
-          echo "EXISTING_CLUB_COHORT_OK\n";
-          echo "GIFT_FIVE_ONCE_PRICE_ACCESS_EXPIRY_OK\n";
-          '''
-              fixture=fixture.replace('unlink($marker);',gift_test+chr(10)+'unlink($marker);')
-              p=root/'fixture.php';p.write_text(fixture)
-              for n in ('moment-self25.php','moment-love-paid.php','store.php','fulfillment.php','core.php'):
-                  subprocess.run(['php','-l',str(root/n)],check=True)
-              r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
-              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK','BONUS_PURCHASE_OK','GIFT_FIVE_ONCE_PRICE_ACCESS_EXPIRY_OK','EXISTING_CLUB_COHORT_OK')
-              for line in r.stdout.splitlines():
-                  if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
-              if r.returncode:
-                  print('FIXTURE_EXIT',r.returncode)
-                  for line in r.stderr.splitlines():
-                      m=re.search(r'(?:Call to undefined function [A-Za-z0-9_]+|Cannot redeclare [A-Za-z0-9_]+|Failed opening required|could not find driver)',line)
-                      if m:print('FIXTURE_DEPENDENCY',m.group())
-                  raise SystemExit(1)
-              assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
-          
-          
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          def sales():
-              req=urllib.request.Request(origin+'moment/sales-status.php?cohort='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
-              with urllib.request.urlopen(req,timeout=25) as response:
-                  data=json.load(response)
-                  assert all(data.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
-          sales()
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
-              f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
-              def readpath(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);return b.getvalue()
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data));assert readpath(p)==data
-              target=base+'moment-love-paid.php'
-              after=files['moment-love-paid.php']
-              assert readpath(target)==original,'CONCURRENT_CHANGE'
-              backup='site-safeguard-backups/club-existing-'+str(time.time_ns());f.mkd(backup)
-              put(backup+'/original.bak',original);put(backup+'/updated.ready',after)
-              assert readpath(target)==original,'CONCURRENT_CHANGE'
-              changed=False
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);assert b.getvalue()==data
+              before={asset:read(asset)}
+              assert before[asset].decode().strip()==old.strip(),'LIVE_DATE_SCRIPT_DIFFERS'
+              after={asset:new.encode()}
+              required=['index.html','moment/index.html','child/index.html','year/index.html','pro/index.html','pro/schools/classic/index.html']
+              optional=['day.html','day/index.html','moment/yes-no/index.html','appointment.html','auth-free/index.html','pro/schools/classic/lesson/index.html']
+              for path in required+optional:
+                  try:b=read(path)
+                  except ftplib.error_perm:
+                      if path in required:raise
+                      continue
+                  html=b.decode()
+                  if path not in required and not re.search(r'numi-date-fields\.js|ДД\.ММ\.ГГГГ|autocomplete=["\x27]bday',html,re.I):continue
+                  changed,n=re.subn(r'(?P<prefix>src=["\x27])[^"\x27]*?assets/numi-date-fields\.js(?:\?[^"\x27]*)?(?P<suffix>["\x27])',lambda m:m.group('prefix')+'/'+asset+'?v='+version+m.group('suffix'),html)
+                  if n==0:
+                      changed,n=re.subn(r'</head\s*>','<script defer src="/'+asset+'?v='+version+'"></script>\n</head>',html,count=1,flags=re.I)
+                  assert n==1 and changed!=html,'DATE_HTML_'+path
+                  before[path]=b;after[path]=changed.encode()
+              backup='site-safeguard-backups/date-format-'+str(time.time_ns());f.mkd(backup)
+              for i,(p,b) in enumerate(before.items()):
+                  assert read(p)==b,'CONCURRENT_CHANGE'
+                  put(backup+'/'+str(i)+'.bak',b);put(backup+'/'+str(i)+'.ready',after[p])
+              changed=[]
               try:
-                  f.rename(backup+'/updated.ready',target);changed=True
-                  assert readpath(target)==after
+                  for i,p in enumerate(before):
+                      assert read(p)==before[p],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+str(i)+'.ready',root+p);changed.append((i,p));assert read(p)==after[p]
+                  assert get(asset+'?v='+version)==after[asset],'LIVE_SCRIPT'
+                  for p in before:
+                      if p==asset:continue
+                      assert ('/'+asset+'?v='+version).encode() in get(p),'LIVE_HTML_'+p
                   sales()
               except BaseException:
-                  if changed and readpath(target)==after:f.rename(backup+'/original.bak',target)
+                  for i,p in reversed(changed):
+                      if read(p)==after[p]:f.rename(backup+'/'+str(i)+'.bak',root+p)
                   raise
-          print('EXISTING_CLUB_RELEASE_OK fixed_launch_cohort=true five_total=true one_file=true backup=true actual_payments=0 actual_model_calls=0')
+              print('DATE_FORMAT_RELEASE_OK pages='+str(len(before)-1)+' files='+','.join(before.keys())+' backup=true payments_unchanged=true')
           PY
