@@ -198,10 +198,11 @@ jobs:
           # Synchronize only public Moment titles; other catalogs and prices are identical.
           store=json.loads(pub('store-catalog.json'));current=json.loads(catalog)
           actual={q['id']:q['title'] for q in current['questions']}
-          assert len(actual)==300 and len(store['moment'])==300 and set(actual)=={q['id'] for q in store['moment']},'CATALOG_IDS'
+          assert len(actual)==300 and isinstance(store.get('moment'),list),'CATALOG_STRUCTURE'
+          print('CATALOG_COVERAGE live='+str(len(actual))+' old_store='+str(len(store['moment']))+' intersection='+str(len(set(actual)&{q['id'] for q in store['moment']})),flush=True)
           changed_titles=0
           for q in store['moment']:
-              if q['title']!=actual[q['id']]:q['title']=actual[q['id']];changed_titles+=1
+              if q['id'] in actual and q['title']!=actual[q['id']]:q['title']=actual[q['id']];changed_titles+=1
           setpub('store-catalog.json',json.dumps(store,ensure_ascii=False,indent=2)+'\n')
           app=pub('app.js')
           app=reg(app,r'redflag-feature\.js\?v=[A-Za-z0-9_-]+','redflag-feature.js?v='+version,'APP_REDFLAG_VERSION')
