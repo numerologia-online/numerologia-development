@@ -52,7 +52,7 @@ jobs:
               block='''
           # NUMI MOMENT CACHE POLICY 20261206
           <IfModule mod_headers.c>
-            <FilesMatch "^(index[.]html|moment[.]js|club-gift-status-20261206[.]js)$">
+            <FilesMatch "^index[.]html$">
               Header onsuccess unset Cache-Control
               Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
               Header always set Pragma "no-cache"
@@ -73,8 +73,11 @@ jobs:
                   for path in ['moment/','moment/index.html','moment/moment.js?v=club-gift-visible-20261206','moment/club-gift-status-20261206.js?v=club-gift-visible-20261206']:
                       code,b,h=check(path)
                       assert code==200,'HTTP_FAILURE_'+path
-                      assert 'no-store' in h.get('cache-control','').lower(),'CACHE_HEADER_MISSING_'+path
-                      if path in ('moment/','moment/index.html'):assert b'moment-club-gift-status' in b,'STALE_HTML_'+path
+                      if path in ('moment/','moment/index.html'):
+                          assert 'no-store' in h.get('cache-control','').lower(),'CACHE_HEADER_MISSING_'+path
+                          assert b'moment-club-gift-status' in b and b'club-gift-visible-20261206' in b,'STALE_HTML_'+path
+                      else:
+                          assert b==read(root+path.split('?')[0]),'STALE_VERSIONED_ASSET_'+path
                   code,b,h=http('moment/sales-status.php')
                   d=json.loads(b);assert code==200 and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
                   assert read(root+'moment/index.html')==page,'PAGE_CHANGED'
@@ -83,5 +86,5 @@ jobs:
                       if before is None:f.delete(p)
                       else:f.rename(backup+'/htaccess.bak',p)
                   raise
-          print('MOMENT_CACHE_RELEASE_OK ordinary_url=true no_store=true gift_logic_unchanged=true sales_unchanged=true')
+          print('MOMENT_CACHE_RELEASE_OK ordinary_url=true html_no_store=true versioned_scripts_verified=true gift_logic_unchanged=true sales_unchanged=true')
           PY
