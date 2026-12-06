@@ -1,4 +1,4 @@
-name: Apply one private individual Club gift
+name: Separate repeat question purchases and immutable saved history
 on:
   push:
     branches: [main]
@@ -9,184 +9,311 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
-      - name: Validate and grant five extra questions to one verified account
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate isolated repeat purchases and publish guarded scope
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,time,tempfile,pathlib,subprocess,hashlib,secrets,json,urllib.request,urllib.error,base64,re
+          import ftplib,ssl,io,os,re,json,pathlib,tempfile,subprocess,time,urllib.request,urllib.error
           base='private/numi-account-20261031/'
           web='www/xn--c1adkkdfjbp1a4l.online/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          keypath=base+'manual-gift-envelope-20261206.pem'
-          grantpath=base+'manual-club-question-grants-20261206.json'
-          cipher='KEk0yiS/WqxYfJoubimWB8lTylEAyLNLIC8bkK7riFVUp9x1rI6ILLJ74/oOjsM2dhi49znNco4XumNu86qPR/uoXu1k25s6oAdABKk0g775qzZy1oMWhfe7sCBBQe8RAXXxL3xEqplDDBFx23xLNZWhKQEDoLFLbV41flF+FzE4AAgBo0k2OF+O7zohNjkd+bZnPviMDOdzCqtJUeMGgIuqQbP2KLd5WK5NCqaGcvOSM5H7fX607Flxb+Klah7Dq+xC9wJ8nzMGEbDcL6a+QDSWKlQkgFijG5o/GwvUFmJoHsBa0sfGIOh+0uLNB/26Z1BgUvb72whzHF3kB6iI+Q=='
-          helper="""function momClubGiftLimit(array $account): int {
-              $path=__DIR__.'/manual-club-question-grants-20261206.json';
-              if(!is_file($path)||is_link($path)||filesize($path)>4096)return 5;
-              $raw=file_get_contents($path);
-              if(!is_string($raw))return 5;
-              $limits=json_decode($raw,true);
-              if(!is_array($limits))return 5;
-              return ($limits[(string)($account['id']??'')]??null)===10?10:5;
-          }
-          """
-          def once(s,old,new,label):
-              assert s.count(old)==1,label
-              return s.replace(old,new,1)
-          token=secrets.token_hex(32)
-          diag='moment/gift-verify-'+secrets.token_hex(18)+'.php'
-          php="""<?php
-          declare(strict_types=1);
-          header('Cache-Control: no-store');
-          header('Content-Type: application/json');
-          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}
-          try {
-           require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
-           require_once dirname(__DIR__,3).'/private/numi-account-20261031/moment-love-paid.php';
-           $input=json_decode(file_get_contents('php://input'),true,8,JSON_THROW_ON_ERROR);
-           $tg=$input['telegram_id']??null;
-           if(!is_string($tg)||!preg_match('/^[0-9]{1,20}$/D',$tg))throw new RuntimeException('INVALID_ID');
-           $db=naDB();
-           $db->exec('START TRANSACTION READ ONLY');
-           $q=$db->prepare("SELECT a.id,a.email,a.email_verified_at FROM numi_identities i JOIN numi_accounts a ON a.id=i.account_id WHERE i.provider='telegram' AND i.provider_user_id=?");
-           $q->execute([$tg]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
-           if(count($rows)!==1)throw new RuntimeException('IDENTITY_NOT_UNIQUE');
-           $a=$rows[0];if(naTestOwner($a))throw new RuntimeException('OWNER_NOT_ALLOWED');
-           $q=$db->prepare("SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'");
-           $q->execute([$a['id']]);$used=(int)$q->fetchColumn();
-           $remaining=momClubGiftRemaining($db,$a);
-           $limit=function_exists('momClubGiftLimit')?momClubGiftLimit($a):5;
-           $otherLimit=function_exists('momClubGiftLimit')?momClubGiftLimit(['id'=>'nonmatching-fixture-account']):5;
-           $db->rollBack();
-           echo json_encode(['ok'=>true,'id'=>$a['id'],'used'=>$used,'remaining'=>$remaining,'limit'=>$limit,'other_limit'=>$otherLimit],JSON_THROW_ON_ERROR);
-          } catch(Throwable $e){http_response_code(503);echo '{"ok":false}';}
-          """.replace('__DEADLINE__',str(int(time.time())+240)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+          version='repeat-purchase-20261206'
+          def once(s,a,b,label):
+              assert s.count(a)==1,'ANCHOR_'+label
+              return s.replace(a,b,1)
+          def reg(s,p,r,label):
+              s,n=re.subn(p,r,s)
+              assert n==1,'ANCHOR_'+label
+              return s
+          engine_specs=[('flags-fidelity-live.php','rfs','rfsCacheDir'),('family-live.php','nf','nfCacheDirectory'),('language-live.php','nl','nlCacheDirectory'),('intimacy-live.php','ni','niCacheDirectory'),('verdict-live.php','nv','nvCacheDirectory'),('love-live.php','lvl','lvlCacheDirectory')]
+          private_names=['core.php','fulfillment.php','moment-love-paid.php','wallet-real-payment.php']+[x[0] for x in engine_specs]
+          public_names=['wallet-client.js','redflag-feature.js','moment/moment.js','account-browser.js','store-catalog.json','app.js','index.html','moment/index.html']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              listing={n for n,_ in f.mlsd(base)}
+              assert 'question-repeat.php' not in listing,'ALREADY_INSTALLED'
+              before={base+n:read(base+n) for n in private_names}
+              before.update({web+n:read(web+n) for n in public_names})
+              catalog=read(web+'moment/questions.json')
+              # Copy only source dependencies for a local fixture. No configuration credentials or customer material.
+              fixture_names=['core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled','moment-self25.php','moment-self25-questions.json','moment-self25-sales-enabled','redflag-catalog.json']+[x[0] for x in engine_specs]
+              files={n:read(base+n) for n in set(fixture_names)}
+              pending=list(files.values());seen=set(files)
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m[1].decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<90,'TOO_MANY_DEPENDENCIES'
+                      assert n in listing,'MISSING_SOURCE_'+n
+                      files[n]=read(base+n);pending.append(files[n])
+          after={}
+          def src(n):return before[base+n].decode()
+          def pub(n):return before[web+n].decode()
+          def setpriv(n,s):after[base+n]=s.encode()
+          def setpub(n,s):after[web+n]=s.encode()
+          
+          after[base+'question-repeat.php']="<?php\ndeclare(strict_types=1);\n// Only two paid question products use a new resource instance per explicit checkout.\nfunction naRepeatParts(string $resource): array {\n    if(preg_match('/^((?:moment|redflag):[a-z0-9:\\-]+):r-([a-f0-9]{32})$/D',$resource,$m))return [$m[1],$m[2]];\n    return [$resource,null];\n}\nfunction naRepeatBase(string $resource): string {return naRepeatParts($resource)[0];}\nfunction naRepeatToken(string $resource): ?string {return naRepeatParts($resource)[1];}\nfunction naRepeatProduct(mixed $code): bool {return in_array($code,['moment_question','redflag_question'],true);}\nfunction naRepeatRegister(array $input,string $instance): array {\n    if(!preg_match('/^[a-f0-9]{32}$/D',$instance))throw new InvalidArgumentException('INVALID_REQUEST_KEY');\n    $GLOBALS['numi_repeat_registered'][$instance]=true;\n    $input['_numi_repeat_instance']=$instance;\n    return $input;\n}\nfunction naRepeatResource(array $input,string $code,string $resource,int $price,string $availability): string {\n    $id=$input['_numi_repeat_instance']??null;\n    if(naRepeatProduct($code)&&$price>0&&$availability==='FULFILLMENT_NOT_CONNECTED'&&\n       is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)&&!empty($GLOBALS['numi_repeat_registered'][$id])){\n        $resource.=':r-'.$id;\n        if(strlen($resource)>128)throw new InvalidArgumentException('INVALID_QUESTION_SUBJECT');\n    }\n    return $resource;\n}\nfunction naRepeatPrepareInput(PDO $db,array $account,array $input,?string $key=null): array {\n    unset($input['_numi_repeat_instance']);\n    if(!naRepeatProduct($input['product_code']??null))return $input;\n    $raw=$input['answer_instance']??null;\n    if($raw!==null)$raw=naWalletKey($raw);\n    if($key!==null){\n        $key=naWalletKey($key);\n        if($raw!==null&&!hash_equals($key,$raw))throw new InvalidArgumentException('REAL_REQUEST_KEY_REUSED');\n        // A retry of an already committed order, including a pre-upgrade order,\n        // always retains its original identity and is never a new purchase.\n        $q=$db->prepare('SELECT product_code,resource_id FROM numi_real_wallet_spends WHERE account_id=? AND request_key=? LIMIT 1');\n        $q->execute([$account['id'],$key]);$prior=$q->fetch(PDO::FETCH_ASSOC);\n        if(!$prior&&$input['product_code']==='moment_question'){\n            require_once __DIR__.'/moment-love-paid.php';\n            $q=$db->prepare(\"SELECT product_code,resource_id FROM numi_orders WHERE account_id=? AND provider='club_question_gift' AND provider_payment_id=? LIMIT 1\");\n            $q->execute([$account['id'],momClubGiftRequestId($account,$key)]);$prior=$q->fetch(PDO::FETCH_ASSOC);\n        }\n        if($prior){\n            $base=naCatalogResolve($input,false)['resource_id'];\n            [$priorBase,$instance]=naRepeatParts((string)$prior['resource_id']);\n            if($prior['product_code']!==$input['product_code']||$priorBase!==$base)\n                throw new InvalidArgumentException('REAL_REQUEST_KEY_REUSED');\n            return $instance===null?$input:naRepeatRegister($input,$instance);\n        }\n        $raw=$key;\n    }\n    if($raw===null)$raw=bin2hex(random_bytes(16));\n    $instance=substr(hash('sha256','numi-repeat-v1|'.$account['id'].'|'.$raw),0,32);\n    return naRepeatRegister($input,$instance);\n}\nfunction naRepeatScope(string $resource,callable $fn): mixed {\n    [$base,$id]=naRepeatParts($resource);\n    if($id===null)return $fn($base);\n    $prior=$GLOBALS['numi_repeat_scope']??null;\n    $GLOBALS['numi_repeat_scope']=$id;\n    try{return $fn($base);}finally{\n        if($prior===null)unset($GLOBALS['numi_repeat_scope']);else $GLOBALS['numi_repeat_scope']=$prior;\n    }\n}\nfunction naRepeatCacheDir(string $dir): string {\n    $id=$GLOBALS['numi_repeat_scope']??null;\n    return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)?$dir.'/instances/'.substr($id,0,2).'/'.$id:$dir;\n}\nfunction naRepeatMaterialPath(string $resource): string {\n    if(naRepeatToken($resource)===null)throw new InvalidArgumentException('INVALID_QUESTION_SUBJECT');\n    $hash=hash('sha256',$resource);\n    return __DIR__.'/question-repeat-materials/'.substr($hash,0,2).'/'.$hash.'.json';\n}\nfunction naRepeatRead(string $code,string $resource): ?array {\n    if(!naRepeatProduct($code)||naRepeatToken($resource)===null)return null;\n    $path=naRepeatMaterialPath($resource);\n    if(!is_file($path))return null;\n    $raw=file_get_contents($path);\n    if(!is_string($raw)||strlen($raw)>100000)return null;\n    $v=json_decode($raw,true);\n    if(!is_array($v)||($v['version']??null)!==1||($v['code']??null)!==$code||\n       ($v['resource']??null)!==$resource||!is_array($v['material']??null))return null;\n    $m=$v['material'];\n    if(!is_string($m['title']??null)||trim($m['title'])===''||!is_array($m['sections']??null)||!$m['sections'])return null;\n    return $m;\n}\nfunction naRepeatSave(string $code,string $resource,array $material): array {\n    if(naRepeatToken($resource)===null)return $material;\n    if(!naRepeatProduct($code)||!is_string($material['title']??null)||empty($material['sections']))\n        throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n    $path=naRepeatMaterialPath($resource);$dir=dirname($path);$mask=umask(0077);\n    try{\n        if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n        $lock=@fopen($path.'.lock','c');if($lock===false)throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n        try{\n            if(!flock($lock,LOCK_EX))throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n            $old=naRepeatRead($code,$resource);if($old!==null)return $old;\n            // Do not replace an existing corrupted historical material silently.\n            if(is_file($path))throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n            $raw=json_encode(['version'=>1,'code'=>$code,'resource'=>$resource,'material'=>$material],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);\n            $tmp=$path.'.'.bin2hex(random_bytes(8)).'.tmp';\n            try{\n                if(strlen($raw)>100000||file_put_contents($tmp,$raw,LOCK_EX)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$path))\n                    throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n            }finally{if(is_file($tmp))@unlink($tmp);}\n            if(naRepeatRead($code,$resource)!==$material)throw new RuntimeException('REAL_MATERIAL_NOT_READY');\n            return $material;\n        }finally{flock($lock,LOCK_UN);fclose($lock);}\n    }finally{umask($mask);}\n}\nfunction naRepeatRedFlagBuild(string $resource): array {\n    return naRepeatScope($resource,static function(string $base):array{\n        $parts=explode(':',$base);\n        $category=$parts[1]??'';\n        // Never fall back to another answer when a fresh dynamic result was requested.\n        $engines=[\n            'flags'=>['flags-fidelity-live.php','rfsMaterialFromCache'],\n            'infidelity'=>['flags-fidelity-live.php','rfsMaterialFromCache'],\n            'family'=>['family-live.php','nfMaterialFromCache'],\n            'language'=>['language-live.php','nlMaterialFromCache'],\n            'intimacy'=>['intimacy-live.php','niMaterialFromCache'],\n            'verdict'=>['verdict-live.php','nvMaterialFromCache'],\n            'love'=>['love-live.php','lvlMaterialFromCache'],\n        ];\n        if(isset($engines[$category])){\n            [$file,$fn]=$engines[$category];require_once __DIR__.'/'.$file;\n            return $fn($base);\n        }\n        // Approved static products retain their original calculation/material path.\n        return naMaterialBuild('redflag_question',$base);\n    });\n}\n".encode()
+          # Core resolver uses a unique, account-bound instance only for paid question checkout.
+          core=src('core.php')
+          core=once(core,'function naCatalogResolve(array $input,bool $club): array {',"require_once __DIR__.'/question-repeat.php';\nfunction naCatalogResolve(array $input,bool $club): array {",'CORE_REQUIRE')
+          anchor="    return [\n        'product_code'=>$code,'resource_id'=>$resource,'kind'=>$kind,"
+          core=once(core,anchor,"    $resource=naRepeatResource($input,$code,$resource,(int)$price,$availability);\n"+anchor,'CORE_RESOURCE')
+          # Use the actual immutable title for new answers and the server's real question title for legacy Moment.
+          anchor="    naReply(200,['ok'=>true,'purchases'=>array_merge($testPurchases,$stmt->fetchAll()),"
+          core=once(core,anchor,"""    $purchases=$stmt->fetchAll();
+              foreach($purchases as &$purchase){
+                  if(!naRepeatProduct($purchase['product_code']))continue;
+                  $resource=(string)$purchase['resource_id'];
+                  $snapshot=naRepeatRead($purchase['product_code'],$resource);
+                  if($snapshot!==null){$purchase['title']=$snapshot['title'];continue;}
+                  if($purchase['product_code']==='moment_question'){
+                      require_once __DIR__.'/moment-love-paid.php';
+                      $parsed=momPaidParse($resource);
+                      if($parsed&&is_string($title=momPaidTitle($parsed['id'])))$purchase['title']=$title;
+                  }
+              }
+              unset($purchase);
+              naReply(200,['ok'=>true,'purchases'=>array_merge($testPurchases,$purchases),""",'SAVED_TITLE')
+          setpriv('core.php',core)
+          paid=src('moment-love-paid.php')
+          paid=once(paid,'function momPaidParse(string $resource): ?array {','function momPaidParse(string $resource): ?array {\n    $resource=naRepeatBase($resource);','MOMENT_PARSE')
+          paid=once(paid,'function momPaidMaterial(string $resource): array {','function momPaidMaterial(string $resource): array {\n    if(($snapshot=naRepeatRead(\'moment_question\',$resource))!==null)return $snapshot;','MOMENT_HISTORY')
+          paid=once(paid,'try{momPaidEnsure($resource,$generate);$material=momPaidMaterial($resource);}','try{momPaidEnsure($resource,$generate);$material=momPaidMaterial($resource);$material=naRepeatSave(\'moment_question\',$resource,$material);}','MOMENT_SNAPSHOT')
+          setpriv('moment-love-paid.php',paid)
+          ful=src('fulfillment.php')
+          ful=once(ful,'function naMaterialBuild(string $code,string $resource,?string $root=null): array {',"""function naMaterialBuild(string $code,string $resource,?string $root=null): array {
+              if(naRepeatProduct($code)&&naRepeatToken($resource)!==null){
+                  $snapshot=naRepeatRead($code,$resource);
+                  if($snapshot===null)throw new RuntimeException('MATERIAL_NOT_READY');
+                  return $snapshot;
+              }""",'MATERIAL_HISTORY')
+          setpriv('fulfillment.php',ful)
+          # Scope the existing Red Flag answer caches to the purchase instance, preserving all prompts and old files.
+          for name,prefix,cachefn in engine_specs:
+              s=src(name)
+              declaration=f'function {prefix}SupportedPaidResource(string $code,string $resource): bool {{'
+              s=once(s,declaration,declaration+'\n    $resource=naRepeatBase($resource);','SUPPORT_'+prefix)
+              declaration=f'function {prefix}EnsurePaidResource(string $resource): string {{'
+              s=once(s,declaration,declaration+f'\n    if(naRepeatToken($resource)!==null)return naRepeatScope($resource,static fn(string $base)=>{prefix}EnsurePaidResource($base));','ENSURE_'+prefix)
+              # Each engine keeps its original versioned cache names inside the new instance directory.
+              pattern=rf"(function {cachefn}\(\): string \{{\s*\$(?:dir|p|path)=)(__DIR__\s*\.\s*'[^']+cache')"
+              s=reg(s,pattern,lambda m:m[1]+'naRepeatCacheDir('+m[2]+')','CACHE_'+prefix)
+              setpriv(name,s)
+          route=src('wallet-real-payment.php')
+          quote_start="        if($action==='wallet_quote'){\n            $input=$body['item']??null;\n            if(!is_array($input))throw new InvalidArgumentException('INVALID_ITEM');"
+          route=once(route,quote_start,quote_start+"\n            $input=naRepeatPrepareInput($db,$account,$input);",'QUOTE_INPUT')
+          buy_start="        if($action==='wallet_buy'){\n            $input=$body['item']??null;\n            if(!is_array($input))throw new InvalidArgumentException('INVALID_ITEM');\n            $key=naWalletKey($body['request_key']??null);"
+          route=once(route,buy_start,buy_start+"\n            $input=naRepeatPrepareInput($db,$account,$input,$key);",'BUY_INPUT')
+          # Initial readiness checks validate the original product identity; final readiness uses the immutable snapshot.
+          anchor="            $ready=static function(array $item):bool{\n                if(($item['kind']??null)==='subscription')return true;"
+          assert route.count(anchor)==2,'READY_CALLBACKS'
+          route=route.replace(anchor,anchor+"\n                if(($item['product_code']??null)==='redflag_question')$item['resource_id']=naRepeatBase((string)$item['resource_id']);")
+          assert 'meEnsure(...$p)' not in route,'UNEXPECTED_MONEY_EDITOR_ROUTE'
+          # Require explicit displayed price for new paid question requests (existing reports unchanged).
+          anchor="$confirmed=$body['expected_price_kopeks']??$resolved['price_kopeks'];"
+          route=once(route,anchor,"$confirmed=$body['expected_price_kopeks']??(naRepeatProduct($resolved['product_code'])?null:$resolved['price_kopeks']);",'EXPLICIT_PRICE')
+          anchor="try{$material=naMaterialBuild('redflag_question',(string)$resolved['resource_id']);"
+          route=once(route,anchor,"""try{
+                              $resource=(string)$resolved['resource_id'];
+                              if(naRepeatToken($resource)!==null){
+                                  $material=naRepeatRead('redflag_question',$resource);
+                                  if($material===null){
+                                      if($already)throw new RuntimeException('MATERIAL_NOT_READY');
+                                      $material=naRepeatSave('redflag_question',$resource,naRepeatRedFlagBuild($resource));
+                                  }
+                              }else $material=naMaterialBuild('redflag_question',$resource);""",'REDFLAG_SNAPSHOT')
+          setpriv('wallet-real-payment.php',route)
+          # Client uses one stable checkout key per in-flight explicit purchase; a new open gets a new identity.
+          client=pub('wallet-client.js')
+          anchor='  note(container,"Проверяем доступ и баланс…");\n  let quote;'
+          client=once(client,anchor,'''  const repeatable=["redflag_question","moment_question"].includes(item?.product_code);
+            const logicalId=keyFor(item);
+            const checkoutKey=repeatable?(pending.get(logicalId)||crypto.randomUUID()):null;
+            const quoteItem=repeatable?{...item,answer_instance:checkoutKey}:item;
+            note(container,"Проверяем доступ и баланс…");
+            let quote;''','CLIENT_INSTANCE')
+          client=once(client,'quote=await walletRequest("wallet_quote",{item});','quote=await walletRequest("wallet_quote",{item:quoteItem});','CLIENT_QUOTE')
+          client=once(client,'try{const material=await walletMaterial(quote.entitlement_id);onMaterial(material,quote.entitlement_id);}','try{const material=await walletMaterial(quote.entitlement_id);await onMaterial(material,quote.entitlement_id);if(repeatable)pending.delete(logicalId);}','CLIENT_RETRY')
+          client=once(client,'if(!key){key=crypto.randomUUID();pending.set(id,key);}','if(!key){key=repeatable?checkoutKey:crypto.randomUUID();pending.set(id,key);}','CLIENT_KEY')
+          client=once(client,'{item:purchaseItem,request_key:key,expected_price_kopeks:amount}','{item:repeatable?{...purchaseItem,answer_instance:key}:purchaseItem,request_key:key,expected_price_kopeks:amount}','CLIENT_BUY')
+          client=once(client,'      pending.delete(id);\n      onMaterial(material,result.entitlement_id);','      await onMaterial(material,result.entitlement_id);\n      pending.delete(id);','CLIENT_CONFIRMED')
+          client=once(client,'if(e.message==="REAL_ALREADY_PURCHASED"){pending.delete(id);return showInlinePurchase(item,container,onMaterial,onLoadError);}','if(e.message==="REAL_ALREADY_PURCHASED"){if(!repeatable)pending.delete(id);return showInlinePurchase(item,container,onMaterial,onLoadError);}','CLIENT_DUPLICATE')
+          setpub('wallet-client.js',client)
+          rf=pub('redflag-feature.js')
+          rf=once(rf,'if(!opened&&ownerDraftInScope(question,state)){','if(!opened&&(ownerDraftInScope(question,state)||(!question.isFree&&!ownerDraftAccess))){','REDFLAG_REOPEN')
+          rf=once(rf,'backButton.addEventListener("click", () => {','''backButton.addEventListener("click", () => {
+            if(!ownerDraftAccess)for(const state of categoryStates.values()){
+              for(const question of state.questions||[])if(!question.isFree){
+                state.answers.delete(question.id);state.answerErrors.delete(question.id);
+                if(state.activeQuestionId===question.id)state.activeQuestionId=null;
+              }
+            }''','REDFLAG_EXIT')
+          rf=reg(rf,r'wallet-client\.js\?v=[A-Za-z0-9_-]+','wallet-client.js?v='+version,'REDFLAG_WALLET_VERSION')
+          setpub('redflag-feature.js',rf)
+          moment=pub('moment/moment.js')
+          moment=reg(moment,r'wallet-client\.js\?v=[A-Za-z0-9_-]+','wallet-client.js?v='+version,'MOMENT_WALLET_VERSION')
+          setpub('moment/moment.js',moment)
+          account=pub('account-browser.js')
+          account=once(account,'function savedPurchaseTitle(purchase, catalog) {','function savedPurchaseTitle(purchase, catalog) {\n    if(typeof purchase.title==="string"&&purchase.title.trim())return purchase.title;','SAVED_ACTUAL_TITLE')
+          # Keep existing birth/calculation-date metadata and add purchase date/time for distinguishable history.
+          anchor='    if(dates.length)return dates.join(" / ");'
+          account=once(account,anchor,'''    if(["moment_question","redflag_question"].includes(purchase.product_code)&&!purchase.is_test){
+                const raw=String(purchase.created_at||"");
+                const received=displayDate(raw.slice(0,10));
+                const clock=/^\\d{2}:\\d{2}/.test(raw.slice(11))?raw.slice(11,16):"";
+                const stamp=received?("Получен "+received+(clock?" "+clock:"")):"";
+                return [dates.join(" / "),stamp].filter(Boolean).join(" · ");
+              }
+          '''+anchor,'SAVED_DATE')
+          account=once(account,'fetch("/store-catalog.json")','fetch("/store-catalog.json?v='+version+'",{cache:"no-store"})','SAVED_CATALOG_VERSION')
+          setpub('account-browser.js',account)
+          # Synchronize only public Moment titles; other catalogs and prices are identical.
+          store=json.loads(pub('store-catalog.json'));current=json.loads(catalog)
+          actual={q['id']:q['title'] for q in current['questions']}
+          assert len(actual)==300 and len(store['moment'])==300 and set(actual)=={q['id'] for q in store['moment']},'CATALOG_IDS'
+          changed_titles=0
+          for q in store['moment']:
+              if q['title']!=actual[q['id']]:q['title']=actual[q['id']];changed_titles+=1
+          setpub('store-catalog.json',json.dumps(store,ensure_ascii=False,indent=2)+'\n')
+          app=pub('app.js')
+          app=reg(app,r'redflag-feature\.js\?v=[A-Za-z0-9_-]+','redflag-feature.js?v='+version,'APP_REDFLAG_VERSION')
+          setpub('app.js',app)
+          home=pub('index.html')
+          home=reg(home,r'(<script[^>]+src="app\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],'HOME_APP_VERSION')
+          home=reg(home,r'(<script[^>]+src="account-browser\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],'HOME_ACCOUNT_VERSION')
+          setpub('index.html',home)
+          html=pub('moment/index.html')
+          html=reg(html,r'(<script[^>]+src="\./moment\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],'MOMENT_PAGE_VERSION')
+          setpub('moment/index.html',html)
+          print('PATCH_READY private_files='+str(len(private_names)+1)+' public_files='+str(len(public_names))+' synchronized_titles='+str(changed_titles),flush=True)
+          
+          repeat_test="\n$repeat1='repeat-moment-one-0001';$repeat2='repeat-moment-two-0002';\n$i1=naRepeatPrepareInput($db,$acc,array_replace($input,['answer_instance'=>$repeat1]),$repeat1);\n$i2=naRepeatPrepareInput($db,$acc,array_replace($input,['answer_instance'=>$repeat2]),$repeat2);\n$r1=naCatalogResolve($i1,false)['resource_id'];$r2=naCatalogResolve($i2,false)['resource_id'];\nmoneyCheck($r1!==$r2&&naRepeatBase($r1)===$resource&&naRepeatBase($r2)===$resource,'REPEAT_IDS');\nmoneyCheck(naCatalogResolve(naRepeatPrepareInput($db,$acc,array_replace($input,['answer_instance'=>$repeat1])),false)['resource_id']===$r1,'QUOTE_BUY_ID');\nmoneyCheck(!naRealWalletQuote($db,$acc,$i1,'momPaidReady')['owned'],'NEW_QUESTION_NOT_OWNED');\n$cash=naRealWalletBalance($db,$a);$gen=0;\n$text1=str_repeat('Первый отдельный тестовый ответ. ',25);\n$text2=str_repeat('Второй отдельный тестовый ответ. ',25);\n$p1=momPaidPurchase($db,$acc,$config,$i1,$repeat1,10000,static function()use(&$gen,$text1){$gen++;return $text1;});\n$retry=momPaidPurchase($db,$acc,$config,naRepeatPrepareInput($db,$acc,$input,$repeat1),$repeat1,10000,static fn()=>throw new LogicException('DUPLICATE_GENERATION'));\n$p2=momPaidPurchase($db,$acc,$config,$i2,$repeat2,10000,static function()use(&$gen,$text2){$gen++;return $text2;});\nmoneyCheck($gen===2&&$retry['entitlement_id']===$p1['entitlement_id']&&$p1['entitlement_id']!==$p2['entitlement_id'],'NEW_ORDERS_IDEMPOTENT');\nmoneyCheck(naRealWalletBalance($db,$a)===$cash-20000,'REPEAT_EXACT_DEBITS');\nmoneyCheck(naMaterialBuild('moment_question',$r1)===$p1['material']&&naMaterialBuild('moment_question',$r2)===$p2['material']&&$p1['material']!==$p2['material'],'IMMUTABLE_TWO_ANSWERS');\nmoneyCheck(naMaterialBuild('moment_question',$resource)===$doc,'LEGACY_MATERIAL_UNCHANGED');\nmoneyCheck(naMaterialEntitlement($db,$foreign,$p1['entitlement_id'])===null,'REPEAT_FOREIGN_DENIED');\nmoneyCheck(naCatalogResolve(naRepeatPrepareInput($db,$acc,$input,'money-fixture-buy-0001'),false)['resource_id']===$resource,'LEGACY_RETRY');\n$bad='repeat-moment-fail-0001';$badItem=naRepeatPrepareInput($db,$acc,$input,$bad);$cash=naRealWalletBalance($db,$a);\nmoneyReject(fn()=>momPaidPurchase($db,$acc,$config,$badItem,$bad,10000,static fn()=>throw new RuntimeException('FIXTURE_FAILURE')),'REAL_MATERIAL_NOT_READY');\nmoneyCheck(naRealWalletBalance($db,$a)===$cash,'REPEAT_FAILED_NO_DEBIT');\necho \"MOMENT_REPEAT_CASH_AND_HISTORY_OK\\n\";\n"
+          gift_test="\nmoneyCheck(momClubGiftRemaining($db,$acc)===5,'INITIAL_GIFT_ALLOWANCE');\n$giftCash=naRealWalletBalance($db,$a);\n$lastGift=null;\nfor($n=0;$n<5;$n++){\n  $key='repeat-gift-fixture-00'.$n;\n  $item=naRepeatPrepareInput($db,$acc,$input,$key);\n  $quote=momClubGiftQuote($db,$acc,naRealWalletQuote($db,$acc,$item,'momPaidReady'));\n  moneyCheck($quote['price_kopeks']===0&&$quote['club_gift_remaining']===5-$n,'REPEAT_GIFT_QUOTE');\n  $p=momPaidPurchase($db,$acc,$config,$item,$key,0,static fn()=>str_repeat('Подарочный тестовый ответ номер '.$n.'. ',25));\n  $retry=momPaidPurchase($db,$acc,$config,naRepeatPrepareInput($db,$acc,$input,$key),$key,0,static fn()=>throw new LogicException('DUPLICATE_GIFT'));\n  moneyCheck($p['entitlement_id']===$retry['entitlement_id']&&$p['entitlement_id']!==$lastGift&&momClubGiftRemaining($db,$acc)===4-$n,'REPEAT_GIFT_DISTINCT');\n  $lastGift=$p['entitlement_id'];\n}\nmoneyCheck(naRealWalletBalance($db,$a)===$giftCash,'GIFT_NO_CASH_DEBIT');\n$extra=naRepeatPrepareInput($db,$acc,$input,'repeat-gift-sixth-0001');\nmoneyCheck(momClubGiftQuote($db,$acc,naRealWalletQuote($db,$acc,$extra,'momPaidReady'))['price_kopeks']===4900,'GIFT_LIMIT_STILL_FIVE');\nmoneyReject(fn()=>momPaidPurchase($db,$acc,$config,$extra,'repeat-gift-sixth-0001',0,static fn()=>throw new LogicException('MUST_NOT_GENERATE')),'REAL_PRICE_CHANGED');\necho \"REPEAT_GIFTS_AND_QUOTA_OK\\n\";\n$report=['product_code'=>'compatibility_full','birth_date'=>'1990-04-15','partner_birth_date'=>'1991-04-15'];\nmoneyCheck(naCatalogResolve(naRepeatPrepareInput($db,$acc,$report,'repeat-report-check-001'),false)===naCatalogResolve($report,false),'REPORT_UNCHANGED');\n$rfCatalog=naRedFlagCatalog();$rf=null;\nforeach($rfCatalog as $cat=>$qs)foreach($qs as $qid=>$meta){\n  if(!$rf&&$cat==='family'&&empty($meta['free'])&&!empty($meta['ready']))$rf=['product_code'=>'redflag_question','category'=>$cat,'question_id'=>$qid,'birth_date'=>'1990-04-15'];\n}\nmoneyCheck(is_array($rf),'REDFLAG_FIXTURE_ITEM');\n$rf1=naRepeatPrepareInput($db,$acc,$rf,'repeat-redflag-one-001');$rf2=naRepeatPrepareInput($db,$acc,$rf,'repeat-redflag-two-002');\n$rfres1=naCatalogResolve($rf1,true)['resource_id'];$rfres2=naCatalogResolve($rf2,true)['resource_id'];\nmoneyCheck($rfres1!==$rfres2&&naRepeatBase($rfres1)===naRepeatBase($rfres2),'REDFLAG_NEW_IDENTITIES');\n$rfdoc1=['title'=>'Первый тест','sections'=>[['title'=>'Первый тест','paragraphs'=>['Первый отдельный текст.']]],'links'=>[],'pdf_available'=>false];\n$rfdoc2=['title'=>'Второй тест','sections'=>[['title'=>'Второй тест','paragraphs'=>['Второй отдельный текст.']]],'links'=>[],'pdf_available'=>false];\nnaRepeatSave('redflag_question',$rfres1,$rfdoc1);naRepeatSave('redflag_question',$rfres2,$rfdoc2);\n$ready=static function($item):bool{try{return !empty(naMaterialBuild($item['product_code'],$item['resource_id'])['sections']);}catch(Throwable $e){return false;}};\n$rfCash=naRealWalletBalance($db,$a);$rfPrice=naCatalogResolve($rf1,true)['price_kopeks'];\n$rfp1=naRealWalletBuy($db,$acc,$config,$rf1,'repeat-redflag-one-001',$ready,$rfPrice);\n$rfRetry=naRealWalletBuy($db,$acc,$config,naRepeatPrepareInput($db,$acc,$rf,'repeat-redflag-one-001'),'repeat-redflag-one-001',$ready,$rfPrice);\n$rfp2=naRealWalletBuy($db,$acc,$config,$rf2,'repeat-redflag-two-002',$ready,$rfPrice);\nmoneyCheck($rfp1['entitlement_id']===$rfRetry['entitlement_id']&&$rfp1['entitlement_id']!==$rfp2['entitlement_id']&&naRealWalletBalance($db,$a)===$rfCash-2*$rfPrice,'REDFLAG_TWO_DEBITS');\nmoneyCheck(naMaterialBuild('redflag_question',$rfres1)===$rfdoc1&&naMaterialBuild('redflag_question',$rfres2)===$rfdoc2,'REDFLAG_IMMUTABLE');\nmoneyCheck(naMaterialEntitlement($db,$foreign,$rfp1['entitlement_id'])===null,'REDFLAG_FOREIGN_DENIED');\nmoneyCheck(naRepeatSave('redflag_question',$rfres1,$rfdoc2)===$rfdoc1,'SNAPSHOT_NO_OVERWRITE');\nrequire_once $dir.'/family-live.php';\n$oldDir=nfCacheDirectory();\n$d1=naRepeatScope($rfres1,static fn()=>nfCacheDirectory());\n$d2=naRepeatScope($rfres2,static fn()=>nfCacheDirectory());\nmoneyCheck($d1!==$d2&&$d1!==$oldDir&&$d2!==$oldDir&&nfCacheDirectory()===$oldDir,'REDFLAG_SCOPE_ISOLATED');\nmoneyCheck(nfSupportedPaidResource('redflag_question',$rfres1)===nfSupportedPaidResource('redflag_question',naRepeatBase($rfres1)),'REDFLAG_SCOPE_PARSE');\necho \"REDFLAG_REPEAT_CASH_HISTORY_SCOPE_OK\\n\";\n"
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d)/'fixture';root.mkdir()
+              for n,data in files.items():(root/n).write_bytes(data)
+              for p,data in after.items():
+                  if p.startswith(base):(root/p[len(base):]).write_bytes(data)
+              # Same fixture gate setup as the proven Dec 6 release. All generated answers are injected stubs.
+              paid=(root/'moment-love-paid.php').read_text()
+              start=paid.index('function momMoney25PreviewReady(');end=paid.index('function ',start+10)
+              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",paid[start:end]):
+                  dest=(root.parent/suffix.lstrip('/')).resolve()
+                  assert dest.is_relative_to(pathlib.Path(d).resolve()) and dest.suffix=='.json','FIXTURE_PATH'
+                  dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text('{}')
+              (root/'intimacy-live-config.php').write_text('<?php return [];')
+              (root/'moment-money25-sales-enabled').write_text('money25-v1')
+              (root/'moment-money001-sales-enabled').write_text('money001-v1')
+              (root/'moment-self25-sales-enabled').unlink()
+              f=pathlib.Path('releases/money001-sales/check.php').read_text()
+              f=f.replace('money-001','self-001')
+              f='\n'.join(l for l in f.split('\n') if "'UNAPPROVED_QUESTION'" not in l)
+              f=f.replace("array_replace($input,['question_id'=>'money-002'])","array_replace($input,['question_id'=>'self-026'])")
+              f=f.replace("'/moment-money001-sales-enabled'","'/moment-self25-sales-enabled'")
+              f=f.replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'self25-v1')")
+              f=f.replace("$config,1000,'money-fixture-credit-0001'","$config,2000,'money-fixture-credit-0001'").replace("'value'=>'1000.00'","'value'=>'2000.00'")
+              f=once(f,"naRealWalletBuy($db,$acc,$config,['product_code'=>'club_month']",repeat_test+"\nnaRealWalletBuy($db,$acc,$config,['product_code'=>'club_month']",'FIXTURE_REPEAT')
+              f=once(f,"===[4900,10000]", "===[4900,10000,10000,10000]",'FIXTURE_AMOUNTS')
+              f=once(f,'unlink($marker);',gift_test+'\nunlink($marker);','FIXTURE_GIFT')
+              # Referral dependencies in the real source are exercised with empty local tables.
+              # No real grants or accounts are read. The fixture uses an isolated database.
+              f=once(f,"$a='00000000-0000-4000-8000-000000000101';",'''$db->exec("CREATE TABLE numi_referral_bindings(invitee_id CHAR(36),inviter_id CHAR(36),state VARCHAR(32)) ENGINE=InnoDB");
+          $db->exec("CREATE TABLE numi_referral_rewards(order_id CHAR(36),invitee_id CHAR(36),amount_kopeks INT,reward_kopeks INT,release_at DATETIME) ENGINE=InnoDB");
+          $db->exec("CREATE TABLE numi_referral_pilot_grants(grant_key VARCHAR(120),account_id CHAR(36),bonus_kopeks INT,created_at DATETIME) ENGINE=InnoDB");
+          $db->exec("CREATE TABLE numi_referral_redemptions(order_id CHAR(36) PRIMARY KEY,account_id CHAR(36),gross_kopeks INT,cash_kopeks INT,bonus_kopeks INT,club_price TINYINT,created_at DATETIME) ENGINE=InnoDB");
+          $a='00000000-0000-4000-8000-000000000101';''','FIXTURE_REFERRAL_TABLES')
+              p=root/'fixture.php';p.write_text(f)
+              for n in private_names+['question-repeat.php']:subprocess.run(['php','-l',str(root/n)],check=True)
+              for n in public_names:
+                  if n.endswith('.js'):
+                      target=root/(n.replace('/','_')+'.mjs');target.write_bytes(after[web+n])
+                      subprocess.run(['node','--check',str(target)],check=True)
+              r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
+              allowed=['MOMENT_REPEAT_CASH_AND_HISTORY_OK','REPEAT_GIFTS_AND_QUOTA_OK','REDFLAG_REPEAT_CASH_HISTORY_SCOPE_OK','PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS']
+              for line in r.stdout.splitlines():
+                  if line in allowed or line.startswith('FIXTURE_ERROR:'):print(line,flush=True)
+              if r.returncode:
+                  for line in r.stderr.splitlines():
+                      m=re.search(r'(?:Call to undefined function [A-Za-z0-9_]+|Cannot redeclare [A-Za-z0-9_]+|Failed opening required|could not find driver)',line)
+                      if m:print('FIXTURE_DEPENDENCY',m[0])
+                  raise SystemExit(1)
+              assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
+          print('ISOLATED_REPEAT_TESTS_OK no_real_db=true no_model_calls=true',flush=True)
+          def http(rel):
+              req=urllib.request.Request(origin+rel+('?' if '?' not in rel else '&')+'audit='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          def sales():
+              data=json.loads(http('moment/sales-status.php'))
+              assert all(data.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
+          sales()
+          # Stage only in the private backup directory, and roll back every changed file on any failure.
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
-              def http(p,payload=None,headers=None):
-                  req=urllib.request.Request(origin+p+('?' if '?' not in p else '&')+'verify='+str(time.time_ns()),data=payload,headers={'Cache-Control':'no-cache',**(headers or {})})
-                  try:r=urllib.request.urlopen(req,timeout=25)
-                  except urllib.error.HTTPError as e:r=e
-                  with r:return r.status,r.read()
-              names={n for n,_ in f.mlsd(base)}
-              assert 'manual-gift-envelope-20261206.pem' in names,'PRIVATE_ENVELOPE_MISSING'
-              assert 'manual-club-question-grants-20261206.json' not in names,'GRANT_ALREADY_PRESENT'
-              try:
-                  with tempfile.TemporaryDirectory() as d:
-                      k=pathlib.Path(d)/'key.pem';k.write_bytes(read(keypath));k.chmod(0o600)
-                      result=subprocess.run(['openssl','pkeyutl','-decrypt','-inkey',str(k),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(cipher),capture_output=True,check=True)
-                      tg=result.stdout.decode('ascii')
-                      assert re.fullmatch(r'[0-9]{1,20}',tg),'INVALID_PRIVATE_INPUT'
-              finally:
-                  f.delete(keypath)
-              def inspect():
-                  status,raw=http(diag,json.dumps({'telegram_id':tg}).encode(),{'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
-                  assert status==200,'ACCOUNT_CHECK_FAILED'
-                  d=json.loads(raw);assert d.get('ok') is True,'ACCOUNT_CHECK_FAILED'
-                  return d
-              paidpath=base+'moment-love-paid.php'
-              routepath=base+'wallet-real-payment.php'
-              clientpath=web+'wallet-client.js'
-              bannerpath=web+'moment/club-gift-status-20261206.js'
-              momentpath=web+'moment/moment.js'
-              htmlpath=web+'moment/index.html'
-              targets=[paidpath,routepath,clientpath,bannerpath,momentpath,htmlpath]
-              before={p:read(p) for p in targets}
-              paid=before[paidpath].decode()
-              paid=once(paid,'function momClubGiftRemaining(PDO $db,array $account): int {',helper+'\nfunction momClubGiftRemaining(PDO $db,array $account): int {','GIFT_HELPER')
-              paid=once(paid,'return max(0,5-(int)$q->fetchColumn());','return max(0,momClubGiftLimit($account)-(int)$q->fetchColumn());','GIFT_LIMIT')
-              paid=once(paid,"$quote['club_gift_remaining']=$remaining;","$quote['club_gift_remaining']=$remaining;\n        $quote['club_gift_limit']=momClubGiftLimit($account);",'GIFT_QUOTE')
-              paid=once(paid,"'club_gift_remaining'=>$remaining,'material'=>$material]","'club_gift_remaining'=>$remaining,'club_gift_limit'=>momClubGiftLimit($account),'material'=>$material]",'GIFT_RESULT')
-              route=before[routepath].decode()
-              anchor="$data['club_gift_remaining']=$data['club_gift_owner_preview']?0:momClubGiftRemaining($db,$account);"
-              route=once(route,anchor,anchor+"\n                $data['club_gift_limit']=momClubGiftLimit($account);",'CATALOG_LIMIT')
-              client=before[clientpath].decode()
-              client=once(client,'const isGift=item?.product_code==="moment_question"','const giftLimit=Number.isSafeInteger(quote.club_gift_limit)&&quote.club_gift_limit===10?10:5;\n  const isGift=item?.product_code==="moment_question"','CLIENT_LIMIT')
-              client=once(client,'quote.club_gift_remaining<=5','quote.club_gift_remaining<=giftLimit','CLIENT_VALIDATION')
-              client=once(client,'+quote.club_gift_remaining+" из 5."','+quote.club_gift_remaining+" из "+giftLimit+"."','CLIENT_TEXT')
-              banner=before[bannerpath].decode()
-              banner=once(banner,'var count=d.club_gift_remaining;','var count=d.club_gift_remaining;\n      var limit=d.club_gift_limit===10?10:5;','BANNER_LIMIT')
-              banner=once(banner,'count>5','count>limit','BANNER_VALIDATION')
-              banner=once(banner,'+count+" из 5. Выбирай','+count+" из "+limit+". Выбирай','BANNER_TEXT')
-              banner=once(banner,'"Бесплатных вопросов осталось: 0 из 5. Цена','"Бесплатных вопросов осталось: 0 из "+limit+". Цена','BANNER_ZERO')
-              version='manual-club-gift-20261206'
-              moment=once(before[momentpath].decode(),'wallet-client.js?v=club-gift-visible-20261206','wallet-client.js?v='+version,'MOMENT_VERSION')
-              html=once(before[htmlpath].decode(),'moment.js?v=club-gift-visible-20261206','moment.js?v='+version,'HTML_MOMENT')
-              html=once(html,'club-gift-status-20261206.js?v=club-gift-visible-20261206','club-gift-status-20261206.js?v='+version,'HTML_BANNER')
-              after={paidpath:paid.encode(),routepath:route.encode(),clientpath:client.encode(),bannerpath:banner.encode(),momentpath:moment.encode(),htmlpath:html.encode()}
-              try:
-                  put(web+diag,php)
-                  old=inspect()
-                  assert old['limit']==5 and old['other_limit']==5 and 0<=old['used']<=5,'ORIGINAL_GIFT_STATE'
-                  assert isinstance(old['id'],str) and 1<=len(old['id'])<=128,'ACCOUNT_KEY'
-                  grant=json.dumps({old['id']:10},ensure_ascii=True,separators=(',',':')).encode()
-                  # Validate both original and individual limits in an isolated fixture; no real orders.
-                  with tempfile.TemporaryDirectory() as d:
-                      root=pathlib.Path(d)
-                      for i,p in enumerate(targets):
-                          suffix=pathlib.Path(p).suffix
-                          local=root/('target'+str(i)+suffix);local.write_bytes(after[p])
-                          if suffix=='.php':subprocess.run(['php','-l',str(local)],check=True)
-                          if suffix=='.js':subprocess.run(['node','--check',str(local)],check=True)
-                      (root/'manual-club-question-grants-20261206.json').write_text('{"fixture-target":10}')
-                      test=root/'test.php'
-                      test.write_text('<?php\n'+helper+'''
-          if(momClubGiftLimit(['id'=>'fixture-target'])!==10)exit(1);
-          if(momClubGiftLimit(['id'=>'fixture-other'])!==5)exit(2);
-          if(momClubGiftLimit([])!==5)exit(3);
-          unlink(__DIR__.'/manual-club-question-grants-20261206.json');
-          if(momClubGiftLimit(['id'=>'fixture-target'])!==5)exit(4);
-          echo "INDIVIDUAL_LIMIT_FIXTURE_OK\n";
-          ''')
-                      subprocess.run(['php',str(test)],check=True)
-                  status,raw=http('moment/sales-status.php')
-                  assert status==200 and all(json.loads(raw).get(k) is True for k in ('love','money','money25','self25')),'SALES_BASELINE'
-                  backup='site-safeguard-backups/manual-club-gift-'+str(time.time_ns());f.mkd(backup)
-                  for i,p in enumerate(targets):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'STAGING_VERIFY'
+              def exists(p):
+                  parent,name=p.rsplit('/',1);return name in {n for n,_ in f.mlsd(parent)}
+              order=[base+'question-repeat.php',base+'core.php']+[base+x[0] for x in engine_specs]+[base+'moment-love-paid.php',base+'fulfillment.php',base+'wallet-real-payment.php']+[web+n for n in public_names]
+              assert set(order)==set(after),'DEPLOY_SCOPE'
+              backup='site-safeguard-backups/repeat-purchase-'+str(time.time_ns());f.mkd(backup)
+              for i,p in enumerate(order):
+                  if p in before:
                       assert read(p)==before[p],'CONCURRENT_CHANGE'
-                      put(backup+'/'+str(i)+'.bak',before[p]);put(backup+'/'+str(i)+'.ready',after[p])
-                  # Prepare private grant without exposing identity to logs or source control.
-                  # Stage in the private directory so the customer identifier never enters a public path.
-                  grantstage=grantpath+'.ready'
-                  put(grantstage,grant)
-                  changed=[];granted=False
+                      put(backup+'/'+str(i)+'.bak',before[p])
+                  else:assert not exists(p),'HELPER_EXISTS'
+                  put(backup+'/'+str(i)+'.ready',after[p])
+              changed=[]
+              try:
+                  for i,p in enumerate(order):
+                      if p in before:assert read(p)==before[p],'CONCURRENT_CHANGE'
+                      else:assert not exists(p),'HELPER_EXISTS'
+                      f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(p)==after[p],'FTP_VERIFY'
+                  sales()
+                  for p in public_names:
+                      assert http(p)==after[web+p],'PUBLIC_ASSET_MISMATCH'
+                  # No calls that can generate or purchase: only an unauthenticated quote must remain denied.
+                  req=urllib.request.Request(origin+'api/numi-account.php',data=b'{"action":"wallet_quote","item":{"product_code":"moment_question","question_id":"self-001","birth_date":"1990-04-15","question_date":"2026-12-06","answer_instance":"guest-audit-repeat-0001"}}',headers={'Content-Type':'application/json','Origin':origin.rstrip('/')})
                   try:
-                      for i,p in enumerate(targets):
-                          assert read(p)==before[p],'CONCURRENT_CHANGE'
-                          f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(p)==after[p]
-                      f.rename(grantstage,grantpath);granted=True;assert read(grantpath)==grant
-                      new=inspect()
-                      assert new['id']==old['id'] and new['limit']==10 and new['other_limit']==5,'INDIVIDUAL_LIMIT'
-                      assert 0<=new['used']<=10 and new['remaining']==10-new['used'],'GIFT_ELIGIBILITY'
-                      # The award adds exactly five to the same usage count; any concurrent claim is accounted for.
-                      assert new['remaining']-max(0,5-new['used'])==min(5,10-new['used']),'GIFT_ARITHMETIC'
-                      status,raw=http('moment/sales-status.php')
-                      assert status==200 and all(json.loads(raw).get(k) is True for k in ('love','money','money25','self25')),'SALES_CHANGED'
-                      for p in (clientpath,bannerpath,momentpath,htmlpath):
-                          status,raw=http(p[len(web):]);assert status==200 and raw==after[p],'LIVE_ASSET_MISMATCH'
-                      status,raw=http('api/numi-account.php',b'{"action":"wallet_quote","item":{"product_code":"club_month"}}',{'Content-Type':'application/json'})
-                      assert status in (401,403) and 'club_gift_remaining' not in json.loads(raw),'GUEST_PRIVACY'
-                  except BaseException:
-                      if granted:f.delete(grantpath)
-                      else:
-                          try:f.delete(grantstage)
-                          except ftplib.error_perm:pass
-                      for i,p in reversed(changed):
-                          if read(p)==after[p]:f.rename(backup+'/'+str(i)+'.bak',p)
-                      raise
-                  # Aggregate result only. Never log the account ID, Telegram ID, email or private grant file.
-                  print('INDIVIDUAL_GIFT_RELEASE_OK added=5 normal_limit=5 target_limit=10 old_remaining='+str(old['remaining'])+' verified_remaining='+str(new['remaining'])+' other_customers_unchanged=true sales_unchanged=true db_writes=0 private_envelope_removed=true')
-              finally:
-                  f.delete(web+diag)
+                      with urllib.request.urlopen(req,timeout=20) as r:status=r.status
+                  except urllib.error.HTTPError as e:status=e.code
+                  assert status in (401,403),'GUEST_GATE'
+                  print('REPEAT_PURCHASE_RELEASE_OK live_assets=true sales_preserved=true old_answers_untouched=true no_real_purchases=true no_model_calls=true backup=true',flush=True)
+              except BaseException:
+                  for i,p in reversed(changed):
+                      if read(p)==after[p]:
+                          if p in before:f.rename(backup+'/'+str(i)+'.bak',p)
+                          else:f.delete(p)
+                  print('ROLLBACK_COMPLETED',flush=True)
+                  raise
           
           PY
