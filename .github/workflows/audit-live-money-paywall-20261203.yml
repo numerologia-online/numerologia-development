@@ -44,14 +44,17 @@ jobs:
               j=json.JSONDecoder().raw_decode(catalog[start:].lstrip())[0]
               for cat,id,engine,endpoint,cache in specs:
                   q=j[cat][0];assert q['id']==id,'CATALOG_MISMATCH'
-                  s=read(base+engine).decode()
-                  ep=read(root+'api/'+endpoint).decode()
+                  try:s=read(base+engine).decode()
+                  except ftplib.error_perm:s=''
+                  try:ep=read(root+'api/'+endpoint).decode()
+                  except ftplib.error_perm:ep=''
+                  print('FREE_FILES',cat,'engine='+str(bool(s)),'endpoint='+str(bool(ep)),flush=True)
                   # The screenshot's date is only used to inspect cache existence, never in an API call.
                   # Do not log filenames or any actual answer.
                   paths=ls(base+cache)
                   if cat=='money':
                       dirs=re.findall(r"__DIR__\s*\.\s*'/(money[^']+cache[^']*)'",s)
-                      if dirs:paths=ls(base+dirs[0])
+                      if dirs:cache=dirs[0];paths=ls(base+cache)
                   candidates=[n for n,_ in paths if n.endswith('.json') and id in n and ('19870715' in n or '15-7' in n)]
                   exact=[]
                   for n in candidates[:12]:
@@ -60,7 +63,7 @@ jobs:
                           if isinstance(a,str):exact.append({'length':len(a),'paragraphs':len([p for p in re.split(r'\n\s*\n',a) if p.strip()])})
                       except Exception:pass
                   print('FREE_CHECK',json.dumps({'category':cat,'id':id,'handler_present':endpoint in js,'cache_dir_exists':bool(paths),'cached_entries':sum(n.endswith('.json') and id in n for n,_ in paths),'target_cache_candidates':len(candidates),'target_cache_shape':exact,'static_fallback':bool(q.get('variants') or q.get('textFile')),'owner_preview_guard':'OWNER_PREVIEW_REQUIRED' in ep,'daily_limit_in_engine':'FREE_DAILY_LIMIT' in s,'requires_repeat_helper':'naRepeatCacheDir' in s,'repeat_helper_present':'question-repeat.php' in listing}),flush=True)
-                  status,error,ok=http('api/'+endpoint,{'category':cat,'question_id':id,'birth_date':'not-a-date'})
+                  status,error,ok=http('api/'+endpoint,{'category':cat,'question_id':id,'birth_date':'not-a-date'}) if ep else (404,'ENDPOINT_MISSING',False)
                   print('FREE_INVALID_PROBE',cat,status,error,flush=True)
               print('OWNER_GUEST_PROBE',http('redflag-ai-lab/style-test-api.php'),flush=True)
               # Only emit aggregate error codes from accessible recent PHP error logs; never raw log lines.
