@@ -1,4 +1,4 @@
-name: Correct paragraph handling for intimacy responses
+name: Preserve semantic boundary of follow-up paragraph
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Validate existing response formatter and publish one engine
+      - name: Test separation of main response and follow-up
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -32,16 +32,20 @@ jobs:
               before={n:read(base+n) for n in names}
               assert 'function niValidateFreeText(' in before[names[0]].decode(),'HELPER_MISSING'
               t=before[names[1]].decode()
-              old="$question['id']==='fire'?'niValidateFreeText':null"
-              assert t.count(old)==1,'GENERATOR_ANCHOR'
-              new={names[0]:before[names[0]],names[1]:t.replace(old,"'niValidateFreeText'",1).encode()}
+              HELPER="function ipNormalizeParagraphs(string $text,string $finish,array $offered): string {\n    $parts=preg_split('/\\n\\s*\\n/u',trim(str_replace([\"\\r\\n\",\"\\r\"],\"\\n\",$text)),-1,PREG_SPLIT_NO_EMPTY);\n    $parts=array_values(array_filter(array_map('trim',$parts?:[]),static fn($p)=>$p!==''));\n    $norm=static fn(string $v):string=>trim(preg_replace('/[^\\p{L}\\p{N}]+/u',' ',mb_strtolower(str_replace('ё','е',$v),'UTF-8')));\n    $titleOnly=false;\n    if(count($parts)>=2)foreach($offered as $q){\n        if($norm(end($parts))===$norm($q['вопрос'])){$titleOnly=true;break;}\n    }\n    if($titleOnly&&count($parts)>=3){\n        $title=array_pop($parts);\n        $bridge=array_pop($parts);\n        return niValidateFreeText(implode(' ',$parts).\"\\n\\n\".$bridge.' '.$title,$finish);\n    }\n    if($titleOnly&&count($parts)===2){\n        $sentences=preg_split('/(?<=[.!?])\\s+/u',$parts[0],-1,PREG_SPLIT_NO_EMPTY)?:[];\n        $best=null;$score=PHP_INT_MAX;\n        for($i=1;$i<count($sentences);$i++){\n            $main=implode(' ',array_slice($sentences,0,$i));\n            $bridge=implode(' ',array_slice($sentences,$i));\n            $len=mb_strlen($bridge,'UTF-8');\n            if(mb_strlen($main,'UTF-8')<250||$len<70||$len>550)continue;\n            $cost=abs($len-260);\n            if(preg_match('/^(?:кстати|слушай|а вот|а теперь|мне интересно|мне стало|раз уж|при таком раскладе|теперь интересно)\\b/iu',$bridge))$cost-=300;\n            if($cost<$score){$score=$cost;$best=[$main,$bridge];}\n        }\n        if($best!==null)return niValidateFreeText($best[0].\"\\n\\n\".$best[1].' '.$parts[1],$finish);\n    }\n    return niValidateFreeText($text,$finish);\n}\n\n"
+              old="$text=niCloudCall($messages,2800,'google/gemini-3-flash-preview','niValidateFreeText');"
+              replacement="$text=niCloudCall($messages,2800,'google/gemini-3-flash-preview',static fn(string $raw,string $finish): string=>ipNormalizeParagraphs($raw,$finish,$payload['вопросы_для_подводки']));"
+              assert t.count(old)==1 and 'function ipNormalizeParagraphs(' not in t,'GENERATOR_ANCHOR'
+              assert t.count('function ipGenerateText(')==1,'FORMAT_ANCHOR'
+              t=t.replace('function ipGenerateText(',HELPER+'function ipGenerateText(',1).replace(old,replacement,1)
+              new={names[0]:before[names[0]],names[1]:t.encode()}
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)
                   for n,b in new.items():
                       (p/n).write_bytes(b);subprocess.run(['php','-l',str(p/n)],check=True)
                   fixture=p/'test.php'
                   fixture.write_text(r'''<?php
-          require __DIR__.'/intimacy-live.php';
+          require __DIR__.'/intimacy-practical-engine.php';
           function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
           $a=str_repeat('Это контрольная фраза для проверки формата ответа. ',15);
           $b=str_repeat('Вторая контрольная фраза проверяет сохранность текста. ',5);
@@ -54,17 +58,28 @@ jobs:
           }
           try{niValidateFreeText($a,'length');throw new LogicException('TRUNCATED_ACCEPTED');}
           catch(RuntimeException $e){ck($e->getMessage()==='PROVIDER_OUTPUT_LIMIT');}
-          echo "FREE_FORMAT_FIXTURE_OK\n";
+          $title='Следующий вопрос о поступках?';
+          $offered=[['раздел'=>'Другой раздел','вопрос'=>$title]];
+          $bridge='Кстати, '.trim($b);
+          $x=ipNormalizeParagraphs(trim($a)."\n\n".$bridge."\n\n".$title,'stop',$offered);
+          ck(explode("\n\n",$x)[0]===trim($a));
+          ck(explode("\n\n",$x)[1]===$bridge.' '.$title);
+          ck(ipNormalizeParagraphs($x,'stop',$offered)===$x);
+          $z=ipNormalizeParagraphs(trim($a).' '.$bridge."\n\n".$title,'stop',$offered);
+          ck(count(explode("\n\n",$z))===2);
+          ck(str_contains(explode("\n\n",$z)[1],'Кстати,'));
+          ck($norm($z)===$norm(trim($a).' '.$bridge.' '.$title));
+          echo "SEMANTIC_PARAGRAPH_FIXTURE_OK\n";
           ''')
                   subprocess.run(['php',str(fixture)],check=True)
-              backup='site-safeguard-backups/intimacy-response-format-'+str(time.time_ns());f.mkd(backup)
+              backup='site-safeguard-backups/intimacy-followup-format-'+str(time.time_ns());f.mkd(backup)
               for n in names:put(backup+'/'+n+'.bak',before[n])
               assert all(read(base+n)==before[n] for n in names)
               changed=[]
               try:
                   for n in names[1:]:
                       changed.append(n);put(base+n,new[n])
-                  print('INTIMACY_FORMAT_RELEASE_OK one_engine_changed=true content_preserved=true provider_checks_preserved=true model_calls=0',flush=True)
+                  print('FOLLOWUP_PARAGRAPH_RELEASE_OK one_engine_changed=true content_preserved=true provider_checks_preserved=true model_calls=0',flush=True)
               except BaseException:
                   for n in reversed(changed):put(base+n,before[n])
                   raise
