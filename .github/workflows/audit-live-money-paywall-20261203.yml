@@ -1,163 +1,52 @@
-name: Focused mobile date input verification
+name: Inspect repeat purchase dependencies without changing sales
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/audit-live-money-paywall-20261203.yml']
 permissions:
   contents: read
-concurrency:
-  group: numi-live-guest-audit
-  cancel-in-progress: false
 jobs:
-  verify:
+  inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 4
     steps:
-      - name: Install browser testing dependencies (no credentials)
+      - name: Read-only structural inspection of purchase routes
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          npm install --no-save --ignore-scripts playwright@1.56.1
-          npx playwright install --with-deps webkit || echo WEBKIT_INSTALL_UNAVAILABLE
-      - name: Test live static UI with all paid and dynamic network calls blocked
-        run: |
-          cat > audit.cjs <<'JS'
-          const {chromium,webkit,devices}=require('playwright');
-          const cp=require('node:child_process');
-          const origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai';
-          const profiles=[
-           ['Android-Pixel-Chromium','chromium',devices['Pixel 7']||devices['Pixel 5']],
-           ['iPhone-small-WebKit','webkit',devices['iPhone SE']]
-          ];
-          const specs=[
-           ['redflag','/',['#redflag-birth-date'],'[data-open-redflag]'],
-           ['compatibility','/',['#compatibility-date-a','#compatibility-date-b'],'[data-open-compatibility]'],
-           ['money-code','/',['#destiny-code-birth-date'],'[data-open-destiny-code]']
-          ];
-          const counts={PASS:0,FAIL:0,REVIEW:0,SKIP:0};
-          function log(state,profile,area,test,detail={}){counts[state]++;console.log('MOBILE_RESULT',JSON.stringify({state,profile,area,test,...detail}));}
-          async function dateTest(page,loc,profile,area,selector){
-           try{await loc.waitFor({state:'visible',timeout:4500});await loc.scrollIntoViewIfNeeded();}
-           catch(e){log('REVIEW',profile,area,'date_visible',{selector,error:e.name});return;}
-           const hit=async()=>loc.evaluate(e=>{
-             const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-             const hit=document.elementFromPoint(x,y),st=getComputedStyle(e);
-             return {x:Math.round(x),y:Math.round(y),width:Math.round(r.width),height:Math.round(r.height),viewport:[innerWidth,innerHeight],hit:hit?{tag:hit.tagName,id:hit.id,cls:typeof hit.className==='string'?hit.className.slice(0,160):''}:null,self:hit===e||e.contains(hit),pointerEvents:st.pointerEvents,disabled:e.disabled,readOnly:e.readOnly};
-           });
-           const before=await hit();
-           try{await loc.tap({timeout:3000});log('PASS',profile,area,'actual-touch',{selector,hit:before});}
-           catch(e){log('REVIEW',profile,area,'actual-touch',{selector,hit:before,after:await hit(),reason:String(e.message).split('\n').filter(l=>/intercepts pointer|outside of the viewport|not stable|not visible|not enabled/i.test(l)).slice(0,3).join(' ').slice(0,220),error:e.name});}
-           async function seed(value){await loc.fill(value);await loc.focus();await loc.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));const actual=await loc.inputValue();if(actual!==value)throw Error('seed mismatch');}
-           async function check(test,expected,fn){
-             try{await fn();const actual=await loc.inputValue();log(actual===expected?'PASS':'FAIL',profile,area,test,{selector,expected,actual});}
-             catch(e){log('REVIEW',profile,area,test,{selector,error:e.name});}
-           }
-           await check('digit-by-digit-independent','09.09.1986',async()=>{await seed('');await loc.pressSequentially('09091986',{delay:15});});
-           await check('backspace-independent','09.09.198',async()=>{await seed('09.09.1986');await loc.press('Backspace');});
-           await check('replace-last-independent','09.09.1987',async()=>{await seed('09.09.198');await loc.pressSequentially('7');});
-           await check('paste-digits-independent','01.02.2000',async()=>{await seed('');await page.keyboard.insertText('01022000');});
-           await check('paste-slashes-independent','12.03.2000',async()=>{await seed('');await page.keyboard.insertText('12/03/2000');});
-           await check('middle-edit-independent','13.03.2000',async()=>{await seed('12.03.2000');await loc.evaluate(e=>{e.focus();e.setSelectionRange(1,2);});await page.keyboard.insertText('3');});
-           await check('valid-date-independent','15.04.1990',async()=>{await seed('');await loc.pressSequentially('15041990');});
-           const info=await loc.evaluate(e=>({valid:e.checkValidity(),inputmode:e.inputMode,type:e.type}));
-           log(info.valid?'PASS':'FAIL',profile,area,'html-validity',{selector,...info});
-          }
-          async function ui(page,profile,area){
-           const m=await page.evaluate(()=>{
-             const root=document.documentElement;
-             const vw=root.clientWidth;
-             const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).display!=='none';
-             const targets=[...document.querySelectorAll('button,a,input,select,textarea')].filter(visible).filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0;});
-             const overflow=targets.filter(e=>{const r=e.getBoundingClientRect();return r.right>vw+4||r.left< -4;}).length;
-             const small=targets.filter(e=>{const r=e.getBoundingClientRect();return r.width<24||r.height<24;}).length;
-             return {viewport:vw,scrollWidth:root.scrollWidth,bodyLength:document.body?.innerText.length||0,targets:targets.length,overflow,small};
-           });
-           log(m.bodyLength>50&&m.targets>0?'PASS':'REVIEW',profile,area,'render',{...m});
-           log(m.scrollWidth<=m.viewport+4?'PASS':'FAIL',profile,area,'horizontal-overflow',{viewport:m.viewport,scrollWidth:m.scrollWidth,offscreenControls:m.overflow});
-           if(m.small)log('REVIEW',profile,area,'small-touch-targets',{count:m.small});
-          }
-          async function questions(page,profile){
-           for(const [name,fields] of [['Любовь и чувства',['#moment-pair-self','#moment-pair-other']],['Деньги и доход',[]],['Я и моя жизнь',[]]]){
-            try{
-             const loc=page.getByText(name,{exact:true}).filter({visible:true}).first();
-             await loc.tap({timeout:5000});
-             await page.waitForTimeout(300);
-             const list=page.locator('#question-list');
-             const n=await list.locator('button:visible').count();
-             log(n>=25?'PASS':'REVIEW',profile,'questions','category-tap',{category:name,buttons:n});
-             const all=await page.locator('input:visible').evaluateAll(es=>es.filter(e=>/ДД.ММ.ГГГГ|bday/i.test(e.placeholder+' '+e.autocomplete)).map(e=>e.id).filter(Boolean));
-             for(const selector of [...new Set([...fields,...all.map(id=>'#'+id)])]){
-                if(await page.locator(selector).count())await dateTest(page,page.locator(selector),profile,'questions:'+name,selector);
-             }
-            }catch(e){log('REVIEW',profile,'questions','category-tap',{category:name,error:e.name});}
-           }
-          }
-          async function one(browser,profile,config){
-           const ctx=await browser.newContext({...config,locale:'ru-RU',serviceWorkers:'block',ignoreHTTPSErrors:false});
-           let denied=0,mocked=0,liveStatic=0,external=0;
-           // Fail closed: no outbound POST/PUT/etc, no API or PHP requests, no external origins.
-           // Only known public HTML and static file extensions can reach the live site.
-           const documents=new Set(['/','/index.html','/pro/','/pro/index.html','/child/','/child/index.html','/year/','/year/index.html','/moment/','/moment/index.html','/moment/yes-no/','/moment/yes-no/index.html','/pro/schools/','/pro/schools/index.html','/appointment.html','/day.html']);
-           const respond=(route,body,status=200)=>route.fulfill({status,contentType:'application/json; charset=utf-8',body:JSON.stringify(body)});
-           await ctx.route('**/*',async route=>{
-             const req=route.request(),u=new URL(req.url()),p=u.pathname;
-             if(u.origin!==origin){external++;return route.abort();}
-             if(p==='/moment/sales-status.php'&&req.method()==='GET'){mocked++;return respond(route,{ok:true,love:true,money:true,money25:true,self25:true});}
-             if(req.method()!=='GET'||/\.php(?:$|\/)|^\/api\//i.test(p)){
-               denied++;
-               // Return a synthetic logged-out state. No request goes to production API.
-               return respond(route,{ok:false,error:'LOGIN_REQUIRED',authenticated:false},401);
-             }
-             if(documents.has(p)||/\.(?:js|mjs|css|json|webp|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|txt|avif|otf|mp4)$/i.test(p)){
-               liveStatic++;return route.continue();
-             }
-             denied++;return route.abort();
-           });
-           // WebSockets are disabled if present in the browser API.
-           if(ctx.routeWebSocket)await ctx.routeWebSocket('**/*',ws=>ws.close());
-           for(const [area,path,fields,opener] of specs){
-             const page=await ctx.newPage();page.setDefaultTimeout(4500);let errors=0;
-             page.on('pageerror',()=>errors++);
-             try{
-              const t=Date.now();const res=await page.goto(origin+path,{waitUntil:'domcontentloaded',timeout:22000});
-              await page.waitForTimeout(500);
-              log(res?.ok()?'PASS':'REVIEW',profile,area,'navigation',{status:res?.status(),domMs:Date.now()-t});
-              if(opener){
-                const o=page.locator(opener).filter({visible:true}).first();
-                if(await o.count()){try{await o.tap();await page.waitForTimeout(200);log('PASS',profile,area,'open-product');}catch(e){log('REVIEW',profile,area,'open-product',{error:e.name});}}
-                else log('REVIEW',profile,area,'open-product',{reason:'selector-not-visible'});
-              }
-              await ui(page,profile,area);
-              for(const selector of fields){
-               const loc=page.locator(selector).first();
-               if(await loc.count())await dateTest(page,loc,profile,area,selector);
-               else log('REVIEW',profile,area,'field-not-found',{selector});
-              }
-              if(area==='questions')await questions(page,profile);
-              if(area==='yes-no'){
-                const input=page.locator('#yn-time-input');
-                if(await input.isVisible()){await input.fill('');await input.tap();await input.pressSequentially('1234');const actual=await input.inputValue();log(actual==='12:34'?'PASS':'REVIEW',profile,area,'time-mask',{actual});}
-              }
-              log(errors?'REVIEW':'PASS',profile,area,'js-errors',{count:errors});
-             }catch(e){log('REVIEW',profile,area,'page-test',{error:e.name});}
-             finally{await page.close();}
-           }
-           console.log('NETWORK_GUARD',JSON.stringify({profile,denied,mocked,external,liveStatic,liveApiRequests:0,liveModelRequests:0,livePurchases:0}));
-           await ctx.close();
-          }
-          (async()=>{
-           let chrome,apple;
-           try{
-            const path=cp.execSync('command -v google-chrome || command -v chromium || command -v chromium-browser',{encoding:'utf8'}).trim();
-            chrome=await chromium.launch({executablePath:path,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
-           }catch(e){console.log('ENGINE_UNAVAILABLE chromium',e.name);}
-           try{apple=await webkit.launch({headless:true});}catch(e){console.log('ENGINE_UNAVAILABLE webkit',e.name);}
-           await Promise.all(profiles.map(async ([name,engine,config])=>{
-             const b=engine==='chromium'?chrome:apple;
-             if(!b||!config){log('SKIP',name,'all','engine-unavailable');return;}
-             try{await one(b,name,config);}catch(e){log('REVIEW',name,'all','profile-error',{error:e.name});}
-           }));
-           if(chrome)await chrome.close();if(apple)await apple.close();
-           console.log('MOBILE_SUMMARY',JSON.stringify(counts));
-          })().catch(e=>{console.log('MOBILE_FATAL',e.name);process.exitCode=1;});
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,json
+          base='private/numi-account-20261031/'
+          web='www/xn--c1adkkdfjbp1a4l.online/'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
+              names=[n for n,info in f.mlsd(base) if n.endswith('.php') and re.search(r'wallet|redflag|moment|store|fulfillment|core',n)]
+              for n in names:
+                  s=read(base+n)
+                  funcs=re.findall(r'^function\s+([A-Za-z0-9_]+)\s*\(',s,re.M)
+                  if re.search(r'wallet|fulfillment|store|core|moment-love-paid|redflag',n):
+                      print('FUNCTIONS',n,','.join(funcs),flush=True)
+                  if n not in ['core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','moment-love-paid.php'] and 'redflag' not in n:continue
+                  # Inspect only payment routing, identity and immutable storage structures; never prompts, keys, answer text, config or accounts.
+                  function=''
+                  for i,line in enumerate(s.splitlines(),1):
+                      m=re.match(r'^function\s+(\w+)\(',line)
+                      if m:function=m[1]
+                      if not re.search(r'(Resolve|Quote|Purchase|Buy|Parse|Read|Path|Material|Existing|Owned|GiftRedeem|Purchases|Schema|Entitlement|Route|Handle|Wallet)',function,re.I):continue
+                      if re.search(r'prompt|secret|api.key|credential|password|token|https?://|Authorization|config\[',line,re.I):continue
+                      if not re.search(r'resource_id|resourceId|\$resource\b|already_purchased|\bowned\b|request_key|provider_payment_id|numi_entitlements|numi_orders|function\s|momPaid(Read|Parse|Write|Material)|redflag.*(Read|Parse|Write|Material)|naRealWalletBuy|naCatalogResolve|naMaterialBuild|naRealWalletQuote',line,re.I):continue
+                      if len(line)>360:continue
+                      print('ROUTE',n,i,function,line.strip(),flush=True)
+              for n in ['wallet-client.js','moment/moment.js','redflag-feature.js','account-browser.js','store-material.js']:
+                  s=read(web+n)
+                  print('FRONTEND',n, 'bytes',len(s.encode()),flush=True)
+                  for i,l in enumerate(s.splitlines(),1):
+                      if len(l)>320:continue
+                      if re.search(r'function (showInlinePurchase|keyFor|savedPurchaseTitle|loadSavedCatalog|toggleMoneySale)|quote\.owned|pending\.(get|set|delete)|wallet_buy|wallet_quote|showInlinePurchase\(|entitlement_id|resource_id|store-catalog\.json|wallet-client\.js|previous.*[Aa]nswer|paid.*[Cc]ache',l):
+                          print('CLIENT',n,i,l.strip(),flush=True)
+              print('REPEAT_PREFLIGHT_OK writes=0 model_calls=0 database_calls=0',flush=True)
           
-          JS
-          node audit.cjs
+          PY
