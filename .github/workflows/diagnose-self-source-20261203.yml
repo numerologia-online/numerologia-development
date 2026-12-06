@@ -1,4 +1,4 @@
-name: Inspect sale integration structure read only
+name: Inspect Club gift eligibility and access
 on:
   push:
     branches: [main]
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect routing and sale gates only
+      - name: Read existing subscription and question checkout contracts
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -22,27 +22,21 @@ jobs:
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
               base='private/numi-account-20261031/'
-              web='www/xn--c1adkkdfjbp1a4l.online/moment/'
-              def excerpt(s,start,end):
-                  a=s.find(start);b=s.find(end,a+len(start));assert a>=0 and b>a,(start,end);print(s[a:b])
-              for n in ['moment-love-paid.php','core.php','wallet-real.php','store.php','fulfillment.php']:
-                  s=read(base+n);print('FILE',n)
-                  if n=='moment-love-paid.php':
-                      for a,b in [('function momPaidResourceEnabled(','function momPaidQuestions('),('function momPaidParse(','function momPaidCacheDir('),('function momPaidEnsure(','function momPaidMaterial('),('function momPaidMaterial(','function momPaidPurchase('),('function momPaidPurchase(','function momPaid')]:
-                          i=s.find(a);j=s.find(b,i+len(a))
-                          if i>=0:print(s[i:j if j>i else len(s)])
-                  else:
-                      for l in s.splitlines():
-                          if any(k in l for k in ['moment_question','momPaidResolve','momPaidPurchase','moment:money-','momPaidReady','money-00']):print(l[:600])
-              s=read(web+'moment.js');print('FILE JS')
-              for a,b in [('function addLoveAnswerActions','function '),('function toggleMoneySale','function toggleSelfOwner'),('function toggleSelfOwner','function toggleMoneyPilot')]:
-                  i=s.index(a);j=s.index(b,i+len(a));print(s[i:j])
-              for l in s.splitlines():
-                  if any(k in l for k in ['money25Sales','moneyTest','ownerMode&&q.category','active===','data-category','category===','ownerMode?','salesChecked','moment-money-sale-question']):print(l[:700])
-              s=read(web+'paid-save.php');print('FILE SAVE');print(s)
-              s=read(web+'index.html');print('FILE INDEX');print('\n'.join(l[:400] for l in s.splitlines() if 'moment.js?v=' in l or 'data-category="self"' in l))
-              s=read(web+'self-answer.php');print('FILE SELF')
-              for l in s.splitlines():
-                  if any(k in l for k in ['$payload=','$messages=','$answer=','$m=naMatrix','require_once','if(!$question','function self','set_time_limit','PROVIDER_NETWORK_ERROR']):print(l[:600])
-              print('READ_ONLY_DONE')
+              web='www/xn--c1adkkdfjbp1a4l.online/'
+              def fn(s,start):
+                  i=s.index(start);m=re.search(r'\nfunction ',s[i+len(start):]);print(s[i:i+len(start)+m.start()] if m else s[i:])
+              for name in ['wallet-real.php','wallet-real-payment.php','fulfillment.php','core.php','moment-love-paid.php','subscriptions.php']:
+                  s=read(base+name);print('FILE',name)
+                  if name=='wallet-real.php':
+                      for t in ['function naRealWalletHasAccess','function naRealWalletQuote']:fn(s,t)
+                  if name=='moment-love-paid.php':fn(s,'function momPaidPurchase')
+                  if name=='fulfillment.php':fn(s,'function naMaterialEntitlement')
+                  lines=s.splitlines()
+                  for i,l in enumerate(lines):
+                      if any(k in l for k in ["provider IN ('real_wallet","provider IN (\\'real_wallet","provider='real_subscription'","UPDATE numi_orders SET account_id","UPDATE numi_entitlements SET account_id","$data=naRealWalletQuote","$result=momPaidPurchase","$confirmed=$body['expected_price_kopeks']","numi_orders(id,account_id,product_code","CREATE TABLE IF NOT EXISTS numi_orders","ALTER TABLE numi_orders"]):
+                          print('ANCHOR',i+1, '\n'.join(lines[max(0,i-1):i+3])[:1000])
+              s=read(web+'wallet-client.js');print('WALLET_CLIENT')
+              i=s.index('function showInlinePurchase');j=s.index('export function renderInlineMaterial',i);print(s[i:j])
+              s=read(web+'moment/moment.js');print('CLIENT_VERSION');print('\n'.join(l for l in s.splitlines() if 'walletClientUrl' in l))
+              print('GIFT_INSPECTION_OK')
           PY
