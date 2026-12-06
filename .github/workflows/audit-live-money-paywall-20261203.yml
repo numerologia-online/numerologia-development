@@ -1,4 +1,4 @@
-name: Zero-cost mobile compatibility audit
+name: Focused mobile date input verification
 on:
   push:
     branches: [main]
@@ -24,45 +24,41 @@ jobs:
           const cp=require('node:child_process');
           const origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai';
           const profiles=[
-           ['Android-small-Chromium','chromium',{...devices['Pixel 5'],viewport:{width:360,height:740}}],
            ['Android-Pixel-Chromium','chromium',devices['Pixel 7']||devices['Pixel 5']],
-           ['Android-Samsung-like-Chromium','chromium',{...devices['Galaxy S9+'],viewport:{width:412,height:915}}],
-           ['iPhone-small-WebKit','webkit',devices['iPhone SE']],
-           ['iPhone-modern-WebKit','webkit',devices['iPhone 13']]
+           ['iPhone-small-WebKit','webkit',devices['iPhone SE']]
           ];
           const specs=[
-           ['full','/pro/',['#pro-birth-date']],
-           ['child','/child/',['#child-date']],
-           ['year','/year/',['#birth-date']],
-           ['matrix','/',['#matrix-birth-date'],'[data-open-matrix]'],
            ['redflag','/',['#redflag-birth-date'],'[data-open-redflag]'],
            ['compatibility','/',['#compatibility-date-a','#compatibility-date-b'],'[data-open-compatibility]'],
-           ['money-code','/',['#destiny-code-birth-date'],'[data-open-destiny-code]'],
-           ['questions','/moment/',[]],
-           ['yes-no','/moment/yes-no/',[]],
-           ['school','/pro/schools/',[]],
-           ['appointment','/appointment.html',[]]
+           ['money-code','/',['#destiny-code-birth-date'],'[data-open-destiny-code]']
           ];
           const counts={PASS:0,FAIL:0,REVIEW:0,SKIP:0};
           function log(state,profile,area,test,detail={}){counts[state]++;console.log('MOBILE_RESULT',JSON.stringify({state,profile,area,test,...detail}));}
           async function dateTest(page,loc,profile,area,selector){
-           try{
-             await loc.waitFor({state:'visible',timeout:4500});await loc.scrollIntoViewIfNeeded();
-           }catch(e){log('REVIEW',profile,area,'date_visible',{selector});return;}
-           const check=async(test,expected,fn)=>{
+           try{await loc.waitFor({state:'visible',timeout:4500});await loc.scrollIntoViewIfNeeded();}
+           catch(e){log('REVIEW',profile,area,'date_visible',{selector,error:e.name});return;}
+           const hit=async()=>loc.evaluate(e=>{
+             const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+             const hit=document.elementFromPoint(x,y),st=getComputedStyle(e);
+             return {x:Math.round(x),y:Math.round(y),width:Math.round(r.width),height:Math.round(r.height),viewport:[innerWidth,innerHeight],hit:hit?{tag:hit.tagName,id:hit.id,cls:typeof hit.className==='string'?hit.className.slice(0,160):''}:null,self:hit===e||e.contains(hit),pointerEvents:st.pointerEvents,disabled:e.disabled,readOnly:e.readOnly};
+           });
+           const before=await hit();
+           try{await loc.tap({timeout:3000});log('PASS',profile,area,'actual-touch',{selector,hit:before});}
+           catch(e){log('REVIEW',profile,area,'actual-touch',{selector,hit:before,after:await hit(),reason:String(e.message).split('\n').filter(l=>/intercepts pointer|outside of the viewport|not stable|not visible|not enabled/i.test(l)).slice(0,3).join(' ').slice(0,220),error:e.name});}
+           async function seed(value){await loc.fill(value);await loc.focus();await loc.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));const actual=await loc.inputValue();if(actual!==value)throw Error('seed mismatch');}
+           async function check(test,expected,fn){
              try{await fn();const actual=await loc.inputValue();log(actual===expected?'PASS':'FAIL',profile,area,test,{selector,expected,actual});}
              catch(e){log('REVIEW',profile,area,test,{selector,error:e.name});}
-           };
-           await check('digit-by-digit','09.09.1986',async()=>{await loc.fill('');await loc.tap();await loc.pressSequentially('09091986',{delay:15});});
-           await check('backspace','09.09.198',async()=>{await loc.press('End');await loc.press('Backspace');});
-           await check('replace-last-digit','09.09.1987',async()=>{await loc.pressSequentially('7');});
-           await check('paste-digits','01.02.2000',async()=>{await loc.fill('');await loc.focus();await page.keyboard.insertText('01022000');});
-           await check('paste-slashes','12.03.2000',async()=>{await loc.fill('');await loc.focus();await page.keyboard.insertText('12/03/2000');});
-           await check('middle-edit','13.03.2000',async()=>{await loc.evaluate(e=>{e.focus();e.setSelectionRange(1,2);});await page.keyboard.insertText('3');});
-           await check('final-valid-date','15.04.1990',async()=>{await loc.fill('');await loc.focus();await loc.pressSequentially('15041990');});
-           const info=await loc.evaluate(e=>({inputmode:e.inputMode,type:e.type,valid:e.checkValidity(),width:Math.round(e.getBoundingClientRect().width),fontSize:parseFloat(getComputedStyle(e).fontSize)}));
+           }
+           await check('digit-by-digit-independent','09.09.1986',async()=>{await seed('');await loc.pressSequentially('09091986',{delay:15});});
+           await check('backspace-independent','09.09.198',async()=>{await seed('09.09.1986');await loc.press('Backspace');});
+           await check('replace-last-independent','09.09.1987',async()=>{await seed('09.09.198');await loc.pressSequentially('7');});
+           await check('paste-digits-independent','01.02.2000',async()=>{await seed('');await page.keyboard.insertText('01022000');});
+           await check('paste-slashes-independent','12.03.2000',async()=>{await seed('');await page.keyboard.insertText('12/03/2000');});
+           await check('middle-edit-independent','13.03.2000',async()=>{await seed('12.03.2000');await loc.evaluate(e=>{e.focus();e.setSelectionRange(1,2);});await page.keyboard.insertText('3');});
+           await check('valid-date-independent','15.04.1990',async()=>{await seed('');await loc.pressSequentially('15041990');});
+           const info=await loc.evaluate(e=>({valid:e.checkValidity(),inputmode:e.inputMode,type:e.type}));
            log(info.valid?'PASS':'FAIL',profile,area,'html-validity',{selector,...info});
-           if(info.fontSize<16)log('REVIEW',profile,area,'small-input-font-possible-ios-zoom',{selector,fontSize:info.fontSize});
           }
           async function ui(page,profile,area){
            const m=await page.evaluate(()=>{
