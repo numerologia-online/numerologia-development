@@ -1,4 +1,4 @@
-name: Release first paid Club welcome questions
+name: Extend Club welcome questions to existing paid members
 on:
   push:
     branches: [main]
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test and publish first-membership gift questions
+      - name: Test one-time existing member eligibility and publish
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -66,122 +66,15 @@ jobs:
                       files[n]=read(n);pending.append(files[n])
           
           
-              web='www/xn--c1adkkdfjbp1a4l.online/'
-              def readpath(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              names=('wallet-client.js','moment/moment.js','moment/index.html')
-              beforeweb={n:readpath(web+n) for n in names}
-              original={n:files[n] for n in ('core.php','fulfillment.php','wallet-real.php','wallet-real-payment.php','moment-love-paid.php')}
-          import json,time,urllib.request,urllib.error
-          def once(s,old,new,name):
-              assert s.count(old)==1,'BASELINE_'+name
-              return s.replace(old,new,1)
-          provider="('real_wallet','real_subscription','referral_bonus')"
-          withgift="('real_wallet','real_subscription','referral_bonus','club_question_gift')"
-          for n,count in [('core.php',3),('fulfillment.php',1)]:
-              txt=files[n].decode()
-              assert txt.count(provider)==count,'PROVIDER_'+n
-              files[n]=txt.replace(provider,withgift).encode()
-          txt=files['wallet-real.php'].decode()
-          a=txt.index('function naRealWalletHasAccess(');b=txt.index('\nfunction ',a+10)
-          files['wallet-real.php']=(txt[:a]+once(txt[a:b],provider,withgift,'WALLET_ACCESS')+txt[b:]).encode()
-          paid=files['moment-love-paid.php'].decode()
-          paid=once(paid,provider,withgift,'MOMENT_ACCESS')
-          helper="""// A one-time welcome allowance; derived from verified orders, not wallet money.
-          function momClubGiftRemaining(PDO $db,array $account): int {
-              $q=$db->prepare("SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible
-                  FROM numi_orders o LEFT JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id
-                    AND e.product_code='club_month' AND e.resource_id='club'
-                  WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'
-                    AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL
-                  ORDER BY o.verified_at,o.created_at,o.id LIMIT 1");
-              $q->execute([$account['id']]);
-              if((int)$q->fetchColumn()!==1)return 0;
-              $q=$db->prepare("SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'");
-              $q->execute([$account['id']]);
-              return max(0,5-(int)$q->fetchColumn());
-          }
-          function momClubGiftQuote(PDO $db,array $account,array $quote): array {
-              if(($quote['product_code']??null)!=='moment_question'||($quote['ready']??false)!==true||($quote['owned']??false)||naTestOwner($account))return $quote;
-              $remaining=momClubGiftRemaining($db,$account);
-              if($remaining>0){
-                  $quote['club_gift_remaining']=$remaining;
-                  $quote['price_kopeks']=0;
-              }
-              return $quote;
-          }
-          function momClubGiftRequestId(array $account,string $key): string {
-              return hash('sha256',(string)$account['id']."\\0".$key);
-          }
-          function momClubGiftRedeem(PDO $db,array $account,array $input,string $key,string $resource,array $material): array {
-              // All five claims share the existing account row lock. No debit or fiscal event.
-              $db->beginTransaction();
-              try{
-                  $q=$db->prepare('SELECT id FROM numi_accounts WHERE id=? FOR UPDATE');
-                  $q->execute([$account['id']]);
-                  if(!$q->fetchColumn())throw new RuntimeException('REAL_MATERIAL_NOT_READY');
-                  $quote=naCatalogResolve($input,naRealWalletHasAccess($db,$account,'club_month','club'));
-                  if(!momPaidReady($quote)||$quote['resource_id']!==$resource)throw new RuntimeException('REAL_MATERIAL_NOT_READY');
-                  if(naRealWalletHasAccess($db,$account,'moment_question',$resource))throw new RuntimeException('REAL_ALREADY_PURCHASED');
-                  if(momClubGiftRemaining($db,$account)<1)throw new RuntimeException('REAL_PRICE_CHANGED');
-                  $fresh=momPaidMaterial($resource);
-                  if(empty($fresh['sections'])||$fresh!==$material)throw new RuntimeException('REAL_MATERIAL_NOT_READY');
-                  $order=naUuid();$entitlement=naUuid();
-                  $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,provider_payment_id,status,verified_at)
-                      VALUES(?,?,'moment_question',?,0,'club_question_gift',?,'paid',UTC_TIMESTAMP())")
-                      ->execute([$order,$account['id'],$resource,momClubGiftRequestId($account,$key)]);
-                  $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at)
-                      VALUES(?,?,?,'moment_question',?,'active',NULL)")
-                      ->execute([$entitlement,$account['id'],$order,$resource]);
-                  $remaining=momClubGiftRemaining($db,$account);
-                  $balance=naRealWalletBalance($db,$account['id']);
-                  $db->commit();
-                  return ['already_purchased'=>false,'entitlement_id'=>$entitlement,'balance_kopeks'=>$balance,'price_kopeks'=>0,
-                      'club_gift_remaining'=>$remaining,'material'=>$material];
-              }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-          }
-          """
-          paid=once(paid,'function momPaidPurchase(PDO $db',helper+'\nfunction momPaidPurchase(PDO $db','HELPERS')
-          paid=once(paid,"    naRealWalletRequireLive($config);\n    // The verified owner","    naRealWalletRequireLive($config);\n    $key=naWalletKey($key);\n    // The verified owner",'KEY')
-          paid=once(paid,"        $prior->execute([$account['id'],$key]);$old=$prior->fetch();","""        $prior->execute([$account['id'],$key]);$old=$prior->fetch();
-                  $giftPrior=$db->prepare("SELECT resource_id FROM numi_orders WHERE account_id=? AND provider='club_question_gift' AND provider_payment_id=?");
-                  $giftPrior->execute([$account['id'],momClubGiftRequestId($account,$key)]);
-                  $giftOld=$giftPrior->fetchColumn();
-                  if($giftOld!==false&&$giftOld!==$resource)throw new InvalidArgumentException('REAL_REQUEST_KEY_REUSED');""",'GIFT_KEY')
-          paid=once(paid,"        if($old)throw new RuntimeException('REAL_MATERIAL_NOT_READY'); // Do not reopen a revoked prior entitlement.","        if($old||$giftOld!==false)throw new RuntimeException('REAL_MATERIAL_NOT_READY'); // Do not reopen a revoked prior entitlement.",'REVOKED')
-          paid=once(paid,"        if($price>$confirmed)throw new RuntimeException('REAL_PRICE_CHANGED');\n        $split=nrCheckoutSplit($db,(string)$account['id'],$input,$price);\n        if(naRealWalletBalance($db,$account['id'])<$split['cash_kopeks'])throw new RuntimeException('REAL_INSUFFICIENT_BALANCE');","""        $gift=$confirmed===0;
-                  if($gift){
-                      if(momClubGiftRemaining($db,$account)<1)throw new RuntimeException('REAL_PRICE_CHANGED');
-                  }else{
-                      if($price>$confirmed)throw new RuntimeException('REAL_PRICE_CHANGED');
-                      $split=nrCheckoutSplit($db,(string)$account['id'],$input,$price);
-                      if(naRealWalletBalance($db,$account['id'])<$split['cash_kopeks'])throw new RuntimeException('REAL_INSUFFICIENT_BALANCE');
-                  }""",'GIFT_PREFLIGHT')
-          paid=once(paid,"        $ready=static function(array $item):bool{","        if($gift)return momClubGiftRedeem($db,$account,$input,$key,$resource,$material);\n        $ready=static function(array $item):bool{",'GIFT_COMMIT')
-          files['moment-love-paid.php']=paid.encode()
-          route=files['wallet-real-payment.php'].decode()
-          route=once(route,"            $data=naRealWalletQuote($db,$account,$input,$ready);\n            $entitlement=null;","            $data=naRealWalletQuote($db,$account,$input,$ready);\n            if(($data['product_code']??null)==='moment_question'){\n                require_once __DIR__.'/moment-love-paid.php';\n                $data=momClubGiftQuote($db,$account,$data);\n            }\n            $entitlement=null;",'QUOTE')
-          a=route.index("            $entitlement=null;\n            if($data['owned']");b=route.index("            $raw=naCatalogResolve",a)
-          route=route[:a]+once(route[a:b],provider,withgift,'QUOTE_OWNED')+route[b:]
-          route=once(route,"                $confirmed=$body['expected_price_kopeks']??null;\n                if(!is_int($confirmed)||$confirmed<1)throw new RuntimeException('REAL_MATERIAL_NOT_READY');","                $confirmed=$body['expected_price_kopeks']??null;\n                if(!is_int($confirmed)||$confirmed<0)throw new RuntimeException('REAL_MATERIAL_NOT_READY');",'QUOTE_ZERO')
-          files['wallet-real-payment.php']=route.encode()
-          js=beforeweb['wallet-client.js'].decode()
-          js=once(js,'  const amount=Number(quote.price_kopeks);\n  if(!Number.isSafeInteger(amount)||amount<=0){unavailable("Не удалось проверить стоимость.");return;}','  const amount=Number(quote.price_kopeks);\n  const isGift=item?.product_code==="moment_question"&&quote.test===false&&amount===0&&Number.isSafeInteger(quote.club_gift_remaining)&&quote.club_gift_remaining>0&&quote.club_gift_remaining<=5;\n  if(!Number.isSafeInteger(amount)||amount<0||(amount===0&&!isGift)){unavailable("Не удалось проверить стоимость.");return;}','CLIENT_PRICE')
-          js=once(js,'  container.replaceChildren(el("p",isClubDeal\n    ? "Ваша цена по клубу: "+rub(amount)+" (обычно "+rub(regular)+")."\n    : "Стоимость ответа: "+rub(amount)+"."));','  container.replaceChildren(el("p",isGift?"Подарок за первое вступление в Клуб. Осталось бесплатных вопросов: "+quote.club_gift_remaining+" из 5.":isClubDeal\n    ? "Ваша цена по клубу: "+rub(amount)+" (обычно "+rub(regular)+")."\n    : "Стоимость ответа: "+rub(amount)+"."));','CLIENT_TEXT')
-          js=once(js,'  const buyButton=action(container,(quote.kind==="subscription"?"Подключить подписку за "+rub(amount):"Списать "+rub(amount)+" и открыть ответ"),async function(){','  const buyButton=action(container,(isGift?"Получить бесплатный ответ":quote.kind==="subscription"?"Подключить подписку за "+rub(amount):"Списать "+rub(amount)+" и открыть ответ"),async function(){','CLIENT_BUTTON')
-          js=once(js,'    note(container,"Открываем оплаченный ответ…");','    note(container,isGift?"Готовим подарочный ответ…":"Открываем оплаченный ответ…");','CLIENT_LOADING')
-          moment=once(beforeweb['moment/moment.js'].decode(),'/wallet-client.js?v=reports-bonus-20261130','/wallet-client.js?v=club-welcome-20261206','CLIENT_VERSION')
-          html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>club-welcome-20261206\2',beforeweb['moment/index.html'].decode())
-          assert n==1
-          afterweb={'wallet-client.js':js.encode(),'moment/moment.js':moment.encode(),'moment/index.html':html.encode()}
+          import time,json,urllib.request,urllib.error
+          original=files['moment-love-paid.php']
+          old="function momClubGiftRemaining(PDO $db,array $account): int {\n    $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n        FROM numi_orders o LEFT JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n          AND e.product_code='club_month' AND e.resource_id='club'\n        WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n          AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n        ORDER BY o.verified_at,o.created_at,o.id LIMIT 1\");\n    $q->execute([$account['id']]);\n    if((int)$q->fetchColumn()!==1)return 0;\n    $q=$db->prepare(\"SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'\");\n    $q->execute([$account['id']]);\n    return max(0,5-(int)$q->fetchColumn());\n}"
+          new="function momClubGiftRemaining(PDO $db,array $account): int {\n    $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n        FROM numi_orders o LEFT JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n          AND e.product_code='club_month' AND e.resource_id='club'\n        WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n          AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n        ORDER BY o.verified_at,o.created_at,o.id LIMIT 1\");\n    $q->execute([$account['id']]);\n    $eligible=(int)$q->fetchColumn()===1;\n    if(!$eligible){\n        // Fixed launch cohort: the earliest paid period covering the original welcome launch.\n        // Never advance this cutoff or select a later renewal.\n        $cutoff='2026-12-06 09:24:16';\n        $q=$db->prepare(\"SELECT (o.status='paid' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()) AS eligible\n            FROM numi_orders o JOIN numi_entitlements e ON e.order_id=o.id AND e.account_id=o.account_id\n              AND e.product_code='club_month' AND e.resource_id='club'\n            WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'\n              AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0 AND o.verified_at IS NOT NULL\n              AND o.verified_at<=? AND e.expires_at>?\n            ORDER BY e.expires_at,o.verified_at,o.id LIMIT 1\");\n        $q->execute([$account['id'],$cutoff,$cutoff]);\n        if((int)$q->fetchColumn()!==1)return 0;\n    }\n    $q=$db->prepare(\"SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='moment_question' AND provider='club_question_gift'\");\n    $q->execute([$account['id']]);\n    return max(0,5-(int)$q->fetchColumn());\n}"
+          paid=original.decode()
+          assert paid.count(old)==1,'LIVE_GIFT_BASELINE'
+          files['moment-love-paid.php']=paid.replace(old,new,1).encode()
           with tempfile.TemporaryDirectory() as d:
-              for n in original:
-                  p=pathlib.Path(d)/n;p.write_bytes(files[n]);subprocess.run(['php','-l',str(p)],check=True)
-              for n,data in afterweb.items():
-                  p=pathlib.Path(d)/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
-                  if n.endswith('.js'):
-                      m=p.with_suffix('.mjs');m.write_bytes(data);subprocess.run(['node','--check',str(m)],check=True)
-          print('GIFT_SOURCE_VALIDATED')
+              p=pathlib.Path(d)/'moment-love-paid.php';p.write_bytes(files['moment-love-paid.php']);subprocess.run(['php','-l',str(p)],check=True)
           with tempfile.TemporaryDirectory() as d:
               root=pathlib.Path(d)/'fixture';root.mkdir()
               for n,data in files.items():(root/n).write_bytes(data)
@@ -284,6 +177,32 @@ jobs:
           $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND))")->execute([$direct2=naUuid(),$b]);
           $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MONTH))")->execute([naUuid(),$b,$direct2]);
           moneyCheck(momClubGiftRemaining($db,$foreign)===0,'EXPIRED_UNUSED_NO_REGRANT');
+
+          $c='00000000-0000-4000-8000-000000000103';$d='00000000-0000-4000-8000-000000000104';$e='00000000-0000-4000-8000-000000000105';
+          foreach([$c,$d,$e] as $id)$db->prepare('INSERT INTO numi_accounts(id) VALUES(?)')->execute([$id]);
+          $addPeriod=static function(string $id,string $verified,string $expiry)use($db):string {
+              $o=naUuid();
+              $db->prepare("INSERT INTO numi_orders(id,account_id,product_code,resource_id,amount_kopeks,provider,status,verified_at) VALUES(?,?,'club_month','club',49000,'real_subscription','paid',?)")->execute([$o,$id,$verified]);
+              $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at) VALUES(?,?,?,'club_month','club','active',?)")->execute([naUuid(),$id,$o,$expiry]);
+              return $o;
+          };
+          $addPeriod($c,'2026-10-01 10:00:00','2026-11-01 10:00:00');
+          $cohort=$addPeriod($c,'2026-12-01 10:00:00','2027-01-01 10:00:00');
+          $addPeriod($c,'2026-12-05 10:00:00','2027-02-01 10:00:00');
+          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===5,'EXISTING_RENEWED_MEMBER_FIVE');
+          $ci=array_replace($input,['question_id'=>'self-009']);
+          $giftC=momPaidPurchase($db,['id'=>$c],$config,$ci,'existing-member-gift-0001',0,static fn()=>$answer);
+          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===4&&naMaterialEntitlement($db,['id'=>$c],$giftC['entitlement_id'])!==null,'EXISTING_MEMBER_CONSUMPTION');
+          // Keep the original expiration after the launch but before a simulated future clock.
+          $db->exec("SET timestamp=UNIX_TIMESTAMP('2027-01-02 10:00:00')");
+          moneyCheck(momClubGiftRemaining($db,['id'=>$c])===0,'EXISTING_EARLY_RENEWAL_NO_EXTENSION');
+          $db->exec("SET timestamp=0");
+          $addPeriod($d,'2026-10-01 10:00:00','2026-11-01 10:00:00');
+          $addPeriod($d,'2026-12-06 09:25:00','2027-01-06 09:25:00');
+          moneyCheck(momClubGiftRemaining($db,['id'=>$d])===0,'AFTER_CUTOFF_REJOIN_NO_GIFT');
+          $addPeriod($e,'2026-12-01 10:00:00','2027-01-01 10:00:00');
+          moneyCheck(momClubGiftRemaining($db,['id'=>$e])===5,'EXISTING_FIRST_PERIOD_NO_DOUBLE');
+          echo "EXISTING_CLUB_COHORT_OK\n";
           echo "GIFT_FIVE_ONCE_PRICE_ACCESS_EXPIRY_OK\n";
           '''
               fixture=fixture.replace('unlink($marker);',gift_test+chr(10)+'unlink($marker);')
@@ -291,7 +210,7 @@ jobs:
               for n in ('moment-self25.php','moment-love-paid.php','store.php','fulfillment.php','core.php'):
                   subprocess.run(['php','-l',str(root/n)],check=True)
               r=subprocess.run(['php',str(p),str(root)],capture_output=True,text=True)
-              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK','BONUS_PURCHASE_OK','GIFT_FIVE_ONCE_PRICE_ACCESS_EXPIRY_OK')
+              allowed=('PRICE_100_49_AND_DEBITS_OK','GENERATION_FAILURE_NO_DEBIT','REOPEN_AND_FOREIGN_ACCESS_OK','LOVE25_READY','NO_REAL_PAYMENT_OR_MODEL_CALLS','ALL_25_PRICE_AND_ID_OK','BONUS_PURCHASE_OK','GIFT_FIVE_ONCE_PRICE_ACCESS_EXPIRY_OK','EXISTING_CLUB_COHORT_OK')
               for line in r.stdout.splitlines():
                   if line in allowed or line.startswith(('FIXTURE_ERROR:','LOCAL_GATE','LOCAL_QUOTE')):print(line)
               if r.returncode:
@@ -303,16 +222,12 @@ jobs:
               assert all(x in r.stdout.splitlines() for x in allowed),'FIXTURE_OUTPUT_INCOMPLETE'
           
           
-          print('GIFT_FIXTURE_OK')
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          def http(name,payload=None):
-              req=urllib.request.Request(origin+name+'?gift-check='+str(time.time_ns()),data=None if payload is None else json.dumps(payload).encode(),headers={'Cache-Control':'no-cache','Content-Type':'application/json'})
-              try:r=urllib.request.urlopen(req,timeout=25)
-              except urllib.error.HTTPError as e:r=e
-              with r:return r.status,r.read()
           def sales():
-              code,raw=http('moment/sales-status.php')
-              d=json.loads(raw);assert code==200 and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
+              req=urllib.request.Request(origin+'moment/sales-status.php?cohort='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=25) as response:
+                  data=json.load(response)
+                  assert all(data.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
           sales()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21)
@@ -321,27 +236,19 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
                   f.storbinary('STOR '+p,io.BytesIO(data));assert readpath(p)==data
-              targets=[(base+n,v,files[n],'private-'+n) for n,v in original.items()]
-              targets.extend((web+n,v,afterweb[n],'web-'+n.replace('/','-')) for n,v in beforeweb.items())
-              backup='site-safeguard-backups/club-welcome-'+str(time.time_ns());f.mkd(backup)
-              for p,before,after,key in targets:
-                  assert readpath(p)==before,'CONCURRENT_CHANGE'
-                  put(backup+'/'+key+'.bak',before);put(backup+'/'+key+'.ready',after)
-              changed=[]
+              target=base+'moment-love-paid.php'
+              after=files['moment-love-paid.php']
+              assert readpath(target)==original,'CONCURRENT_CHANGE'
+              backup='site-safeguard-backups/club-existing-'+str(time.time_ns());f.mkd(backup)
+              put(backup+'/original.bak',original);put(backup+'/updated.ready',after)
+              assert readpath(target)==original,'CONCURRENT_CHANGE'
+              changed=False
               try:
-                  # Access readers precede redemption routes; public UI follows the server.
-                  for p,before,after,key in targets:
-                      assert readpath(p)==before,'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+key+'.ready',p);changed.append((p,before,after,key))
-                      assert readpath(p)==after
+                  f.rename(backup+'/updated.ready',target);changed=True
+                  assert readpath(target)==after
                   sales()
-                  assert http('wallet-client.js')[1]==afterweb['wallet-client.js']
-                  assert http('moment/moment.js')[1]==afterweb['moment/moment.js']
-                  assert b'club-welcome-20261206' in http('moment/')[1]
-                  assert http('api/numi-account.php',{'action':'wallet_buy','item':{'product_code':'moment_question','question_id':'self-001','birth_date':'1990-04-15','question_date':'2027-01-03'},'expected_price_kopeks':0,'request_key':'guest-gift-test-01'})[0] in (401,403),'GUEST_GATE'
               except BaseException:
-                  for p,before,after,key in reversed(changed):
-                      if readpath(p)==after:f.rename(backup+'/'+key+'.bak',p)
+                  if changed and readpath(target)==after:f.rename(backup+'/original.bak',target)
                   raise
-          print('CLUB_WELCOME_RELEASE_OK gifts=5 first_paid_period_only=true no_money_debit=true backup=true actual_payments=0 actual_model_calls=0')
+          print('EXISTING_CLUB_RELEASE_OK fixed_launch_cohort=true five_total=true one_file=true backup=true actual_payments=0 actual_model_calls=0')
           PY
