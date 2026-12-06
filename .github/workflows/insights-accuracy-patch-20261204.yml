@@ -1,4 +1,4 @@
-name: Targeted analytics accuracy release
+name: Question purchase funnel and exact order analytics
 on:
   push:
     branches: [main]
@@ -6,121 +6,242 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: insights-accuracy-release
+  group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
-      - name: Validate, back up and publish analytics only
+      - name: Validate anonymous funnel and publish analytics-only instrumentation
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          import ftplib,ssl,io,os,time,hashlib,subprocess,tempfile,pathlib,urllib.request,urllib.error,json
-          DOMAIN='xn--c1adkkdfjbp1a4l.online'
-          def sha(b): return hashlib.sha256(b).hexdigest()
-          def patch(s,a,b):
-              if s.count(a)!=1: raise RuntimeError('Unexpected live anchor: '+a[:65])
+          python3 -u - <<'PY'
+          FUNNEL_HELPER="\nfunction niFunnelIdentity(string $section,string $item): ?array {\n    if($section==='moment'&&preg_match('/^qf:([a-z]+-[0-9]{3})$/D',$item,$m))\n        return [$section,$item,$m[1],null];\n    if($section==='redflag'&&preg_match('/^qf:([a-z-]+):([a-z0-9-]+)$/D',$item,$m))\n        return [$section,$item,$m[2],$m[1]];\n    return null;\n}\nfunction niFunnelCatalog(): array {\n    $root=dirname(__DIR__);\n    $a=json_decode((string)@file_get_contents($root.'/moment/questions.json'),true);\n    $b=json_decode((string)@file_get_contents($root.'/store-catalog.json'),true);\n    $titles=[];\n    foreach($a['questions']??[] as $q){\n        if(!is_string($q['id']??null)||!is_string($q['title']??null))continue;\n        if(niFunnelIdentity('moment','qf:'.$q['id']))$titles['moment:qf:'.$q['id']]=$q['title'];\n    }\n    foreach($b['redflag']??[] as $q){\n        if(!is_string($q['id']??null)||!is_string($q['category']??null)||!is_string($q['title']??null))continue;\n        $item='qf:'.$q['category'].':'.$q['id'];\n        if(!niFunnelIdentity('redflag',$item))continue;\n        $parts=explode(' · ',$q['title'],2);$titles['redflag:'.$item]=end($parts);\n    }\n    return $titles;\n}\nfunction niQuestionFunnel(PDO $db,string $start,string $end,?array $titles=null): array {\n    $titles=$titles??niFunnelCatalog();\n    $stages=['q_click','q_quote','q_offer','q_button','q_low','q_login','q_topup','q_buy','q_error','q_unavailable','q_received','q_owned'];\n    // New events start at release. Historical absence is not evidence of zero attempts.\n    $trackingStart='2026-12-06 18:00:00';\n    $hasTracking=$end>$trackingStart;\n    $rows=[];\n    $ensure=static function(string $section,string $item)use(&$rows,$titles,$stages,$hasTracking):?string{\n        if(!($p=niFunnelIdentity($section,$item)))return null;\n        $key=$section.':'.$item;\n        if(!isset($rows[$key])){\n            $rows[$key]=['section'=>$section,'item'=>$item,'title'=>$titles[$key]??('Вопрос '.$p[2]),\n                'q_money'=>0,'q_bonus'=>0,'q_gift'=>0,'q_orders'=>0,'q_revenue'=>0];\n            foreach($stages as $stage)$rows[$key][$stage]=$hasTracking?0:null;\n        }\n        return $key;\n    };\n    if($hasTracking){\n        $q=$db->prepare(\"SELECT section,item,event_type,COUNT(*) n FROM numi_insights_events\n          WHERE created_at>=? AND created_at<? AND item LIKE 'qf:%'\n          AND event_type IN ('q_click','q_quote','q_offer','q_button','q_low','q_login','q_topup','q_buy','q_error','q_unavailable','q_received','q_owned')\n          AND section IN ('moment','redflag') GROUP BY section,item,event_type\");\n        $q->execute([max($start,$trackingStart),$end]);\n        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){\n            $key=$ensure($r['section'],$r['item']);\n            if($key!==null&&in_array($r['event_type'],$stages,true))$rows[$key][$r['event_type']]=(int)$r['n'];\n        }\n    }\n    // Read only verified real orders; strip all birth dates, calculation dates and instance IDs\n    // inside SQL before results leave the database. Never infer paid orders from browser events.\n    $q=$db->prepare(\"SELECT product_code,\n          CASE WHEN product_code='moment_question' THEN SUBSTRING_INDEX(resource_id,':',2)\n               ELSE SUBSTRING_INDEX(resource_id,':',3) END question_key,\n          SUM(amount_kopeks>0 AND provider='real_wallet') money_count,\n          SUM(amount_kopeks=0 AND provider='referral_bonus') bonus_count,\n          SUM(amount_kopeks=0 AND provider='club_question_gift') gift_count,\n          SUM(CASE WHEN provider='real_wallet' AND amount_kopeks>0 THEN amount_kopeks ELSE 0 END) revenue\n          FROM numi_orders WHERE status='paid' AND verified_at IS NOT NULL AND verified_at>=? AND verified_at<?\n          AND currency='RUB' AND product_code IN ('moment_question','redflag_question')\n          AND provider IN ('real_wallet','referral_bonus','club_question_gift')\n          GROUP BY product_code,question_key\");\n    $q->execute([$start,$end]);\n    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){\n        $section=$r['product_code']==='moment_question'?'moment':'redflag';\n        $prefix=$section.':';$resource=$r['question_key'];\n        if(!is_string($resource)||!str_starts_with($resource,$prefix))continue;\n        $key=$ensure($section,'qf:'.substr($resource,strlen($prefix)));\n        if($key===null)continue;\n        foreach(['money_count'=>'q_money','bonus_count'=>'q_bonus','gift_count'=>'q_gift'] as $src=>$dst)$rows[$key][$dst]+=(int)$r[$src];\n        $rows[$key]['q_orders']=$rows[$key]['q_money']+$rows[$key]['q_bonus']+$rows[$key]['q_gift'];\n        $rows[$key]['q_revenue']+=(int)$r['revenue']/100;\n    }\n    return array_values($rows);\n}\n"
+          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess,urllib.request,urllib.error
+          root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          version='question-funnel-20261206'
+          def once(s,a,b,label):
+              assert s.count(a)==1,'ANCHOR_'+label
               return s.replace(a,b,1)
-          def patch_php(s):
-              s=patch(s,"SELECT id,product_code,resource_id,amount_kopeks,currency,created_at,verified_at FROM numi_orders","SELECT id,product_code,resource_id,amount_kopeks,currency,created_at,verified_at,provider FROM numi_orders")
-              if "provider='referral_bonus'" not in s or "'aggregate_product_only'" not in s: raise RuntimeError('Unexpected order policy')
-              s=patch(s,"'orders'=>0,'subscriptions'=>0,'revenue'=>0,'subscription_revenue'=>0","'orders'=>0,'subscriptions'=>0,'revenue'=>0,'subscription_revenue'=>0,'bonus_only_orders'=>0,'monetary_orders'=>0")
-              s=patch(s,"$attributed=0;$clubTotal=0;$revenue=0;","$attributed=0;$clubTotal=0;$revenue=0;$bonusOnly=0;$monetary=0;")
-              s=patch(s,"$revenue+=$amount;$section=","$revenue+=$amount;$isBonus=$o['provider']==='referral_bonus'&&(int)$o['amount_kopeks']===0;$bonusOnly+=(int)$isBonus;$monetary+=(int)($amount>0);$section=")
-              s=patch(s,"$rows[$key]['orders']++;","$rows[$key]['orders']++;$rows[$key]['bonus_only_orders']+=(int)$isBonus;$rows[$key]['monetary_orders']+=(int)($amount>0);")
-              s=patch(s,"'revenue'=>$revenue,'attributed'=>$attributed","'revenue'=>$revenue,'bonus_only_orders'=>$bonusOnly,'monetary_orders'=>$monetary,'attributed'=>$attributed")
-              s=patch(s,"day,COUNT(DISTINCT session_id) sessions,SUM(event_type='click') clicks","day,COUNT(DISTINCT session_id) sessions,SUM(event_type='page') pages,SUM(event_type='click') clicks")
-              s=patch(s,"$d['sessions']=(int)$d['sessions'];$d['clicks']","$d['sessions']=(int)$d['sessions'];$d['pages']=(int)$d['pages'];$d['clicks']")
-              s=patch(s,"'day'=>$paidDay,'sessions'=>0,'clicks'=>0,'orders'=>0","'day'=>$paidDay,'sessions'=>0,'pages'=>0,'clicks'=>0,'orders'=>0")
+          def reg(s,p,r,label):
+              s,n=re.subn(p,r,s)
+              assert n==1,'ANCHOR_'+label
               return s
-          def patch_js(s):
-              s=patch(s,"function oneTimeOrders(row){return Math.max(0,Number(row.orders||0)-Number(row.subscriptions||0));}","""function oneTimeOrders(row){return row.orders===null||row.subscriptions===null?null:Math.max(0,Number(row.orders||0)-Number(row.subscriptions||0));}
-            function pageVisits(report){
-              if(!Array.isArray(report.sources)||!report.sources.every(r=>Number.isSafeInteger(r.pages)&&r.pages>=0))return null;
-              return report.sources.reduce((n,r)=>n+r.pages,0);
-            }
-            function honestSales(row,report,view){
-              const itemUnknown=!['sources','days'].includes(view)&&report.attribution==='aggregate_product_only'&&row.item!=='-';
-              const sourceUnknown=view==='sources'&&row.source!=='unattributed'&&Number(report.totals?.unattributed)>0;
-              if(!itemUnknown&&!sourceUnknown)return row;
-              const r={...row,_sales_unavailable:true};
-              for(const k of ['orders','subscriptions','revenue','subscription_revenue','conversion','club_conversion','bonus_only_orders','monetary_orders']){
-                if(itemUnknown||r[k]==null||Number(r[k])===0)r[k]=null;
-              }
-              return r;
-            }""")
-              s=patch(s,"rows=rows.map(r=>({...r,one_time_orders:oneTimeOrders(r),title:","rows=rows.map(r=>honestSales(r,report,view)).map(r=>({...r,one_time_orders:oneTimeOrders(r),title:")
-              s=patch(s,"completeSections,oneTimeOrders};","completeSections,oneTimeOrders,pageVisits};")
-              s=patch(s,"const format=(key,value)=>['ctr','conversion','club_conversion'].includes(key)?pct(value):['revenue','subscription_revenue'].includes(key)?money.format(Number(value||0)):value===null||value===undefined?'—':number.format(Number(value));","const format=(key,value)=>value==null?'—':['ctr','conversion','club_conversion'].includes(key)?pct(value):['revenue','subscription_revenue'].includes(key)?money.format(Number(value)):number.format(Number(value));")
-              s=patch(s,"sources:[['sessions','Посещения страниц']","sources:[['pages','Посещения страниц']")
-              s=patch(s,"days:[['sessions','Посещения страниц']","days:[['pages','Посещения страниц']")
-              s=patch(s,"view==='sources'?'sessions':view==='days'?'day':'clicks'","view==='sources'?'pages':view==='days'?'day':'clicks'")
-              s=patch(s,"sources:'sessions',days:'day'","sources:'pages',days:'day'")
-              s=patch(s,"ctr:'CTR по просмотрам'","ctr:'CTR по сеансам'")
-              s=patch(s,"conversion:'Заказы / просмотры строки'","conversion:'Заказы / сеансы строки'")
-              s=patch(s,"club_conversion:'Подписки / просмотры строки'","club_conversion:'Подписки / сеансы строки'")
-              s=patch(s,"sessions:'Посещения страниц',pages:'Открытия страниц'","sessions:'Сеансы загрузки',pages:'Посещения страниц',bonus_only_orders:'Покупки полностью за бонусы',monetary_orders:'Заказы с денежной частью'")
-              s=patch(s,"$('total-sessions').textContent=number.format(data.totals.sessions);","$('total-sessions').textContent=format('pages',pageVisits(data));")
-              s=patch(s,"$('total-club').textContent='из них подписок — '+number.format(data.totals.subscriptions);","$('total-club').textContent='подписок — '+number.format(data.totals.subscriptions)+(data.totals.bonus_only_orders==null?'':' · полностью за бонусы — '+number.format(data.totals.bonus_only_orders));")
-              line=next(l for l in s.splitlines() if "$('detail-title').textContent=title(row);" in l)
-              s=patch(s,line,line+"\n    if(row._sales_unavailable)$('detail-section').textContent+=' · Прочерк: точная привязка покупок неизвестна.';")
-              line=next(l for l in s.splitlines() if "$('updated').textContent='Обновлено" in l)
-              s=patch(s,line,patch(line,"data.totals.unattributed+'.';","data.totals.unattributed+'.'+(data.attribution==='aggregate_product_only'||Number(data.totals.unattributed)>0?' Прочерк в оплатах — нет точных данных о привязке.':'');"))
-              return s
-          def validate(desired):
-              with tempfile.TemporaryDirectory() as t:
-                  p=pathlib.Path(t)
-                  (p/'report.php').write_bytes(desired['api/numi-insights.php'])
-                  (p/'report.cjs').write_bytes(desired['insights/insights.js'])
-                  subprocess.run(['php','-l',str(p/'report.php')],check=True)
-                  subprocess.run(['node','--check',str(p/'report.cjs')],check=True)
-                  subprocess.run(['node','-e',"""const a=require(process.argv[1]),assert=require('node:assert/strict');
-          const r={attribution:'aggregate_product_only',totals:{unattributed:3},rows:[{section:'moment',item:'q_1',title:'Question',clicks:27,orders:0,subscriptions:0,revenue:0},{section:'moment',item:'-',title:'Section',orders:3,subscriptions:1,bonus_only_orders:1}],sources:[{source:'telegram',campaign:'-',pages:9,sessions:4,orders:0,revenue:0},{source:'unattributed',campaign:'-',pages:0,sessions:0,orders:3,revenue:100}]};
-          const q=a.filteredRows(r,'interest',{kind:'question'})[0];assert.equal(q.clicks,27);assert.equal(q.orders,null);assert.equal(q.one_time_orders,null);assert.equal(q.revenue,null);assert.equal(a.pageVisits(r),9);const src=a.filteredRows(r,'sources');assert.equal(src[0].orders,null);assert.equal(src[1].orders,3);assert.equal(a.filteredRows(r,'sales',{section:'moment',kind:'section'})[0].orders,3);console.log('Report fixture checks passed');""",str(p/'report.cjs')],check=True)
+          names=['api/numi-insights.php','assets/numi-insights-v2.js','wallet-client.js','redflag-feature.js','moment/moment.js','app.js','index.html','moment/index.html','insights/insights.js','insights/index.html']
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              root=f.pwd().rstrip('/');base=root+'/www/'+DOMAIN+'/'
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              def write(p,b):
-                  f.storbinary('STOR '+p,io.BytesIO(b))
-                  if read(p)!=b: raise RuntimeError('FTP checksum mismatch')
-              paths=['api/numi-insights.php','insights/insights.js','insights/index.html']
-              old={p:read(base+p) for p in paths}
-              html=old[paths[2]].decode()
-              if 'total-sessions' not in html or 'insights.js' not in html: raise RuntimeError('Unexpected dashboard')
-              newhtml,n=__import__('re').subn(r'((?:src=["\x27])(?:/insights/|\./)?insights\.js)(?:\?[^"\x27]*)?(["\x27])',r'\g<1>?v=accuracy-20261204\2',html)
-              if n!=1: raise RuntimeError('Unexpected dashboard script reference')
-              desired={paths[0]:patch_php(old[paths[0]].decode()).encode(),paths[1]:patch_js(old[paths[1]].decode()).encode(),paths[2]:newhtml.encode()}
-              validate(desired)
-              backup=root+'/site-safeguard-backups/insights-accuracy-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
-              f.mkd(backup)
-              for p,b in old.items(): write(backup+'/'+p.replace('/','__')+'.bak',b)
-              if any(read(base+p)!=b for p,b in old.items()):raise RuntimeError('Concurrent live edit')
-              touched=[]
+              before={n:read(root+n) for n in names}
+              catalog=read(root+'moment/questions.json')
+              store=read(root+'store-catalog.json')
+          after={}
+          def src(n):return before[n].decode()
+          def putnew(n,s):after[n]=s.encode()
+          php=src(names[0])
+          anchor="'checkout_once','checkout_club','search'"
+          php=once(php,anchor,anchor+",'q_click','q_quote','q_offer','q_button','q_low','q_login','q_topup','q_buy','q_error','q_unavailable','q_received','q_owned'",'TYPES')
+          php=once(php,'function niReport(PDO $db,string $from,string $to): array {',FUNNEL_HELPER+'\nfunction niReport(PDO $db,string $from,string $to): array {','REPORT_HELPER')
+          php=once(php,'FROM numi_insights_events WHERE created_at>=? AND created_at<? GROUP BY section,item',"FROM numi_insights_events WHERE created_at>=? AND created_at<? AND item NOT LIKE 'qf:%' GROUP BY section,item",'OLD_REPORT_ISOLATION')
+          php=once(php,"'payment_status'=>","'question_funnel'=>niQuestionFunnel($db,$start,$end),'question_funnel_since'=>'2026-12-06','payment_status'=>",'REPORT_OUTPUT')
+          putnew(names[0],php)
+          collector=src(names[1])
+          anchor="    const once=(type,context)=>"
+          collector=once(collector,anchor,'''    // Whitelist only anonymous question identity and a fixed stage; no dates, account,
+              // free text, payment key, balance or error details ever leave the browser.
+              function questionStage(item,stage){
+                if(!['q_click','q_quote','q_offer','q_button','q_low','q_login','q_topup','q_buy','q_error','q_unavailable','q_received','q_owned'].includes(stage))return;
+                const id=item?.question_id,cat=item?.category;
+                if(item?.product_code==='moment_question'&&typeof id==='string'&&/^[a-z]+-[0-9]{3}$/.test(id)){
+                  send(stage,row('moment','qf:'+id,''));
+                }else if(item?.product_code==='redflag_question'&&typeof cat==='string'&&typeof id==='string'&&/^[a-z-]{1,24}$/.test(cat)&&/^[a-z0-9-]{1,44}$/.test(id)){
+                  send(stage,row('redflag','qf:'+cat+':'+id,''));
+                }
+              }
+          '''+anchor,'STAGE_FUNCTION')
+          anchor="      const context=el.matches("
+          collector=once(collector,anchor,'''      if(!el.disabled&&el.getAttribute('aria-expanded')!=='true'){
+                  const momentId=el.getAttribute('aria-controls')?.match(/^moment-answer-([a-z]+-[0-9]{3})$/)?.[1];
+                  if(el.matches('.question-entry')&&momentId)questionStage({product_code:'moment_question',question_id:momentId},'q_click');
+                  const rf=el.closest('.redflag-question');
+                  if(el.matches('.redflag-question-toggle')&&rf?.dataset.insightPaidCategory)
+                    questionStage({product_code:'redflag_question',category:rf.dataset.insightPaidCategory,question_id:rf.dataset.questionId},'q_click');
+                }
+          '''+anchor,'CLICK_STAGE')
+          anchor="window.NumiInsights=Object.freeze({"
+          collector=once(collector,anchor,anchor+"questionStage:safe(questionStage),",'PUBLIC_STAGE')
+          putnew(names[1],collector)
+          client=src(names[2])
+          # Instrument the transport without changing its result, exceptions, purchase identity or payment flow.
+          anchor='export async function walletRequest(action,payload={}){'
+          client=once(client,anchor,'''function questionMetric(item,stage){
+            try{window.NumiInsights?.questionStage?.(item,stage);}catch(_){}
+          }
+          const metricContext=new WeakMap();
+          function metricError(item,error){
+            const code=String(error?.message||"");
+            questionMetric(item,code==="LOGIN_REQUIRED"?"q_login":
+              ["REAL_INSUFFICIENT_BALANCE","INSUFFICIENT_BALANCE"].includes(code)?"q_low":
+              ["REAL_MATERIAL_NOT_READY","ITEM_NOT_READY","UNKNOWN_QUESTION"].includes(code)?"q_unavailable":"q_error");
+          }
+          export async function walletRequest(action,payload={}){
+            const measure=action==="wallet_quote"||action==="wallet_buy";
+            if(measure)questionMetric(payload.item,action==="wallet_quote"?"q_quote":"q_buy");
+            try{''','WALLET_START')
+          anchor='  return data;\n}'
+          client=once(client,anchor,'''  if(measure&&action==="wallet_quote"){
+              if(data.owned===true)questionMetric(payload.item,"q_owned");
+              else if(data.ready===true)questionMetric(payload.item,"q_offer");
+              else questionMetric(payload.item,"q_unavailable");
+            }
+            return data;
+            }catch(error){if(measure)metricError(payload.item,error);throw error;}
+          }''','WALLET_END')
+          anchor='b.addEventListener("click",callback);container.append(b);return b;'
+          client=once(client,anchor,'''b.addEventListener("click",callback);
+            if(callback===openWalletTopup)b.addEventListener("click",()=>questionMetric(metricContext.get(container),"q_topup"),{capture:true});
+            container.append(b);return b;''','TOPUP_CLICK')
+          anchor='  if(!container||typeof onMaterial!=="function")throw new Error("INVALID_PURCHASE_TARGET");'
+          client=once(client,anchor,anchor+'\n  metricContext.set(container,item);','CONTEXT')
+          # Actual balance blocker: instrument the existing message branch, not an estimated balance.
+          matches=list(re.finditer(r'(?m)^([ \t]*)note\(container,"Недостаточно средств на балансе\.[^\n]+',client))
+          assert len(matches)>=1,'BALANCE_NOTE'
+          # Avoid changing generic error-handler note: walletRequest already records its explicit insufficient-balance refusal.
+          start=client.index('export async function showInlinePurchase')
+          before_show=client[:start];show=client[start:]
+          show,n=re.subn(r'(?m)^([ \t]*)(note\(container,"Недостаточно средств на балансе\.)',r'\1questionMetric(item,"q_low");\n\1\2',show)
+          assert n>=1,'LOW_BRANCH'
+          # Track an actual displayed buy button and a successfully rendered answer.
+          show,n=re.subn(r'(?m)^([ \t]*)(const buyButton=action\()',r'\1questionMetric(item,"q_button");\n\1\2',show)
+          assert n==1,'BUY_BUTTON'
+          show=once(show,'      await onMaterial(material,result.entitlement_id);\n      pending.delete(id);','      await onMaterial(material,result.entitlement_id);\n      questionMetric(item,"q_received");\n      pending.delete(id);','ANSWER_RECEIVED')
+          client=before_show+show
+          putnew(names[2],client)
+          rf=src(names[3])
+          anchor='  article.dataset.questionId = question.id;'
+          rf=once(rf,anchor,anchor+'''
+            if(!question.isFree&&!question.isComingSoon&&!ownerDraftAccess){
+              const c=[...categoryStates].find(([,v])=>v===state)?.[0];
+              if(c)article.dataset.insightPaidCategory=c;
+            }''','REDFLAG_ID')
+          rf=reg(rf,r'wallet-client\.js\?v=[A-Za-z0-9_.-]+','wallet-client.js?v='+version,'RF_WALLET_VERSION')
+          putnew(names[3],rf)
+          moment=reg(src(names[4]),r'wallet-client\.js\?v=[A-Za-z0-9_.-]+','wallet-client.js?v='+version,'MOMENT_WALLET_VERSION')
+          putnew(names[4],moment)
+          app=reg(src(names[5]),r'redflag-feature\.js\?v=[A-Za-z0-9_.-]+','redflag-feature.js?v='+version,'APP_RF_VERSION')
+          putnew(names[5],app)
+          home=reg(src(names[6]),r'(<script[^>]+src="app\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],'HOME_APP_VERSION')
+          home=reg(home,r'numi-insights-v2\.js\?v=[A-Za-z0-9_.-]+','numi-insights-v2.js?v='+version,'HOME_TRACKER_VERSION')
+          putnew(names[6],home)
+          mh=reg(src(names[7]),r'(<script[^>]+src="\./moment\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],'MOMENT_VERSION')
+          mh=reg(mh,r'numi-insights-v2\.js\?v=[A-Za-z0-9_.-]+','numi-insights-v2.js?v='+version,'MOMENT_TRACKER_VERSION')
+          putnew(names[7],mh)
+          dash=src(names[8])
+          dash=once(dash,'const columns={interest:','const columns={funnel:[["q_click","Нажатия"],["q_offer","Цена"],["q_low","Не хватило"],["q_buy","Покупка"],["q_error","Ошибки"],["q_money","За деньги"],["q_bonus","За бонусы"],["q_gift","Подарки"]],interest:','FUNNEL_COLUMNS')
+          dash=once(dash,'const metrics={impressions:', '''const metrics={q_click:"Нажатия на платный вопрос",q_quote:"Запросы цены",q_offer:"Цена успешно получена",q_button:"Показана кнопка покупки",q_low:"Недостаточно средств",q_login:"Требовался вход",q_topup:"Переходы к пополнению",q_buy:"Запросы покупки",q_error:"Ошибки запросов",q_unavailable:"Временно недоступно",q_received:"Ответ показан после покупки",q_owned:"Ответ уже доступен",q_money:"Заказы с денежной частью",q_bonus:"Заказы полностью за бонусы",q_gift:"Подарочные ответы",q_orders:"Подтверждённые заказы всего",q_revenue:"Денежная выручка, ₽",impressions:''','FUNNEL_METRICS')
+          dash=once(dash,"let rows=(view==='sources'?report.sources:view==='days'?report.days:report.rows)||[];","let rows=(view==='funnel'?report.question_funnel:view==='sources'?report.sources:view==='days'?report.days:report.rows)||[];",'FUNNEL_ROWS')
+          dash=once(dash,"if(!['sources','days'].includes(view))rows=completeSections(rows);","if(!['sources','days','funnel'].includes(view))rows=completeSections(rows);",'FUNNEL_NO_SECTIONS')
+          dash=once(dash,"const headings={interest:","const headings={funnel:['ПЛАТНЫЕ ВОПРОСЫ','Где теряются покупки'],interest:",'FUNNEL_HEADING')
+          dash=once(dash,"({interest:'clicks',sales:'orders'","({funnel:'q_click',interest:'clicks',sales:'orders'",'FUNNEL_SORT')
+          # Export the new counters too.
+          dash=once(dash,"'pages','checkouts'];","'pages','checkouts','q_click','q_quote','q_offer','q_button','q_low','q_login','q_topup','q_buy','q_error','q_unavailable','q_received','q_owned','q_money','q_bonus','q_gift','q_orders','q_revenue'];",'FUNNEL_CSV_KEYS')
+          dash=once(dash,"'Открытия страниц','Выбор покупки'];","'Открытия страниц','Выбор покупки','Нажатия на платный вопрос','Запросы цены','Цена получена','Кнопка покупки','Недостаточно средств','Требовался вход','Переходы к пополнению','Запросы покупки','Ошибки запросов','Недоступно','Ответ показан','Уже доступен','Заказы с денежной частью','За бонусы','Подарки','Все заказы вопроса','Денежная выручка'];",'FUNNEL_CSV_NAMES')
+          # Keep current dashboard logic and explanatory note separate.
+          anchor="    $('table-kicker').textContent=headings[view][0];$('table-heading').textContent=headings[view][1];"
+          dash=once(dash,anchor,anchor+"\n    $('funnel-note').hidden=view!=='funnel';",'FUNNEL_NOTE')
+          dash=once(dash,"['revenue','subscription_revenue'].includes(key)?money.format(Number(value))","['revenue','subscription_revenue','q_revenue'].includes(key)?money.format(Number(value))",'FUNNEL_MONEY')
+          # Count real orders from DB, not the legacy row attribution display.
+          putnew(names[8],dash)
+          html=src(names[9])
+          html=once(html,'<button data-view="sales">Покупки</button>','<button data-view="sales">Покупки</button><button data-view="funnel">Путь к покупке</button>','FUNNEL_TAB')
+          html=once(html,'<p id="result-count" class="result-count"></p>','<p id="funnel-note" class="result-count" hidden>Новые этапы фиксируются с 6 декабря 2026 года, после обновления. Нажатия и запросы — действия, а не уникальные люди. «Цена» означает успешный ответ сервера; «Покупка» — запрос покупки, не списание. Точные оплаченные заказы, бонусы и подарки берутся из базы за весь выбранный период. Нажмите вопрос для остальных этапов. При отключённой аналитике действия не собираются. Заказы с денежной частью включают смешанную оплату.</p><p id="result-count" class="result-count"></p>','FUNNEL_NOTE_HTML')
+          html=reg(html,r'((?:src=["\x27])(?:/insights/|\./)?insights\.js)(?:\?[^"\x27]*)?(["\x27])',lambda m:m[1]+'?v='+version+m[2],'DASH_VERSION')
+          putnew(names[9],html)
+          print('FUNNEL_PATCH_READY files='+str(len(after)),flush=True)
+          # Offline fixture: existing report owner gate is unchanged; exercise new query on local MySQL,
+          # not the actual database. No generated answers, payment requests, or actual visitor data.
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d);(p/'report.php').write_bytes(after[names[0]])
+              subprocess.run(['php','-l',str(p/'report.php')],check=True)
+              for n in names:
+                  if n.endswith('.js'):
+                      t=p/(n.replace('/','_')+'.mjs');t.write_bytes(after[n]);subprocess.run(['node','--check',str(t)],check=True)
+              t=p/'report.cjs';t.write_bytes(after[names[8]])
+              subprocess.run(['node','-e',"""const a=require(process.argv[1]),assert=require('node:assert/strict');
+          const r={attribution:'aggregate_product_only',totals:{unattributed:0},rows:[{section:'moment',item:'q_legacy',title:'old',clicks:2,orders:0,subscriptions:0}],question_funnel:[{section:'moment',item:'qf:self-013',title:'Question',q_click:3,q_buy:2,q_money:1,q_bonus:1,q_gift:1,q_orders:3}],sources:[],days:[]};
+          const f=a.filteredRows(r,'funnel',{kind:'question',sort:'q_click'});assert.equal(f.length,1);assert.equal(f[0].q_money,1);assert.equal(f[0].q_gift,1);assert.equal(a.filteredRows(r,'interest',{kind:'question'})[0].orders,null);assert.ok(a.csv(f).includes('Подарки'));console.log('FUNNEL_DASHBOARD_OK');""",str(t)],check=True)
+              fixture=p/'fixture.php'
+              fixture.write_text(r'''<?php
+          define('NI_TEST',true);
+          require $argv[1];
+          $db=new PDO('mysql:host=127.0.0.1;port=3306;dbname=numi_money_fixture;charset=utf8mb4','root','test',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec("CREATE TABLE numi_insights_events(section VARCHAR(24),item VARCHAR(80),event_type VARCHAR(24),created_at DATETIME)");
+          $db->exec("CREATE TABLE numi_orders(product_code VARCHAR(64),resource_id VARCHAR(128),amount_kopeks INT,provider VARCHAR(50),status VARCHAR(16),currency CHAR(3),verified_at DATETIME)");
+          $q=$db->prepare("INSERT INTO numi_insights_events VALUES('moment','qf:self-013',?,'2026-12-06 19:00:00')");
+          foreach(['q_click','q_click','q_offer','q_low','q_topup','q_buy','q_received'] as $e)$q->execute([$e]);
+          $o=$db->prepare("INSERT INTO numi_orders VALUES(?,?,?,? ,?,'RUB','2026-12-06 19:00:00')");
+          foreach([['moment_question','moment:self-013:1990-04-15:2026-12-06:r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',4900,'real_wallet','paid'],
+          ['moment_question','moment:self-013:1990-04-15:2026-12-06:r-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',0,'referral_bonus','paid'],
+          ['moment_question','moment:self-013:1990-04-15:2026-12-06',0,'club_question_gift','paid'],
+          ['moment_question','moment:self-013:1990-04-15:2026-12-06',10000,'test','paid'],
+          ['moment_question','moment:self-013:1990-04-15:2026-12-06',10000,'real_wallet','pending'],
+          ['redflag_question','redflag:family:kindness:1990-04-15',2000,'real_wallet','paid']] as $row)$o->execute($row);
+          $r=niQuestionFunnel($db,'2026-12-06 00:00:00','2026-12-07 00:00:00',['moment:qf:self-013'=>'Правильное название','redflag:qf:family:kindness'=>'Другой вопрос']);
+          $index=[];foreach($r as $v)$index[$v['section']]=$v;
+          $a=$index['moment'];$b=$index['redflag'];
+          if($a['q_click']!==2||$a['q_low']!==1||$a['q_topup']!==1||$a['q_buy']!==1||$a['q_money']!==1||$a['q_bonus']!==1||$a['q_gift']!==1||$a['q_orders']!==3||$a['q_revenue']!=49||$b['q_money']!==1||str_contains(json_encode($r),'1990-04-15'))throw new RuntimeException('FUNNEL_FIXTURE');
+          if(niQuestionFunnel($db,'2026-12-04 00:00:00','2026-12-05 00:00:00',[])!==[])throw new RuntimeException('RANGE');
+          $e=['id'=>'00000000-0000-4000-8000-000000000001','session'=>'00000000-0000-4000-8000-000000000002','type'=>'q_offer','section'=>'moment','item'=>'qf:self-013'];
+          if(niEvent($e)['type']!=='q_offer')throw new RuntimeException('EVENT_TYPE');
+          echo "FUNNEL_DATABASE_FIXTURE_OK\n";
+          ''')
+              subprocess.run(['php',str(fixture),str(p/'report.php')],check=True)
+          def get(n):
+              req=urllib.request.Request(origin+n+('?' if '?' not in n else '&')+'audit='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Numi release verification'})
+              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_VERIFY'
+              backup='site-safeguard-backups/question-funnel-'+str(time.time_ns());f.mkd(backup)
+              for i,n in enumerate(names):
+                  assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                  put(backup+'/'+str(i)+'.bak',before[n]);put(backup+'/'+str(i)+'.ready',after[n])
+              changed=[]
               try:
-                  for p,b in desired.items():
-                      touched.append(p);write(base+p,b)
-                  def get(p):
-                      req=urllib.request.Request('https://'+DOMAIN+'/'+p,headers={'Cache-Control':'no-cache','User-Agent':'Numi release verification'})
-                      with urllib.request.urlopen(req,timeout=25) as res:return res.read()
-                  status=json.loads(get('api/numi-insights.php?action=health'))
-                  if not status.get('ok') or not status.get('database'):raise RuntimeError('Analytics health failed')
+                  for i,n in enumerate(names):
+                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+str(i)+'.ready',root+n);changed.append((i,n));assert read(root+n)==after[n]
+                  h=json.loads(get('api/numi-insights.php?action=health'));assert h['ok'] and h['database'],'INSIGHTS_HEALTH'
                   try:
-                      get('api/numi-insights.php')
-                      raise RuntimeError('Report unexpectedly accessible')
-                  except urllib.error.HTTPError as e:
-                      if e.code!=401:raise
-                  for p in paths[1:]:
-                      if sha(get(p+'?verify='+str(time.time_ns())))!=sha(desired[p]):raise RuntimeError('HTTP checksum mismatch')
-                  print('INSIGHTS_ACCURACY_RELEASE success=true backup=true http_verified=true schema_unchanged=true checkout_unchanged=true')
+                      get('api/numi-insights.php');raise RuntimeError('REPORT_PUBLIC')
+                  except urllib.error.HTTPError as e:assert e.code==401,'OWNER_GATE'
+                  for n in names[1:]:assert get(n)==after[n],'HTTP_ASSET_MISMATCH'
+                  sales=json.loads(get('moment/sales-status.php'));assert all(sales.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
+                  print('QUESTION_FUNNEL_RELEASE_OK owner_only=true actual_orders=true consent_unchanged=true model_calls=0 payment_calls=0 backups=true',flush=True)
               except BaseException:
-                  for p in reversed(touched):write(base+p,old[p])
-                  print('INSIGHTS_ACCURACY_RELEASE rolled_back=true')
+                  for i,n in reversed(changed):
+                      if read(root+n)==after[n]:f.rename(backup+'/'+str(i)+'.bak',root+n)
+                  print('ROLLBACK_COMPLETED',flush=True)
                   raise
+          
           PY
