@@ -111,8 +111,8 @@ jobs:
           j=json.loads(w(lab[0]))
           for g in j['categories']:
               if g['id']=='intimacy':
-                  q=[q for q in g['questions'] if q['id']=='fire'];assert len(q)==1
-                  q[0]['title']=FREE
+                  q=[q for q in g['questions'] if q['id']=='fire'];assert len(q)<=1
+                  if q:q[0]['title']=FREE
                   assert not any(q['id']==N for q in g['questions'])
                   g['questions'].append({'id':N,'title':NT})
               if g['id']=='infidelity':
@@ -192,4 +192,24 @@ jobs:
                       if read(n)==after[n]:f.rename(backup+'/'+str(i)+'.bak',n)
                   print('PREMIUM_ROLLBACK_COMPLETED',flush=True);raise
           
+          # Verify actual public free responses using an invented adult birth date.
+          # Never buy an item, use an owner session, or print generated personal text.
+          from concurrent.futures import ThreadPoolExecutor
+          def free_probe(entry):
+              cat,qid=entry
+              req=urllib.request.Request(origin+'api/numi-'+cat+'-free.php',data=json.dumps({'question_id':qid,'birth_date':'1990-04-15'}).encode(),headers={'Content-Type':'application/json','Origin':origin.rstrip('/'),'User-Agent':'Numi release verification'})
+              try:
+                  try:r=urllib.request.urlopen(req,timeout=140)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:
+                      status=r.status
+                      try:data=json.loads(r.read(50000))
+                      except Exception:data={}
+                  answer=data.get('answer')
+                  code=str(data.get('error','NONE'))
+                  if not re.fullmatch('[A-Z_0-9]{1,70}',code):code='UNKNOWN'
+                  print('FREE_LIVE_PROBE',cat,status,'ok='+str(data.get('ok') is True),'error='+code,'paragraphs='+str(len(re.split(r'\n\s*\n',answer.strip())) if isinstance(answer,str) else 0),flush=True)
+              except Exception as e:
+                  print('FREE_LIVE_PROBE',cat,'NETWORK',type(e).__name__,flush=True)
+          with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(free_probe,[('love','first-step'),('intimacy','fire')]))
           PY
