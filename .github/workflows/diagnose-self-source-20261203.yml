@@ -1,4 +1,4 @@
-name: Inspect full live question quote
+name: Verify actual Club gift eligibility counts
 on:
   push:
     branches: [main]
@@ -19,16 +19,24 @@ jobs:
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re
+          import ftplib,ssl,io,os,time,secrets,hashlib,urllib.request,urllib.error,json
+          root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          token=secrets.token_hex(32)
+          name='moment/cohort-check-'+secrets.token_hex(18)+'.php'
+          php="<?php\ndeclare(strict_types=1);\nheader('Cache-Control: no-store');\nheader('Content-Type: application/json');\nif(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}\ntry{\n    require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';\n    require_once dirname(__DIR__,3).'/private/numi-account-20261031/moment-love-paid.php';\n    $db=naDB();\n    $db->exec('START TRANSACTION READ ONLY');\n    $rows=$db->query(\"SELECT DISTINCT a.id,a.email,a.email_verified_at,o.provider,CASE WHEN o.amount_kopeks>0 THEN 'positive' ELSE 'zero' END AS amount_type\n       FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id JOIN numi_accounts a ON a.id=e.account_id\n       WHERE e.product_code='club_month' AND e.resource_id='club' AND e.status='active' AND e.expires_at>UTC_TIMESTAMP()\n       AND o.status='paid' AND o.verified_at IS NOT NULL\")->fetchAll(PDO::FETCH_ASSOC);\n    $counts=[];$seen=[];\n    foreach($rows as $a){\n        $kind=(string)$a['provider'].'/'.$a['amount_type'];\n        if(!isset($counts[$kind]))$counts[$kind]=['accounts'=>0,'eligible'=>0,'owner_excluded'=>0,'zero_remaining'=>0];\n        $counts[$kind]['accounts']++;\n        $remaining=momClubGiftRemaining($db,$a);\n        if(naTestOwner($a))$counts[$kind]['owner_excluded']++;\n        elseif($remaining>0)$counts[$kind]['eligible']++;\n        else $counts[$kind]['zero_remaining']++;\n        $seen[$a['id']]=true;\n    }\n    $giftOnly=0;\n    try{\n        $ids=$db->query(\"SELECT DISTINCT account_id FROM numi_gift_club WHERE activated_at IS NOT NULL AND expires_at>UTC_TIMESTAMP()\")->fetchAll(PDO::FETCH_COLUMN);\n        foreach($ids as $id)if(!isset($seen[$id]))$giftOnly++;\n    }catch(PDOException $e){if($e->getCode()!=='42S02')throw $e;}\n    $db->rollBack();\n    echo json_encode(['ok'=>true,'active_paid_order_accounts'=>count($seen),'groups'=>$counts,'gift_only_accounts'=>$giftOnly],JSON_THROW_ON_ERROR);\n}catch(Throwable $e){http_response_code(503);echo json_encode(['ok'=>false,'error'=>get_class($e)]);}\n".replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
-              def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
-              base='private/numi-account-20261031/'
-              web='www/xn--c1adkkdfjbp1a4l.online/'
-              s=read(base+'wallet-real-payment.php');i=s.index("if($action==='wallet_quote')");j=s.index("if($action===",i+10);print('QUOTE_ROUTE',s[i:j])
-              s=read(web+'wallet-client.js');i=s.index('export async function showInlinePurchase');print('CLIENT_PURCHASE',s[i:i+10500])
-              s=read(web+'moment/index.html');print('SCRIPTS',re.findall(r'<script[^>]+src=[^>]+>',s))
-              s=read(web+'index.html');print('LINKS',re.findall(r'<a[^>]+href=["\x27][^"\x27]*moment/[^"\x27]*["\x27][^>]*>',s)[:20])
-              print('READ_OK')
+              try:
+                  f.storbinary('STOR '+root+name,io.BytesIO(php))
+                  req=urllib.request.Request(origin+name,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
+                  try:r=urllib.request.urlopen(req,timeout=25)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:
+                      d=json.load(r)
+                      print('CLUB_COHORT_AGGREGATE',json.dumps(d,ensure_ascii=True))
+                      assert r.status==200 and d.get('ok') is True,'AGGREGATE_FAILED'
+              finally:
+                  f.delete(root+name)
+          print('READ_ONLY_AGGREGATE_COMPLETE')
           PY
