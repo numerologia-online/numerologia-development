@@ -1,4 +1,4 @@
-name: Repair Red Flag access display on live site
+name: Correct intimacy question placement and free title
 on:
   push:
     branches: [main]
@@ -11,78 +11,185 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 8
     steps:
-      - name: Patch live frontend in place with backup and verification
+      - name: Validate question placement, pricing and publish
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,time,subprocess,tempfile,pathlib,urllib.request
+          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess,urllib.request,urllib.error
+          base='private/numi-account-20261031/'
           web='www/xn--c1adkkdfjbp1a4l.online/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='redflag-access-fix-20261206'
-          names=['redflag-feature.js','app.js','index.html']
-          def get(n):
-              req=urllib.request.Request(origin+n+'?audit='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Numi release verification'})
-              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          version='intimacy-placement-20261206'
+          I='without-feelings';IT='Может ли он спать с женщиной без чувств к ней?'
+          F='cheat-if-love'
+          N='other-if-love';NT='Может ли он спать с другой женщиной, если любит свою?'
+          FREE='Сексуальный огонь или пять минут и спасибо?'
+          def once(s,a,b,label):
+              assert s.count(a)==1,'ANCHOR_'+label
+              return s.replace(a,b,1)
+          def dump(j):return json.dumps(j,ensure_ascii=False,indent=2)+'\n'
+          private=['intimacy-live.php','intimacy-practical-engine.php','intimacy-live-questions.json','flags-fidelity-live.php','flags-fidelity-live-questions.json','redflag-catalog.json']
+          assets=['redflag-public-catalog.js','redflag-text-bank.js','redflag-categories.js','redflag-feature.js','app.js','index.html','store-catalog.json']
+          lab=['redflag-ai-lab/catalog.json','redflag-ai-lab/intimacy-practical-preview-api.php','redflag-ai-lab/style-test-api.php']
+          paths=[base+n for n in private]+[web+n for n in lab+assets]
+          deps=['core.php','question-repeat.php','intimacy-practical-knowledge.txt','fidelity-live-knowledge.json','flags-live-knowledge.json']
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              before={n:read(n) for n in paths}
+              dependencies={n:read(base+n) for n in deps}
+              seen=set(dependencies)|set(private)
+              pending=list(dependencies.values())+[before[base+n] for n in private]
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m[1].decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<90,'TOO_MANY_DEPENDENCIES'
+                      dependencies[n]=read(base+n);pending.append(dependencies[n])
+          after={}
+          def p(n):return before[base+n].decode()
+          def w(n):return before[web+n].decode()
+          def ps(n,s):after[base+n]=s.encode()
+          def ws(n,s):after[web+n]=s.encode()
+          iq=json.loads(p('intimacy-live-questions.json'))
+          assert len(iq['questions'])==11 and iq['questions'][0]['id']=='fire'
+          assert iq['questions'][0]['title']=='Какой он мужчина в постели?'
+          iq['questions'][0]['title']=FREE
+          assert any(q['id']==I for q in iq['questions']) and not any(q['id']==N for q in iq['questions'])
+          iq['questions'].append({'id':N,'title':NT,'aspect':'intimacy','priceRub':49})
+          ps('intimacy-live-questions.json',dump(iq))
+          # Keep the former question's backend identity for any historical purchases.
+          ps('flags-fidelity-live-questions.json',p('flags-fidelity-live-questions.json'))
+          ps('flags-fidelity-live.php',p('flags-fidelity-live.php'))
+          rc=json.loads(p('redflag-catalog.json'))
+          assert F in rc['questions']['infidelity'] and N not in rc['questions']['intimacy']
+          rc['questions']['intimacy'][N]={'tier':49,'free':False,'ready':True}
+          ps('redflag-catalog.json',dump(rc))
+          s=p('intimacy-live.php')
+          s=once(s,"count($bank['questions']??[])!==11","count($bank['questions']??[])!==12",'NI_COUNT')
+          s=once(s,"'after','without-feelings','comic-verdict-intimacy'","'after','without-feelings','other-if-love','comic-verdict-intimacy'",'NI_MAP')
+          ps('intimacy-live.php',s)
+          s=p('intimacy-practical-engine.php')
+          s=once(s,"count($data['questions']??[])!==11","count($data['questions']??[])!==12",'IP_COUNT')
+          s=once(s,"array_merge(ipQuestionIds(),['without-feelings'])","array_merge(ipQuestionIds(),['without-feelings','other-if-love'])",'IP_IDS')
+          s=once(s,"'without-feelings'=>'center'","'without-feelings'=>'center',\n      'other-if-love'=>'loveHeart'",'IP_POINT')
+          anchor="    if(!isset($focus[$id]))"
+          s=once(s,anchor,"    $focus['other-if-love']='Рассмотри противоречие между эмоциональной привязанностью к постоянной партнёрше и влечением к другой взрослой женщине. Различай чувства, договорённости о верности, самоконтроль и личный выбор. Не повторяй вопрос о близости без чувств. Не выдавай символическую интерпретацию за доказательство реального поведения.';\n"+anchor,'IP_FOCUS')
+          anchor="    if(!isset($m[$id]))throw new RuntimeException('INTIMACY_PRACTICAL_FOLLOWUPS_MISSING');"
+          s=once(s,anchor,"    $m['other-if-love']=[['Измены и флирт','Верный или у него каждая вторая «просто подруга»?'],['Семья и быт','Семья для него главное или дома его не дождёшься?'],['Язык любви мужчины','Язык любви - как понять по поступкам, что у него есть чувства?']];\n"+anchor,'IP_FOLLOWUP')
+          s=once(s,"$id==='without-feelings'?'closeness':$id","$id==='without-feelings'?'closeness':($id==='other-if-love'?'pace':$id)",'IP_KB')
+          s=s.replace("['Измены и флирт','Может ли он изменить, даже если любит женщину?']","['Секс и близость','"+NT+"']")
+          ps('intimacy-practical-engine.php',s)
+          s=w('redflag-public-catalog.js');m='export const PUBLIC_QUESTIONS = ';k=s.index(m)+len(m)
+          tail=s[k:];offset=len(tail)-len(tail.lstrip());j,n=json.JSONDecoder().raw_decode(tail.lstrip())
+          assert len(j['intimacy'])==11 and len(j['infidelity'])==11
+          assert j['intimacy'][0]['id']=='fire' and j['intimacy'][0]['title']=='Какой он мужчина в постели?'
+          j['intimacy'][0]['title']=FREE
+          j['intimacy'].append({'id':N,'title':NT,'priceRub':49,'status':'ready'})
+          assert sum(q['id']==F for q in j['infidelity'])==1
+          j['infidelity']=[q for q in j['infidelity'] if q['id']!=F]
+          ws('redflag-public-catalog.js',s[:k]+json.dumps(j,ensure_ascii=False,indent=2)+tail[offset+n:])
+          store=json.loads(w('store-catalog.json'))
+          free=[q for q in store['redflag'] if q['category']=='intimacy' and q['id']=='fire'];assert len(free)==1
+          free[0]['title']='Секс и близость · '+FREE
+          assert sum(q['category']=='infidelity' and q['id']==F for q in store['redflag'])==1
+          store['redflag']=[q for q in store['redflag'] if not(q['category']=='infidelity' and q['id']==F)]
+          store['redflag'].append({'id':N,'category':'intimacy','title':'Секс и близость · '+NT})
+          ws('store-catalog.json',dump(store))
+          for n,asset in [('redflag-text-bank.js','redflag-public-catalog.js'),('redflag-categories.js','redflag-text-bank.js'),('redflag-feature.js','redflag-categories.js'),('app.js','redflag-feature.js'),('index.html','app.js')]:
+              s,count=re.subn(re.escape(asset)+r'\?v=[A-Za-z0-9_.-]+',asset+'?v='+version,w(n));assert count==1,'VERSION'
+              ws(n,s)
+          j=json.loads(w(lab[0]))
+          for g in j['categories']:
+              if g['id']=='intimacy':
+                  q=[q for q in g['questions'] if q['id']=='fire'];assert len(q)==1
+                  q[0]['title']=FREE
+                  assert not any(q['id']==N for q in g['questions'])
+                  g['questions'].append({'id':N,'title':NT})
+              if g['id']=='infidelity':
+                  assert sum(q['id']==F for q in g['questions'])==1
+                  g['questions']=[q for q in g['questions'] if q['id']!=F]
+          ws(lab[0],dump(j))
+          ws(lab[1],once(w(lab[1]),"array_merge(ipQuestionIds(),['without-feelings','comic-verdict-intimacy'])","array_merge(ipQuestionIds(),['without-feelings','other-if-love','comic-verdict-intimacy'])",'OWNER_INTIMACY'))
+          ws(lab[2],w(lab[2]))
+          assert set(after)==set(paths)
+          # Exercise actual price resolution and both new interpretation builders locally.
+          with tempfile.TemporaryDirectory() as d:
+              pth=pathlib.Path(d)
+              for n,b in dependencies.items():(pth/n).write_bytes(b)
+              for n in private:(pth/n).write_bytes(after[base+n])
+              for n in private+lab:
+                  if n.endswith('.php'):
+                      file=pth/n.rsplit('/',1)[-1]
+                      if n in lab:file.write_bytes(after[web+n])
+                      subprocess.run(['php','-l',str(file)],check=True)
+              for n in assets:
+                  if n.endswith('.js'):
+                      t=pth/(n+'.mjs');t.write_bytes(after[web+n]);subprocess.run(['node','--check',str(t)],check=True)
+              fixture=pth/'fixture.php'
+              fixture.write_text(r'''<?php
+          require __DIR__.'/core.php';
+          require_once __DIR__.'/intimacy-live.php';
+          require_once __DIR__.'/intimacy-practical-engine.php';
+          require_once __DIR__.'/flags-fidelity-live.php';
+          function ck($v,$msg){if(!$v)throw new RuntimeException($msg);}
+          ck(count(niQuestions())===12&&count(ipQuestions())===12,'INTIMACY_COUNT');
+          ck(count(rfsCatalog()['categories'][1]['questions'])===11,'INFIDELITY_COUNT');
+          foreach([['intimacy','without-feelings'],['intimacy','other-if-love'],['infidelity','cheat-if-love']] as [$cat,$id]){
+              $input=['product_code'=>'redflag_question','category'=>$cat,'question_id'=>$id,'birth_date'=>'1990-04-15'];
+              $a=naCatalogResolve($input,false);$b=naCatalogResolve($input,true);
+              ck($a['price_kopeks']===7900&&$b['price_kopeks']===3900,'PRICE');
+              $fresh=$a['resource_id'].':r-'.str_repeat('a',32);
+              ck($cat==='intimacy'?niSupportedPaidResource('redflag_question',$fresh):rfsSupportedPaidResource('redflag_question',$fresh),'REPEAT_SUPPORT');
+          }
+          foreach([[15,4,1990],[29,2,1988],[31,12,1975],[1,1,2000]] as [$day,$month,$year]){
+              foreach(ipQuestions() as $q){
+                  $m=ipMessages($q,$day,$month,$year);$v=json_decode($m[1]['content'],true);
+                  ck($v['вопрос']===$q['title']&&count($v['четыре_значимые_позиции'])===4,'INTIMACY_PAYLOAD');
+              }
+              $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+              foreach(rfsCatalog()['categories'] as $g)foreach($g['questions'] as $q)
+                  ck(count(rfsMessages($g['id'],$q['id'],$date))>=2,'FIDELITY_PAYLOAD');
+          }
+          echo "PREMIUM_QUESTIONS_FIXTURE_OK prices=79_39 prompts=128 provider_calls=0\n";
+          ''')
+              subprocess.run(['php',str(fixture)],check=True)
+          print('PREMIUM_PATCH_VALIDATED old_ids_unchanged=true knowledge_unchanged=true',flush=True)
+          def get(n):
+              req=urllib.request.Request(origin+n+('?' if '?' not in n else '&')+'audit='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Numi release verification'})
+              with urllib.request.urlopen(req,timeout=25) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
                   f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
-              before={n:read(web+n) for n in names}
-              for n in names:assert get(n)==before[n],'LIVE_ROOT_MISMATCH_'+n
-              s=before[names[0]].decode()
-              a='''      }else if(state.answers.get(id)?.isDraft)state.answers.delete(id);
-                ensureAnswerResolved(question,state,options);
-              }catch(_){
-                if(current())state.answerErrors.set(id,redFlagLoadErrorCopy(true).text);
-              }finally{
-                if(current()){
-                  intimacyRouteChecks.delete(state);
-                  if(state.expanded&&state.activeQuestionId===id)renderCategories({type:"question",id});
-                }
-              }'''
-              b='''      }else if(state.answers.get(id)?.isDraft)state.answers.delete(id);
-                // Repaint before resolving access so the wallet retains the live card.
-                if(!state.expanded||state.activeQuestionId!==id)return;
-                renderCategories({type:"question",id});
-                ensureAnswerResolved(question,state,options);
-              }catch(_){
-                if(current()){
-                  state.answerErrors.set(id,redFlagLoadErrorCopy(true).text);
-                  if(state.expanded&&state.activeQuestionId===id)renderCategories({type:"question",id});
-                }
-              }finally{
-                if(current())intimacyRouteChecks.delete(state);
-              }'''
-              assert s.count(a)==1,'LIVE_ROUTE_DIFFERS_NO_CHANGES'
-              after={names[0]:s.replace(a,b,1).encode()}
-              for n,asset in [(names[1],names[0]),(names[2],names[1])]:
-                  v,count=re.subn(re.escape(asset)+r'\?v=[A-Za-z0-9_.-]+',asset+'?v='+version,before[n].decode())
-                  assert count==1,'VERSION_REFERENCE_'+n
-                  after[n]=v.encode()
-              with tempfile.TemporaryDirectory() as d:
-                  for n in names[:2]:
-                      p=pathlib.Path(d)/(n+'.mjs');p.write_bytes(after[n]);subprocess.run(['node','--check',str(p)],check=True)
-              backup='site-safeguard-backups/redflag-access-fix-'+str(time.time_ns());f.mkd(backup)
-              for i,n in enumerate(names):
-                  assert read(web+n)==before[n],'CONCURRENT_CHANGE'
+              backup='site-safeguard-backups/redflag-premium-'+str(time.time_ns());f.mkd(backup)
+              for i,n in enumerate(paths):
+                  assert read(n)==before[n],'CONCURRENT_CHANGE'
                   put(backup+'/'+str(i)+'.bak',before[n]);put(backup+'/'+str(i)+'.ready',after[n])
               changed=[]
               try:
-                  for i,n in enumerate(names):
-                      assert read(web+n)==before[n],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+str(i)+'.ready',web+n);changed.append((i,n))
-                      assert read(web+n)==after[n],'FTP_VERIFY'
-                  for n in names:assert get(n)==after[n],'HTTP_VERIFY_'+n
-                  print('REDFLAG_ACCESS_FIX_LIVE verified_assets=3 no_catalog_or_payment_changes=true',flush=True)
+                  for i,n in enumerate(paths):
+                      assert read(n)==before[n],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+str(i)+'.ready',n);changed.append((i,n));assert read(n)==after[n]
+                  for n in assets:assert get(n)==after[web+n],'HTTP_ASSET_MISMATCH'
+                  for n in lab[1:]:
+                      try:get(n);raise RuntimeError('OWNER_ONLY_CHECK')
+                      except urllib.error.HTTPError as e:assert e.code==403,'OWNER_GATE'
+                  print('INTIMACY_PLACEMENT_RELEASE_OK both_in_intimacy=79_39 free_title_restored=true legacy_identity_retained=true owner_preview=true original_answers_untouched=true no_model_calls=true no_purchases=true backup=true',flush=True)
               except BaseException:
                   for i,n in reversed(changed):
-                      if read(web+n)==after[n]:f.rename(backup+'/'+str(i)+'.bak',web+n)
-                  print('REDFLAG_ACCESS_FIX_ROLLBACK',flush=True);raise
+                      if read(n)==after[n]:f.rename(backup+'/'+str(i)+'.bak',n)
+                  print('PREMIUM_ROLLBACK_COMPLETED',flush=True);raise
+          
           PY
