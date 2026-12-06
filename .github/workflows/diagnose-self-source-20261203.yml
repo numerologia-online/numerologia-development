@@ -1,4 +1,4 @@
-name: Refresh question catalog cache policy
+name: Inspect full live question quote
 on:
   push:
     branches: [main]
@@ -19,72 +19,16 @@ jobs:
           REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,time,urllib.request,urllib.error,json
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          root='www/xn--c1adkkdfjbp1a4l.online/'
-          def http(path):
-              req=urllib.request.Request(origin+path,headers={'User-Agent':'Mozilla/5.0'})
-              try:r=urllib.request.urlopen(req,timeout=20)
-              except urllib.error.HTTPError as e:r=e
-              with r:return r.status,r.read(),dict((k.lower(),v) for k,v in r.headers.items())
-          def check(path):
-              status,b,h=http(path)
-              print('HTTP',path,status,'gift_banner',b'moment-club-gift-status' in b,'cache',h.get('cache-control'),'age',h.get('age'),'expires',h.get('expires'))
-              return status,b,h
-          check('moment/')
-          check('moment/?v=club-gift-visible-20261206')
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['REG_FTP_USER'],os.environ['REG_FTP_PASSWORD']);f.prot_p()
               def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              def maybe(p):
-                  try:return read(p)
-                  except ftplib.error_perm as e:
-                      if str(e).startswith('550 '):return None
-                      raise
-              def put(p,b):
-                  f.storbinary('STOR '+p,io.BytesIO(b));assert read(p)==b
-              page=read(root+'moment/index.html')
-              assert b'moment-club-gift-status' in page and b'club-gift-visible-20261206' in page,'GIFT_PAGE_MISSING'
-              p=root+'moment/.htaccess'
-              before=maybe(p)
-              marker='# NUMI MOMENT CACHE POLICY 20261206'
-              block='''
-          # NUMI MOMENT CACHE POLICY 20261206
-          <IfModule mod_headers.c>
-            <FilesMatch "^index[.]html$">
-              Header onsuccess unset Cache-Control
-              Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
-              Header always set Pragma "no-cache"
-              Header always set Expires "Thu, 01 Jan 1970 00:00:00 GMT"
-            </FilesMatch>
-          </IfModule>
-          '''
-              assert marker.encode() not in (before or b''),'CACHE_POLICY_ALREADY_EXISTS'
-              after=(before or b'')+b'\n'+block.encode()
-              backup='site-safeguard-backups/moment-cache-'+str(time.time_ns());f.mkd(backup)
-              if before is not None:put(backup+'/htaccess.bak',before)
-              put(backup+'/htaccess.ready',after)
-              assert maybe(p)==before,'CONCURRENT_CHANGE'
-              changed=False
-              try:
-                  f.rename(backup+'/htaccess.ready',p);changed=True
-                  assert read(p)==after
-                  for path in ['moment/','moment/index.html','moment/moment.js?v=club-gift-visible-20261206','moment/club-gift-status-20261206.js?v=club-gift-visible-20261206']:
-                      code,b,h=check(path)
-                      assert code==200,'HTTP_FAILURE_'+path
-                      if path in ('moment/','moment/index.html'):
-                          assert 'no-store' in h.get('cache-control','').lower(),'CACHE_HEADER_MISSING_'+path
-                          assert b'moment-club-gift-status' in b and b'club-gift-visible-20261206' in b,'STALE_HTML_'+path
-                      else:
-                          assert b==read(root+path.split('?')[0]),'STALE_VERSIONED_ASSET_'+path
-                  code,b,h=http('moment/sales-status.php')
-                  d=json.loads(b);assert code==200 and all(d.get(k) is True for k in ('love','money','money25','self25')),'SALES_FLAGS'
-                  assert read(root+'moment/index.html')==page,'PAGE_CHANGED'
-              except BaseException:
-                  if changed and maybe(p)==after:
-                      if before is None:f.delete(p)
-                      else:f.rename(backup+'/htaccess.bak',p)
-                  raise
-          print('MOMENT_CACHE_RELEASE_OK ordinary_url=true html_no_store=true versioned_scripts_verified=true gift_logic_unchanged=true sales_unchanged=true')
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              base='private/numi-account-20261031/'
+              web='www/xn--c1adkkdfjbp1a4l.online/'
+              s=read(base+'wallet-real-payment.php');i=s.index("if($action==='wallet_quote')");j=s.index("if($action===",i+10);print('QUOTE_ROUTE',s[i:j])
+              s=read(web+'wallet-client.js');i=s.index('export async function showInlinePurchase');print('CLIENT_PURCHASE',s[i:i+10500])
+              s=read(web+'moment/index.html');print('SCRIPTS',re.findall(r'<script[^>]+src=[^>]+>',s))
+              s=read(web+'index.html');print('LINKS',re.findall(r'<a[^>]+href=["\x27][^"\x27]*moment/[^"\x27]*["\x27][^>]*>',s)[:20])
+              print('READ_OK')
           PY
