@@ -191,6 +191,8 @@ jobs:
           $addPeriod($c,'2026-12-05 10:00:00','2027-02-01 10:00:00');
           moneyCheck(momClubGiftRemaining($db,['id'=>$c])===5,'EXISTING_RENEWED_MEMBER_FIVE');
           $ci=array_replace($input,['question_id'=>'self-009']);
+          $cq=momClubGiftQuote($db,['id'=>$c],naRealWalletQuote($db,['id'=>$c],$ci,'momPaidReady'));
+          moneyCheck($cq['price_kopeks']===0&&$cq['club_gift_remaining']===5,'EXISTING_MEMBER_QUOTE');
           $giftC=momPaidPurchase($db,['id'=>$c],$config,$ci,'existing-member-gift-0001',0,static fn()=>$answer);
           moneyCheck(momClubGiftRemaining($db,['id'=>$c])===4&&naMaterialEntitlement($db,['id'=>$c],$giftC['entitlement_id'])!==null,'EXISTING_MEMBER_CONSUMPTION');
           // Keep the original expiration after the launch but before a simulated future clock.
