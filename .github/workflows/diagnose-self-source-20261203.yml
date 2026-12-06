@@ -1,4 +1,4 @@
-name: Inspect Club gift eligibility and access
+name: Inspect live gift visibility
 on:
   push:
     branches: [main]
@@ -16,27 +16,28 @@ jobs:
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re
+          import ftplib,ssl,io,os,re,json,urllib.request
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
               base='private/numi-account-20261031/'
               web='www/xn--c1adkkdfjbp1a4l.online/'
-              def fn(s,start):
-                  i=s.index(start);m=re.search(r'\nfunction ',s[i+len(start):]);print(s[i:i+len(start)+m.start()] if m else s[i:])
-              for name in ['wallet-real.php','wallet-real-payment.php','fulfillment.php','core.php','moment-love-paid.php','subscriptions.php']:
-                  s=read(base+name);print('FILE',name)
-                  if name=='wallet-real.php':
-                      for t in ['function naRealWalletHasAccess','function naRealWalletQuote']:fn(s,t)
-                  if name=='moment-love-paid.php':fn(s,'function momPaidPurchase')
-                  if name=='fulfillment.php':fn(s,'function naMaterialEntitlement')
-                  lines=s.splitlines()
-                  for i,l in enumerate(lines):
-                      if any(k in l for k in ["provider IN ('real_wallet","provider IN (\\'real_wallet","provider='real_subscription'","UPDATE numi_orders SET account_id","UPDATE numi_entitlements SET account_id","$data=naRealWalletQuote","$result=momPaidPurchase","$confirmed=$body['expected_price_kopeks']","numi_orders(id,account_id,product_code","CREATE TABLE IF NOT EXISTS numi_orders","ALTER TABLE numi_orders"]):
-                          print('ANCHOR',i+1, '\n'.join(lines[max(0,i-1):i+3])[:1000])
-              s=read(web+'wallet-client.js');print('WALLET_CLIENT')
-              i=s.index('function showInlinePurchase');j=s.index('export function renderInlineMaterial',i);print(s[i:j])
-              s=read(web+'moment/moment.js');print('CLIENT_VERSION');print('\n'.join(l for l in s.splitlines() if 'walletClientUrl' in l))
-              print('GIFT_INSPECTION_OK')
+              def between(s,a,b):
+                  i=s.index(a);j=s.index(b,i+len(a));return s[i:j]
+              for n in ['moment-love-paid.php','wallet-real-payment.php','core.php','wallet-real.php']:
+                  s=read(base+n);print('FILE',n)
+                  if n=='moment-love-paid.php':
+                      print(between(s,'function momClubGiftRemaining','function momClubGiftRequestId'))
+                  elif n=='wallet-real-payment.php':
+                      print(between(s,"if($action==='wallet_status')","if($action==='wallet_quote')")[:9000])
+                      print(between(s,'$data=naRealWalletQuote','$raw=naCatalogResolve')[:3500])
+                  else:
+                      for l in s.splitlines():
+                          if 'naGiftClubExpiry' in l or 'wallet_status' in l or 'naRealWalletStatus' in l:print(l[:400])
+              for n in ['moment/moment.js','wallet-client.js','moment/index.html']:
+                  s=read(web+n);print('FILE',n)
+                  for l in s.splitlines():
+                      if any(k in l for k in ['walletClientUrl','club_gift_remaining','isGift','moment.js?v=','wallet_status','salesChecked','loadSales','ownerMode','const itemForSale=','showInlinePurchase','numi:wallet-updated','id="moment-','data-category="']):print(l[:550])
+              print('GIFT_VISIBILITY_READ_OK')
           PY
