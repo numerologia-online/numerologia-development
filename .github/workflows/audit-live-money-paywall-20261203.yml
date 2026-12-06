@@ -1,88 +1,76 @@
-name: Audit all eight Red Flag free questions without generation
+name: Repair free answer paragraph formatting only
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/audit-live-money-paywall-20261203.yml']
 permissions:
   contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
 jobs:
-  inspect:
+  release:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inspect free routes, cached answer shapes and sanitized errors
+      - name: Test free response formatting and publish
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,urllib.request,urllib.error,datetime
-          root='www/xn--c1adkkdfjbp1a4l.online/'
+          VALIDATOR="\nfunction niValidateFreeText(string $text,string $finish): string {\n    try{return niValidateGeneratedText($text,$finish);}\n    catch(RuntimeException $e){if($e->getMessage()!=='INTIMACY_TEXT_PARAGRAPHS_INVALID')throw $e;}\n    $text=trim(str_replace([\"\\r\\n\",\"\\r\"],\"\\n\",$text));\n    $fence=str_repeat(chr(96),3);\n    if(str_starts_with($text,$fence)&&str_ends_with($text,$fence)){\n        $text=trim(substr($text,3,-3));if(str_starts_with($text,\"text\\n\"))$text=ltrim(substr($text,5));\n    }\n    $text=trim(str_replace(['**','__'],'',$text));\n    $parts=preg_split('/\\n\\s*\\n/u',$text,-1,PREG_SPLIT_NO_EMPTY);\n    if(count($parts)<2)$parts=preg_split('/\\n/u',$text,-1,PREG_SPLIT_NO_EMPTY);\n    if(count($parts)<2)$parts=preg_split('/(?<=[.!?])\\s+/u',$text,-1,PREG_SPLIT_NO_EMPTY);\n    $parts=array_values(array_filter(array_map('trim',$parts),static fn($s)=>$s!==''));\n    if(count($parts)<2)throw new RuntimeException('INTIMACY_TEXT_PARAGRAPHS_INVALID');\n    $cut=count($parts)>2?max(1,(int)round(count($parts)*0.67)):1;\n    $cut=min($cut,count($parts)-1);\n    return niValidateGeneratedText(implode(' ',array_slice($parts,0,$cut)).\"\\n\\n\".implode(' ',array_slice($parts,$cut)),$finish);\n}\n"
+          import ftplib,ssl,io,os,time,pathlib,tempfile,subprocess
           base='private/numi-account-20261031/'
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          specs=[('money','gift','money-editor-live.php','numi-money-editor-free.php','money-editor-answer-cache'),('flags','say-no','flags-fidelity-live.php','numi-flags-fidelity-free.php','flags-fidelity-answer-cache'),('infidelity','faithful','flags-fidelity-live.php','numi-flags-fidelity-free.php','flags-fidelity-answer-cache'),('intimacy','fire','intimacy-live.php','numi-intimacy-free.php','intimacy-answer-cache'),('family','independent','family-live.php','numi-family-free.php','family-answer-cache'),('language','love-language','language-live.php','numi-language-free.php','language-answer-cache'),('verdict','final','verdict-live.php','numi-verdict-free.php','verdict-answer-cache'),('love','first-step','love-live.php','numi-love-free.php','love-answer-cache')]
-          # Deliberately never submit a valid birth date to any live free-answer endpoint.
-          def http(p,body=None):
-              req=urllib.request.Request(origin+p,data=None if body is None else json.dumps(body).encode(),headers={'Origin':origin.rstrip('/'),'Content-Type':'application/json','Accept':'application/json','User-Agent':'Numi regression audit','Cache-Control':'no-cache'})
-              try:
-                  with urllib.request.urlopen(req,timeout=20) as r:status=r.status;raw=r.read(10000)
-              except urllib.error.HTTPError as e:status=e.code;raw=e.read(10000)
-              try:obj=json.loads(raw)
-              except Exception:obj={}
-              return status,obj.get('error'),obj.get('ok')
+          names=['intimacy-live.php','intimacy-practical-engine.php']
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              def ls(p):
-                  try:return list(f.mlsd(p))
-                  except ftplib.error_perm:return []
-              listing={n for n,_ in ls(base)}
-              js=read(root+'redflag-feature.js').decode()
-              catalog=read(root+'redflag-public-catalog.js').decode()
-              start=catalog.index('export const PUBLIC_QUESTIONS = ')+len('export const PUBLIC_QUESTIONS = ')
-              j=json.JSONDecoder().raw_decode(catalog[start:].lstrip())[0]
-              for cat,id,engine,endpoint,cache in specs:
-                  q=j[cat][0];assert q['id']==id,'CATALOG_MISMATCH'
-                  try:s=read(base+engine).decode()
-                  except ftplib.error_perm:s=''
-                  try:ep=read(root+'api/'+endpoint).decode()
-                  except ftplib.error_perm:ep=''
-                  print('FREE_FILES',cat,'engine='+str(bool(s)),'endpoint='+str(bool(ep)),flush=True)
-                  # The screenshot's date is only used to inspect cache existence, never in an API call.
-                  # Do not log filenames or any actual answer.
-                  paths=ls(base+cache)
-                  if cat=='money':
-                      dirs=re.findall(r"__DIR__\s*\.\s*'/(money[^']+cache[^']*)'",s)
-                      if dirs:cache=dirs[0];paths=ls(base+cache)
-                  candidates=[n for n,_ in paths if n.endswith('.json') and id in n and ('19870715' in n or '15-7' in n)]
-                  exact=[]
-                  for n in candidates[:12]:
-                      try:
-                          v=json.loads(read(base+cache+'/'+n));a=v.get('answer')
-                          if isinstance(a,str):exact.append({'length':len(a),'paragraphs':len([p for p in re.split(r'\n\s*\n',a) if p.strip()])})
-                      except Exception:pass
-                  print('FREE_CHECK',json.dumps({'category':cat,'id':id,'handler_present':endpoint in js,'cache_dir_exists':bool(paths),'cached_entries':sum(n.endswith('.json') and id in n for n,_ in paths),'target_cache_candidates':len(candidates),'target_cache_shape':exact,'static_fallback':bool(q.get('variants') or q.get('textFile')),'owner_preview_guard':'OWNER_PREVIEW_REQUIRED' in ep,'daily_limit_in_engine':'FREE_DAILY_LIMIT' in s,'requires_repeat_helper':'naRepeatCacheDir' in s,'repeat_helper_present':'question-repeat.php' in listing}),flush=True)
-                  status,error,ok=http('api/'+endpoint,{'category':cat,'question_id':id,'birth_date':'not-a-date'}) if ep else (404,'ENDPOINT_MISSING',False)
-                  print('FREE_INVALID_PROBE',cat,status,error,flush=True)
-              print('OWNER_GUEST_PROBE',http('redflag-ai-lab/style-test-api.php'),flush=True)
-              # Only emit aggregate error codes from accessible recent PHP error logs; never raw log lines.
-              possible=['logs','log','www/'+root.split('/')[1]+'/logs',root.rstrip('/'),base.rstrip('/')]
-              counts={};files=0
-              for folder in dict.fromkeys(possible):
-                  for n,info in ls(folder):
-                      if info.get('type')!='file' or not re.search(r'(error.*log|php.*log|error_log)',n,re.I):continue
-                      if int(info.get('size','0'))>4000000:continue
-                      try:
-                          raw=read(folder+'/'+n).decode('utf-8','replace')
-                          files+=1
-                          for line in raw.splitlines()[-2000:]:
-                              if not re.search(r'(INTIMACY_FREE|FAMILY_FREE|LANGUAGE_FREE|VERDICT_FREE|LOVE_FREE|REDFLAG_FREE|MONEY_EDITOR_ENDPOINT|naRepeatCacheDir|question-repeat\.php)',line):continue
-                              m=re.search(r'(?:INTIMACY_FREE|FAMILY_FREE|LANGUAGE_FREE|VERDICT_FREE|LOVE_FREE|REDFLAG_FREE|MONEY_EDITOR_ENDPOINT)(?:_UNEXPECTED)?:([A-Za-z0-9_]{3,80})',line)
-                              key=m[0] if m else 'related_php_error'
-                              counts[key]=counts.get(key,0)+1
-                      except Exception:pass
-              print('FREE_ERROR_LOG_AGGREGATE',json.dumps({'files':files,'counts':counts}),flush=True)
-          print('FREE_READONLY_AUDIT_OK valid_live_requests=0 model_calls=0 writes=0',flush=True)
+              def put(p,b):
+                  f.storbinary('STOR '+p,io.BytesIO(b));assert read(p)==b
+              before={n:read(base+n) for n in names}
+              s=before[names[0]].decode()
+              assert s.count('function niCloudAnswer(')==1 and 'function niValidateFreeText(' not in s
+              s=s.replace('function niCloudAnswer(',VALIDATOR+'\nfunction niCloudAnswer(',1)
+              t=before[names[1]].decode()
+              old="$text=niCloudCall($messages,2800,'google/gemini-3-flash-preview');"
+              assert t.count(old)==1,'GENERATOR_ANCHOR'
+              t=t.replace(old,"$text=niCloudCall($messages,2800,'google/gemini-3-flash-preview',$question['id']==='fire'?'niValidateFreeText':null);",1)
+              new={names[0]:s.encode(),names[1]:t.encode()}
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)
+                  for n,b in new.items():
+                      (p/n).write_bytes(b);subprocess.run(['php','-l',str(p/n)],check=True)
+                  fixture=p/'test.php'
+                  fixture.write_text(r'''<?php
+          require __DIR__.'/intimacy-live.php';
+          function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
+          $a=str_repeat('Это контрольная фраза для проверки формата ответа. ',15);
+          $b=str_repeat('Вторая контрольная фраза проверяет сохранность текста. ',5);
+          $c=str_repeat('Третья контрольная фраза проверяет порядок слов. ',4);
+          foreach([$a."\n\n".$b."\n\n".$c,$a.$b.$c,$a."\n".$b] as $v){
+              $x=niValidateFreeText($v,'stop');
+              ck(count(explode("\n\n",$x))===2);
+              $norm=static fn($s)=>trim(preg_replace('/\s+/u',' ',$s));
+              ck($norm($x)===$norm($v));
+          }
+          try{niValidateFreeText($a,'length');throw new LogicException('TRUNCATED_ACCEPTED');}
+          catch(RuntimeException $e){ck($e->getMessage()==='PROVIDER_OUTPUT_LIMIT');}
+          echo "FREE_FORMAT_FIXTURE_OK\n";
+          ''')
+                  subprocess.run(['php',str(fixture)],check=True)
+              backup='site-safeguard-backups/free-answer-format-'+str(time.time_ns());f.mkd(backup)
+              for n in names:put(backup+'/'+n+'.bak',before[n])
+              assert all(read(base+n)==before[n] for n in names)
+              changed=[]
+              try:
+                  for n in names:
+                      changed.append(n);put(base+n,new[n])
+                  print('FREE_FORMAT_RELEASE_OK only_free_question=true content_preserved=true provider_checks_preserved=true model_calls=0',flush=True)
+              except BaseException:
+                  for n in reversed(changed):put(base+n,before[n])
+                  raise
           
           PY
