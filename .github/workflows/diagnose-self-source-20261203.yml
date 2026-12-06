@@ -23,23 +23,26 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
               base='private/numi-account-20261031/'
               web='www/xn--c1adkkdfjbp1a4l.online/moment/'
-              for name in ['moment-love-paid.php','catalog.php','fulfillment.php','store.php']:
-                  try:s=read(base+name)
-                  except ftplib.error_perm:continue
-                  print('FILE',name)
-                  if name=='moment-love-paid.php':
-                      for l in s.splitlines():
-                          if re.search(r'function mom(Paid|Money)|money-|love-|momMoney|momPaidEnabled|momPaidQuestions',l) and not re.search(r'token|secret|password|apiKey',l,re.I):print(l[:600])
+              def excerpt(s,start,end):
+                  a=s.find(start);b=s.find(end,a+len(start));assert a>=0 and b>a,(start,end);print(s[a:b])
+              for n in ['moment-love-paid.php','core.php','wallet-real.php','store.php','fulfillment.php']:
+                  s=read(base+n);print('FILE',n)
+                  if n=='moment-love-paid.php':
+                      for a,b in [('function momPaidResourceEnabled(','function momPaidQuestions('),('function momPaidParse(','function momPaidCacheDir('),('function momPaidEnsure(','function momPaidMaterial('),('function momPaidMaterial(','function momPaidPurchase('),('function momPaidPurchase(','function momPaid')]:
+                          i=s.find(a);j=s.find(b,i+len(a))
+                          if i>=0:print(s[i:j if j>i else len(s)])
                   else:
                       for l in s.splitlines():
-                          if re.search(r'moment_question|moment:(love|money)|money-\[|money-\(|money-00|momPaidResolve',l):print(l[:600])
-              for name in ['moment.js','sales-status.php','paid-save.php','index.html','self-answer.php']:
-                  s=read(web+name);print('FILE',name)
-                  for l in s.splitlines():
-                      if name=='moment.js' and re.search(r'money25Sales|moneySales|toggleMoney|toggleSelf|selfTest|selfSales|q.category===.self.|itemForSale|function addLoveAnswerActions|function.*Paid',l):print(l[:800])
-                      elif name=='index.html' and ('moment.js?v=' in l or 'data-category="self"' in l):print(l[:300])
-                      elif name=='sales-status.php':print(l[:500])
-                      elif name=='paid-save.php' and re.search(r"momPaid|money-|love-|question|\\$p\\[",l):print(l[:600])
-                      elif name=='self-answer.php' and re.search(r'\\$payload=|\\$messages=|\\$answer=|\\$m=naMatrix|require_once|^function self|^  if\\(!\\$question',l):print(l[:500])
-              print('READ_ONLY_SALES_STRUCTURE_OK')
+                          if any(k in l for k in ['moment_question','momPaidResolve','momPaidPurchase','moment:money-','momPaidReady','money-00']):print(l[:600])
+              s=read(web+'moment.js');print('FILE JS')
+              for a,b in [('function addLoveAnswerActions','function '),('function toggleMoneySale','function toggleSelfOwner'),('function toggleSelfOwner','function toggleMoneyPilot')]:
+                  i=s.index(a);j=s.index(b,i+len(a));print(s[i:j])
+              for l in s.splitlines():
+                  if any(k in l for k in ['money25Sales','moneyTest','ownerMode&&q.category','active===','data-category','category===','ownerMode?','salesChecked','moment-money-sale-question']):print(l[:700])
+              s=read(web+'paid-save.php');print('FILE SAVE');print(s)
+              s=read(web+'index.html');print('FILE INDEX');print('\n'.join(l[:400] for l in s.splitlines() if 'moment.js?v=' in l or 'data-category="self"' in l))
+              s=read(web+'self-answer.php');print('FILE SELF')
+              for l in s.splitlines():
+                  if any(k in l for k in ['$payload=','$messages=','$answer=','$m=naMatrix','require_once','if(!$question','function self','set_time_limit','PROVIDER_NETWORK_ERROR']):print(l[:600])
+              print('READ_ONLY_DONE')
           PY
