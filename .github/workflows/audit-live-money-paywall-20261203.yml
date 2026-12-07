@@ -1,4 +1,4 @@
-name: Complete Money Red Flag length standard for free and paid answers
+name: Audit all Red Flag question length and paragraph standards
 on:
   push:
     branches: [main]
@@ -13,182 +13,73 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Validate and publish free author text expansion and remaining paid question
+      - name: Compare live catalog, format rules and aggregate cached answer lengths
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess,urllib.request,urllib.error
+          import ftplib,ssl,io,os,re,json,statistics,collections
           base='private/numi-account-20261031/'
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='money-answer-length-all-20261207'
-          endpoint=root+'api/numi-money-editor-free.php'
-          php=r"""<?php
-          declare(strict_types=1);
-          require dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
-          require_once dirname(__DIR__,3).'/private/numi-account-20261031/question-repeat.php';
-          naHeaders();
-          header('X-Robots-Tag: noindex, nofollow, noarchive');
-          function moneyFreeExpandedMaterial(string $date): array {
-              $bank=json_decode((string)file_get_contents(dirname(__DIR__,3).'/private/numi-account-20261031/store-content/data/redflag/money/gift.json'),true,32,JSON_THROW_ON_ERROR);
-              [, $month,$day]=array_map('intval',explode('-',$date));$key=$day.'-'.$month;
-              if(($bank['section']??null)!=='money'||($bank['questionId']??null)!=='gift'||($bank['status']??null)!=='ready'||!is_string($bank['entries'][$key]??null)||!is_string($bank['question']??null))
-                  throw new RuntimeException('MONEY_FREE_SOURCE');
-              return ['title'=>$bank['question'],'sections'=>[['title'=>$bank['question'],'paragraphs'=>[$bank['entries'][$key]]]],'links'=>[],'pdf_available'=>false];
-          }
-          function moneyFreeExpandCached(string $date,array $material,?array $account): array {
-              $original=implode("\n\n",$material['sections'][0]['paragraphs']);
-              $fallback=['answer'=>$original,'ai_generated'=>false];
-              $dir=dirname(__DIR__,3).'/private/numi-account-20261031/money-free-expanded-v1';
-              if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return $fallback;
-              $key=hash('sha256',substr($date,5).'|'.$original);$path=$dir.'/'.$key.'.json';
-              $read=static function()use($path):?string{
-                  if(!is_file($path)||filesize($path)>12000)return null;
-                  try{
-                      $row=json_decode((string)file_get_contents($path),true,8,JSON_THROW_ON_ERROR);
-                      return naRepeatMoneyLength((string)($row['answer']??''),'stop');
-                  }catch(Throwable $e){return null;}
-              };
-              if(($a=$read())!==null)return ['answer'=>$a,'ai_generated'=>true];
-              $quota=null;$lock=null;$tmp=null;
-              try{
-                  if(!($account!==null&&naTestOwner($account))){
-                      // Retain the existing free-question abuse guard: one newly generated date per IP/day.
-                      // Previously cached dates remain free; unavailable generation falls back to the author's original.
-                      $quota=@fopen($dir.'/quota-'.hash('sha256',gmdate('Ymd').'|'.(string)($_SERVER['REMOTE_ADDR']??'')).'.lock','c+');
-                      if($quota===false||!flock($quota,LOCK_EX))return $fallback;
-                      if(($a=$read())!==null)return ['answer'=>$a,'ai_generated'=>true];
-                      rewind($quota);
-                      if(trim((string)stream_get_contents($quota))!=='')return $fallback;
-                  }
-                  $lock=@fopen($path.'.lock','c');
-                  if($lock===false||!flock($lock,LOCK_EX))return $fallback;
-                  if(($a=$read())!==null)return ['answer'=>$a,'ai_generated'=>true];
-                  if(is_resource($quota)){
-                      rewind($quota);ftruncate($quota,0);fwrite($quota,'used');fflush($quota);
-                  }
-                  $expanded=naRepeatMoneyExpand($material);
-                  $a=implode("\n\n",$expanded['sections'][0]['paragraphs']);
-                  $raw=json_encode(['answer'=>$a],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-                  $tmp=$path.'.'.bin2hex(random_bytes(6)).'.tmp';
-                  if(file_put_contents($tmp,$raw,LOCK_EX)!==strlen($raw)||!chmod($tmp,0600)||!rename($tmp,$path))throw new RuntimeException('MONEY_FREE_CACHE');
-                  return ['answer'=>$a,'ai_generated'=>true];
-              }catch(Throwable $e){
-                  error_log('MONEY_FREE_EXPANSION:'.get_class($e));
-                  return $fallback;
-              }finally{
-                  if(is_string($tmp)&&is_file($tmp))@unlink($tmp);
-                  if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
-                  if(is_resource($quota)){flock($quota,LOCK_UN);fclose($quota);}
-              }
-          }
-          try{
-              $body=naReadPost();
-              if(($body['question_id']??null)!=='gift')naReply(400,['ok'=>false,'error'=>'INVALID_FREE_QUESTION']);
-              $date=naCatalogDate($body['birth_date']??null);
-              if(!is_string($date)||(int)substr($date,0,4)>(int)gmdate('Y'))naReply(400,['ok'=>false,'error'=>'INVALID_BIRTH_DATE']);
-              if(!naAdultBirthDate($date))naReply(400,['ok'=>false,'error'=>'REDFLAG_AGE_RESTRICTED']);
-              if(function_exists('set_time_limit'))@set_time_limit(125);
-              $material=moneyFreeExpandedMaterial($date);
-              $account=naCurrent(naDB());
-              $a=moneyFreeExpandCached($date,$material,$account);
-              naReply(200,array_merge(['ok'=>true,'free'=>true,'question_id'=>'gift','birth_date'=>$date],$a));
-          }catch(JsonException|InvalidArgumentException $e){naReply(400,['ok'=>false,'error'=>'INVALID_REQUEST']);}
-          catch(Throwable $e){error_log('MONEY_FREE_ENDPOINT:'.get_class($e));naReply(503,['ok'=>false,'error'=>'GENERATION_UNAVAILABLE']);}
-          """
-          branch=r"""  if(question.isFree&&id==="gift"&&state===categoryStates.get("money")){
-              const birth=parseRedFlagDate(birthDateInput.value);
-              if(!birth){state.answerErrors.set(id,"Укажи дату рождения мужчины.");return;}
-              const date=birth.year+"-"+String(birth.month).padStart(2,"0")+"-"+String(birth.day).padStart(2,"0");
-              const task=fetch("/api/numi-money-editor-free.php",{
-                method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},
-                body:JSON.stringify({question_id:id,birth_date:date}),signal:AbortSignal.timeout(125000)
-              }).then(async response=>{
-                const data=await response.json();
-                if(!response.ok||data?.ok!==true||data?.free!==true||data?.question_id!==id||data?.birth_date!==date||typeof data?.answer!=="string")throw new Error("MONEY_FREE_UNAVAILABLE");
-                const paragraphs=data.answer.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean);
-                if(paragraphs.length!==2)throw new Error("MONEY_FREE_FORMAT");
-                return {answer:data.answer,paragraphs};
-              }).catch(()=>question.answer(profile)).then(result=>{
-                if(profile===activeProfile)state.answers.set(id,result);
-              }).catch(()=>{if(profile===activeProfile)state.answerErrors.set(id,redFlagLoadErrorCopy(true).text);})
-                .finally(()=>{if(state.answerRequests.get(id)===task)state.answerRequests.delete(id);
-                  if(profile===activeProfile&&state.expanded&&state.activeQuestionId===id)renderCategories({type:"question",id});});
-              state.answerRequests.set(id,task);return;
-            }
-          """
+          cats=['money','love','flags','infidelity','intimacy','family','language','verdict']
+          engines=['question-repeat.php','money-editor-live.php','love-live.php','love-practical-engine.php','flags-fidelity-live.php','intimacy-live.php','intimacy-practical-engine.php','family-live.php','family-practical-engine.php','language-live.php','verdict-live.php','verdict-practical-engine.php']+[x+'-comic-verdict.php' for x in cats if x!='money']
+          def summary(vals):
+              if not vals:return {}
+              return {'n':len(vals),'min':min(vals),'median':round(statistics.median(vals)),'max':max(vals),'under1100':sum(v<1100 for v in vals),'over1600':sum(v>1600 for v in vals)}
+          def emit(tag,obj):print(tag,json.dumps(obj,ensure_ascii=False),flush=True)
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
                   b=io.BytesIO()
-                  try:f.retrbinary('RETR '+rel,b.write);return b.getvalue()
-                  except ftplib.error_perm:return None
-              def put(rel,b):
-                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
-              def once(s,a,b):
-                  assert s.count(a)==1,'ANCHOR_MISMATCH'
-                  return s.replace(a,b,1)
-              def versioned(s,pattern,repl):
-                  s,n=re.subn(pattern,repl,s)
-                  assert n==1,'VERSION_ANCHOR'
-                  return s
-              targets=[base+'question-repeat.php',root+'redflag-feature.js',root+'app.js',root+'index.html',endpoint]
-              before={p:read(p) for p in targets}
-              assert all(before[p] is not None for p in targets[:-1]) and before[endpoint] is None
-              bank=json.loads(read(base+'store-content/data/redflag/money/gift.json'))
-              assert bank['status']=='ready' and len(bank['entries'])==366
-              assert all(isinstance(v,str) and v.strip() for v in bank['entries'].values())
-              helper=before[targets[0]].decode()
-              helper=once(helper,"        // New ordinary paid money purchases get a fresh editorial expansion.\n        // Old purchases and the short comic verdict retain the original path.\n        if($category==='money'&&($parts[2]??'')!=='comic-verdict-money'&&","        // All new paid money purchases get a fresh editorial expansion.\n        // Previously purchased snapshots retain the original path.\n        if($category==='money'&&")
-              helper=once(helper,'Не переписывай вопрос и не меняй авторскую трактовку.','Не переписывай вопрос и не меняй авторскую трактовку. Сохрани исходный жанр, в шуточном вердикте обязательно сохрани юмор и иронию.')
-              js=before[targets[1]].decode()
-              assert '/api/numi-money-editor-free.php' not in js
-              marker='  // First question in each published category remains genuinely free.'
-              js=once(js,marker,branch+marker)
-              app=versioned(before[targets[2]].decode(),r'redflag-feature\.js\?v=[A-Za-z0-9_-]+','redflag-feature.js?v='+version)
-              html=versioned(before[targets[3]].decode(),r'app\.js\?v=[A-Za-z0-9_-]+','app.js?v='+version)
-              after=dict(zip(targets,[helper.encode(),js.encode(),app.encode(),html.encode(),php.encode()]))
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)
-                  for i,k in enumerate(targets):
-                      if k.endswith('.php'):
-                          local=p/('check'+str(i)+'.php');local.write_bytes(after[k]);subprocess.run(['php','-l',str(local)],check=True)
-                      elif k.endswith('.js'):
-                          local=p/('check'+str(i)+'.mjs');local.write_bytes(after[k]);subprocess.run(['node','--check',str(local)],check=True)
-                  (p/'question-repeat.php').write_text(helper)
-                  test=r"""<?php
-              require __DIR__.'/question-repeat.php';
-              $m=['title'=>'Проверочный вопрос','sections'=>[['title'=>'Проверочный вопрос','paragraphs'=>['Авторский смысл.']]],'links'=>[],'pdf_available'=>false];
-              $a=trim(str_repeat('Первый тестовый абзац, смысл остаётся прежним. ',23))."\n\n".trim(str_repeat('Короткое завершение. ',12));
-              $doc=naRepeatMoneyExpand($m,static fn($msg)=>$a);
-              if(count($doc['sections'][0]['paragraphs'])!==2||$doc['title']!==$m['title']||mb_strlen(implode("\n\n",$doc['sections'][0]['paragraphs']))<1200)exit(1);
-              echo "MONEY_ALL_LENGTH_FIXTURE_OK\n";
-              """
-                  (p/'test.php').write_text(test);subprocess.run(['php',str(p/'test.php')],check=True)
-              backup='site-safeguard-backups/money-all-length-'+str(time.time_ns());f.mkd(backup)
-              for i,k in enumerate(targets):
-                  if before[k] is not None:put(backup+'/before-'+str(i)+'.bak',before[k])
-                  assert read(k)==before[k],'CONCURRENT_CHANGE'
-              changed=[]
-              try:
-                  # Private helper and endpoint first, then the frontend and cache versions.
-                  for k in [targets[0],endpoint,targets[1],targets[2],targets[3]]:
-                      changed.append(k);put(k,after[k])
-                  def probe(question,date):
-                      req=urllib.request.Request(origin+'api/numi-money-editor-free.php',data=json.dumps({'question_id':question,'birth_date':date}).encode(),headers={'Origin':origin.rstrip('/'),'Content-Type':'application/json','Cache-Control':'no-cache'})
+                  try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
+                  except ftplib.error_perm:return ''
+              def ls(rel):
+                  try:return list(f.mlsd(rel))
+                  except ftplib.error_perm:return []
+              raw=read(root+'redflag-public-catalog.js')
+              m=re.search(r'\bexport\s+const\s+PUBLIC_QUESTIONS\s*=\s*(\{.*\})\s*;\s*$',raw,re.S)
+              assert m,'CATALOG_NOT_FOUND'
+              catalog=json.loads(m[1])
+              ids={}
+              for cat in cats:
+                  qs=catalog[cat];ids[cat]=[q['id'] for q in qs]
+                  emit('CATALOG',{'category':cat,'total':len(qs),'free':[q['id'] for q in qs if q.get('isFree')],'paid':[q['id'] for q in qs if not q.get('isFree') and not q.get('isComingSoon')],'closed':[q['id'] for q in qs if q.get('isComingSoon')]})
+              for name in engines:
+                  s=read(base+name)
+                  if not s:emit('ENGINE_MISSING',name);continue
+                  for i,line in enumerate(s.splitlines()):
+                      if re.search(r'(знаков|символов|абзац|длин[ауые]|mb_strlen\(|TEXT_TOO_LONG|TEXT_LENGTH|TEXT_PARAGRAPH|function\s+\w*(?:Validate|PermitFree|EnsurePaidResource|CacheDir)|naRepeatMoneyExpand\(|niCloudCall\(|max_tokens)',line,re.I):
+                          if re.search(r'password|secret|cloudru_key|authorization|api_key|[a-f0-9]{32,}',line,re.I):continue
+                          if len(line)>1800:
+                              match=re.search(r'.{0,80}(?:знаков|символов|абзац).{0,110}',line,re.I)
+                              if match:line=match[0]
+                              else:line=line[:600]
+                          emit('RULE',{'file':name,'line':i+1,'text':line.strip()[:1800]})
+              for cat in cats:
+                  for qid in ids[cat]:
+                      if cat!='money' and not qid.startswith('comic-'):continue
+                      bankid='comic-verdict' if qid=='comic-verdict-money' else qid
+                      s=read(base+'store-content/data/redflag/'+cat+'/'+bankid+'.json')
+                      if not s:continue
+                      j=json.loads(s);entries=j.get('entries',{})
+                      vv=[v for v in entries.values() if isinstance(v,str)] if isinstance(entries,dict) else []
+                      emit('AUTHOR_BANK',{'category':cat,'question':qid,'status':j.get('status'),'length':summary([len(v.strip()) for v in vv]),'two_paragraphs':sum(len(re.split(r'\n\s*\n',v.strip()))==2 for v in vv)})
+              # Inspect only cached generated text, emit lengths and paragraph counts, never text or dates.
+              for folder in ['money-free-expanded-v1','love-answer-cache','flags-fidelity-answer-cache','intimacy-answer-cache','family-answer-cache','language-answer-cache','verdict-answer-cache']:
+                  entries=[(n,i) for n,i in ls(base+folder) if i.get('type')=='file' and n.endswith('.json') and int(i.get('size','0'))<=16000]
+                  # At most 35 top-level cache entries per engine, prioritizing newest. No customer data printed.
+                  entries.sort(key=lambda t:t[1].get('modify',''),reverse=True)
+                  agg=collections.defaultdict(list);paras=collections.Counter()
+                  for n,i in entries[:35]:
                       try:
-                          with urllib.request.urlopen(req,timeout=20) as res:return res.status,json.loads(res.read(10000))
-                      except urllib.error.HTTPError as e:return e.code,json.loads(e.read(10000))
-                  status,data=probe('provider','1990-04-15')
-                  assert status==400 and data.get('error')=='INVALID_FREE_QUESTION','PAID_ACCESS_GUARD'
-                  status,data=probe('gift','not-a-date')
-                  assert status==400,'INVALID_DATE_GUARD'
-                  print('MONEY_ALL_LENGTH_RELEASE_OK free_route=true all_paid_money_questions=true two_paragraph_target=true old_history_untouched=true no_real_purchases=true no_model_calls=true',flush=True)
-              except BaseException:
-                  for k in reversed(changed):
-                      if before[k] is None:f.delete(k)
-                      else:put(k,before[k])
-                  raise
+                          j=json.loads(read(base+folder+'/'+n));a=j.get('answer')
+                          if not isinstance(a,str):continue
+                          q=j.get('question')
+                          if not isinstance(q,str) or q not in {x for arr in ids.values() for x in arr}:
+                              q=next((x for x in sorted({x for arr in ids.values() for x in arr},key=len,reverse=True) if n.startswith(x+'-')),'gift' if folder.startswith('money-free') else 'unmapped')
+                          agg[q].append(len(a.strip()));paras[q]+=len(re.split(r'\n\s*\n',a.strip()))==2
+                      except Exception:continue
+                  emit('CACHE_SUMMARY',{'folder':folder,'top_level_files':len(entries),'sampled':sum(map(len,agg.values())),'questions':{q:{**summary(v),'two_paragraphs':paras[q]} for q,v in agg.items()}})
+              print('REDFLAG_LENGTH_AUDIT_OK no_server_writes=true no_model_calls=true no_purchases=true',flush=True)
           PY
