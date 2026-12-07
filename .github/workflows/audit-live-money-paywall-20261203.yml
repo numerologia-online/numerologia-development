@@ -1,4 +1,4 @@
-name: Inspect question destination routing and catalog shape
+name: Add direct navigation for all 300 question cards
 on:
   push:
     branches: [main]
@@ -13,42 +13,88 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read menu routing without credentials or recipient data
+      - name: Test and publish question navigation; inspect mailing menu functions
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json
+          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess,urllib.request
           root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          version='question-direct-link-20261207'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO();f.retrbinary('RETR '+root+rel,b.write);return b.getvalue().decode()
-              for rel in ['api/owner-mailing.php','moment/moment.js','redflag-feature.js']:
-                  s=read(rel);lines=s.splitlines()
-                  print('SOURCE_SHAPE',rel,'lines',len(lines))
-                  if rel=='api/owner-mailing.php':
-                      for i,line in enumerate(lines):
-                          if re.search(r'\bfunction\s+\w+\s*\(',line):
-                              print('FUNCTION',i+1,re.search(r'\bfunction\s+\w+\s*\(',line).group())
-                      # Only destination/menu routing lines; redact any literals resembling credentials.
-                      wanted=set()
-                      for i,line in enumerate(lines):
-                          if re.search(r'bc:|inline_keyboard|300 вопросов|Мужчина|destination|function.*(?:Keyboard|Target|Section|Dest)',line,re.I):
-                              wanted.update(range(max(0,i-2),min(len(lines),i+3)))
-                      for i in sorted(wanted):
-                          line=lines[i]
-                          if re.search(r'token|secret|password|credential|claim|digest|api_key|chat_id|user_id|[a-f0-9]{32,}',line,re.I):continue
-                          print('MENU',i+1,line[:700])
-                  elif rel=='moment/moment.js':
-                      for i,line in enumerate(lines):
-                          if re.search(r'function (?:selectTopic|renderQuestions|start)\b|URLSearchParams|question-entry|catalog=data|questions.json|dataset.question',line):print('MOMENT',i+1,line[:400])
-                  else:
-                      for i,line in enumerate(lines):
-                          if re.search(r'requestedQuestion|deepLinkParams|requestedCategory|dataset.questionId',line):print('REDFLAG',i+1,line[:400])
-              data=json.loads(read('moment/questions.json'))
-              print('CATALOG_SHAPE',len(data['questions']),len(data['categories']),list(data['questions'][0]),list(data['categories'][0]))
-              print('READ_ONLY_MENU_INSPECTION_OK no_messages=true no_writes=true')
-          
+                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
+              def put(rel,b):
+                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
+              names=['moment/moment.js','moment/index.html']
+              before={n:read(root+n) for n in names}
+              s=before[names[0]].decode();h=before[names[1]].decode()
+              data=json.loads(read(root+'moment/questions.json'))
+              assert len(data['questions'])==300 and len(data['categories'])==12
+              assert len({q['id'] for q in data['questions']})==300
+              # Inspect only menu/catalog functions, without the private setup or auth code.
+              bot=read(root+'api/owner-mailing.php').decode()
+              for lo,hi in [(82,143),(177,186),(229,243),(249,279)]:
+                  for i,line in enumerate(bot.splitlines()[lo-1:hi],lo):
+                      if re.search(r'token|secret|password|credential|claim|digest|api_key|[a-f0-9]{32,}',line,re.I):continue
+                      print('MENU_STRUCTURE',i,line[:900])
+              print('CATALOG_IDS',[(c['id'],sum(q['category']==c['id'] for q in data['questions'])) for c in data['categories']])
+              print('MAX_CALLBACK_LENGTH',max(len('bc:q:m-'+q['category']+':'+q['id']+':'+('9'*18)) for q in data['questions']))
+              old='const b=elem("button","question-entry moment-soon-question");'
+              assert s.count(old)==1,'QUESTION_BUTTON_ANCHOR'
+              s=s.replace(old,old+'\n      b.dataset.questionId=q.id;\n      if(q.id===linkedQuestionId){b.setAttribute("aria-current","true");b.style.outline="2px solid currentColor";b.style.outlineOffset="2px";}',1)
+              old='  async function start(){'
+              helper='''  const linkedQuestionId=new URLSearchParams(location.search).get("question")||"";
+            function resolveQuestionLink(data,id){
+              if(!/^[a-z0-9-]{1,60}$/.test(id))return null;
+              return data.questions.find(q=>q.id===id)||null;
+            }
+          '''
+              assert s.count(old)==1
+              s=s.replace(old,helper+old,1)
+              pat=r'const topic=new URLSearchParams\(location\.search\)\.get\("category"\);\s*if\(topic&&data\.categories\.some\(c=>c\.id===topic\)\)\{\s*selectTopic\(topic\);\s*\}'
+              replacement='''const linked=resolveQuestionLink(data,linkedQuestionId);
+                const topic=linked?linked.category:new URLSearchParams(location.search).get("category");
+                if(topic&&data.categories.some(c=>c.id===topic)){
+                  selectTopic(topic);
+                  if(linked){
+                    // Navigate only: the normal question button still controls access and purchase.
+                    const index=data.questions.filter(q=>q.category===topic).findIndex(q=>q.id===linked.id);
+                    if(index>=visibleCount){visibleCount=index+1;renderQuestions();}
+                    requestAnimationFrame(()=>{
+                      const target=Array.from(list.querySelectorAll("[data-question-id]")).find(b=>b.dataset.questionId===linked.id);
+                      if(target)target.scrollIntoView({behavior:"auto",block:"center"});
+                    });
+                  }
+                }'''
+              s,n=re.subn(pat,lambda m:replacement,s)
+              assert n==1,'LINK_ROUTING_ANCHOR'
+              h,n=re.subn(r'(\bsrc=["\x27](?:\./)?moment\.js)(?:\?[^"\x27]*)?(["\x27])',lambda m:m[1]+'?v='+version+m[2],h)
+              assert n==1,'SCRIPT_VERSION_ANCHOR'
+              after={names[0]:s.encode(),names[1]:h.encode()}
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d);(p/'moment.js').write_text(s);subprocess.run(['node','--check',str(p/'moment.js')],check=True)
+                  helper=helper.split('  function resolveQuestionLink',1)[1]
+                  test='const assert=require("node:assert/strict");\nfunction resolveQuestionLink'+helper+'\nconst data='+json.dumps(data,ensure_ascii=False)+';\n'
+                  test+='for(const q of data.questions){assert.equal(resolveQuestionLink(data,q.id),q);assert.ok(data.categories.some(c=>c.id===q.category));}assert.equal(resolveQuestionLink(data,"not-a-real-question"),null);console.log("MOMENT_LINK_FIXTURE_OK 300");'
+                  (p/'test.cjs').write_text(test);subprocess.run(['node',str(p/'test.cjs')],check=True)
+              backup='site-safeguard-backups/moment-question-link-'+str(time.time_ns());f.mkd(backup)
+              for i,n in enumerate(names):
+                  assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                  put(backup+'/'+str(i)+'.bak',before[n])
+              changed=[]
+              try:
+                  for n in names:
+                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
+                      changed.append(n);put(root+n,after[n])
+                  for n in names:
+                      req=urllib.request.Request(origin+n+'?check='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=25) as resp:assert resp.read()==after[n],'HTTP_MISMATCH'
+                  print('MOMENT_QUESTION_LINK_RELEASE_OK questions=300 navigation_only=true no_purchase_changes=true no_messages=true')
+              except BaseException:
+                  for n in reversed(changed):put(root+n,before[n])
+                  raise
           PY
