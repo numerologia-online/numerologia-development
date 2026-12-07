@@ -1,4 +1,4 @@
-name: Repair question picker using live local public catalogs
+name: Add whole question block destinations to owner mailing
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Test all twenty catalog menus using actual deployed public data
+      - name: Test and publish block menu without sending any messages
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -22,7 +22,34 @@ jobs:
           import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess
           root='www/xn--c1adkkdfjbp1a4l.online/'
           name='api/owner-mailing.php'
-          HELPER="function mailingRedFlagCatalog(): array {\n    static $catalog=null;\n    if($catalog!==null)return $catalog;\n    $raw=@file_get_contents(dirname(__DIR__).'/redflag-public-catalog.js');\n    if(!is_string($raw)||strlen($raw)>4000000)return $catalog=[];\n    if(!preg_match('/\\bexport\\s+const\\s+PUBLIC_QUESTIONS\\s*=\\s*(\\{.*\\})\\s*;\\s*$/sD',$raw,$m))return $catalog=[];\n    $data=json_decode($m[1],true);\n    return $catalog=is_array($data)?$data:[];\n}\n"
+          helper="""function blockRoutes(): array {
+              $routes=[];
+              foreach(categoryNames() as $category=>$title){
+                  $route='block'.str_replace('-','',$category);
+                  if(!preg_match('/^[a-z]{1,20}$/D',$route))continue;
+                  if($category==='intimacy')$title='💕 Секс и близость';
+                  $url=str_starts_with($category,'m-')
+                      ? 'moment/?category='.rawurlencode(substr($category,2))
+                      : '?view=redflag&question='.rawurlencode($category.':all');
+                  $routes[$route]=[$title,$url];
+              }
+              return $routes;
+          }
+          function blockPicker(int $chat,int $id): array {
+              $rows=[];
+              foreach(blockRoutes() as $route=>$section){
+                  $rows[]=[['text'=>$section[0],'callback_data'=>'bc:r:'.$route.':'.$id]];
+              }
+              $rows[]=[['text'=>'↩️ Назад к сообщению','callback_data'=>'bc:p:'.$id]];
+              return message($chat,'Выбери блок вопросов:',['inline_keyboard'=>$rows]);
+          }
+          """
+          callback=r"""    if(preg_match('~^bc:b:(\d{1,18})$~D',$data,$m)){
+                  $cid=(int)$m[1];
+                  if(!ownsDraft($db,$cid,$id))return message($id,'Черновик закрыт. Напиши /broadcast.');
+                  return blockPicker($chat,$cid);
+              }
+          """
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
@@ -31,59 +58,74 @@ jobs:
                   f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
               before=read(root+name);s=before.decode()
               red=read(root+'redflag-public-catalog.js');moment=read(root+'moment/questions.json')
-              m=re.search(r'\bexport\s+const\s+PUBLIC_QUESTIONS\s*=\s*(\{.*\})\s*;\s*$',red.decode(),re.S)
-              assert m,'PUBLIC_CATALOG_FORMAT'
-              catalog=json.loads(m[1]);categories=['money','love','flags','infidelity','intimacy','family','language','verdict']
-              assert all(c in catalog and isinstance(catalog[c],list) and catalog[c] for c in categories)
-              assert {'fire','without-feelings','other-if-love'}.issubset({q['id'] for q in catalog['intimacy']})
-              a=s.index("    $bank=$category==='money'?'money-questions':$category;")
-              b=s.index('    $answers=[];',a)
+              def once(a,b):
+                  global s
+                  assert s.count(a)==1,'MENU_ANCHOR_MISMATCH'
+                  s=s.replace(a,b,1)
+              assert 'function blockRoutes(' not in s and 'function blockPicker(' not in s,'BLOCK_MENU_ALREADY_PRESENT'
+              a=s.index('function sectionRoutes(): array {')
+              b=s.index('function urlForRoute(',a)
               old=s[a:b]
-              assert 'curl_exec' in old and "['questions']" in old,'OLD_REMOTE_CATALOG_ANCHOR'
-              s=s[:a]+'''    $data=mailingRedFlagCatalog();
-              if(!is_array($data[$category]??null))return [];
-          '''+s[b:]
-              a=s.index('function questionsFor(')
-              assert s.count("foreach($data['questions'] as $question)")==1
-              s=s.replace("foreach($data['questions'] as $question)","foreach($data[$category] as $question)",1)
-              s=s[:a]+HELPER+s[a:]
-              assert before.decode()[before.decode().index('function routeParts('):]==s[s.index('function routeParts('):],'ROUTING_OR_SEND_CHANGED'
+              assert old.count('    return [')==1 and old.count('    ];')==1
+              updated=old.replace('    return [','    $routes=[',1).replace('    ];','    ];\n    return $routes+blockRoutes();',1)
+              once(old,helper+updated)
+              anchor='    foreach(sectionRoutes() as $route=>$section){'
+              once(anchor,anchor+"\n        if(str_starts_with($route,'block'))continue;")
+              anchor="            [['text'=>'🎯 Выбрать конкретный вопрос','callback_data'=>'bc:c:'.$id]],"
+              once(anchor,anchor+"\n            [['text'=>'📚 Выбрать блок вопросов','callback_data'=>'bc:b:'.$id]],")
+              anchor=r"    if(preg_match('~^bc:c:(\d{1,18})$~D',$data,$m)){"
+              once(anchor,callback+anchor)
+              oldcode=before.decode()
+              assert oldcode[oldcode.index('function handleMessage('):oldcode.index('function handleCallback(')]==s[s.index('function handleMessage('):s.index('function handleCallback(')]
+              assert oldcode[oldcode.index('function handleCallback('):]==s[s.index('function handleCallback('):].replace(callback,'',1),'EXISTING_CALLBACK_OR_DELIVERY_CHANGED'
+              assert r"~^bc:([rsx]):(?:([a-z]{1,20}):)?(\d{1,18})$~D" in s,'ROUTE_PATTERN_CHANGED'
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d);(p/'api').mkdir();(p/'moment').mkdir()
                   (p/'redflag-public-catalog.js').write_bytes(red);(p/'moment/questions.json').write_bytes(moment)
                   (p/'api/owner-mailing.php').write_text(s)
                   subprocess.run(['php','-l',str(p/'api/owner-mailing.php')],check=True)
-                  funcs=s[s.index('function mailingMomentCatalog('):s.index('function sectionPicker(')]
-                  picker=s[s.index('function questionPicker('):s.index('function handleMessage(')]
-                  test='''<?php
+                  funcs=s[s.index('function mailingMomentCatalog('):s.index('function handleMessage(')]
+                  test="""<?php
               const SITE_URL='https://example.test/';
-              function message($chat,$text,$markup=[]){return $markup;}
-              '''+funcs+picker+r'''
-              function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
-              $red=mailingRedFlagCatalog();
-              foreach(categoryNames() as $cat=>$title){
+              function message($chat,$text,$markup=[]){return ['text'=>$text,'reply_markup'=>$markup];}
+              """+funcs+r"""
+              function ck($v){if(!$v)throw new LogicException('BLOCK_MENU_FIXTURE_FAILED');}
+              $categories=categoryNames();$blocks=blockRoutes();
+              ck(count($categories)===20&&count($blocks)===20);
+              $menu=blockPicker(1,123)['reply_markup']['inline_keyboard'];
+              ck(count($menu)===21);
+              ck($menu[20][0]['callback_data']==='bc:p:123');
+              $preview=preview(1,123,'test','site')['reply_markup']['inline_keyboard'];
+              ck(in_array('bc:b:123',array_map(fn($r)=>$r[0]['callback_data'],$preview),true));
+              foreach(sectionPicker(1,123)['reply_markup']['inline_keyboard'] as $r)ck(!str_starts_with($r[0]['callback_data'],'bc:r:block'));
+              $idx=0;
+              foreach($categories as $cat=>$title){
+                  $key='block'.str_replace('-','',$cat);
+                  ck(isset($blocks[$key]));
+                  ck($menu[$idx++][0]['callback_data']==='bc:r:'.$key.':123');
+                  ck(preg_match('~^bc:([rsx]):(?:([a-z]{1,20}):)?(\d{1,18})$~D','bc:r:'.$key.':123')===1);
+                  $url=urlForRoute($key);
+                  $expected=str_starts_with($cat,'m-')?SITE_URL.'moment/?category='.rawurlencode(substr($cat,2)):SITE_URL.'?view=redflag&question='.rawurlencode($cat.':all');
+                  ck($url===$expected);
+                  ck(recipientKeyboard($key)['inline_keyboard'][0][0]['web_app']['url']===$url);
+                  ck(labelForRoute($key)===$blocks[$key][0]);
                   $qs=questionsFor($cat);
                   ck(count($qs)>0);
-                  if(str_starts_with($cat,'m-'))ck(count($qs)===25);
-                  else ck(count($qs)===count($red[$cat]));
-                  $menu=questionPicker(1,123,$cat);ck(count($menu['inline_keyboard'])===count($qs)+1);
-                  foreach($qs as $id=>$text){
-                      ck(strlen('bc:q:'.$cat.':'.$id.':'.str_repeat('9',18))<=64);
-                      ck(routeParts('q:'.$cat.':'.$id)===[$cat,$id]);
-                  }
-                  echo 'MENU_CATALOG_OK '.$cat.' count='.count($qs)."\n";
+                  ck(count(questionPicker(1,123,$cat)['reply_markup']['inline_keyboard'])===count($qs)+1);
               }
-              ck(isset(questionsFor('intimacy')['other-if-love'],questionsFor('intimacy')['without-feelings']));
-              echo "ALL_20_MENU_CATALOGS_OK\n";
-              '''
+              ck(labelForRoute('blockintimacy')==='💕 Секс и близость');
+              ck(urlForRoute('q:love:honest-or-disappear')===SITE_URL.'?view=redflag&question=love%3Ahonest-or-disappear');
+              ck(urlForRoute('horary')===SITE_URL.'moment/');
+              echo "BLOCK_MENU_FIXTURE_OK 20 blocks and existing questions preserved\n";
+              """
                   (p/'api/test.php').write_text(test)
                   subprocess.run(['php',str(p/'api/test.php')],check=True)
-              backup='site-safeguard-backups/mailing-local-catalog-'+str(time.time_ns());f.mkd(backup)
+              backup='site-safeguard-backups/mailing-block-menu-'+str(time.time_ns());f.mkd(backup)
               put(backup+'/owner-mailing.php.bak',before)
               assert read(root+name)==before,'CONCURRENT_CHANGE'
               try:
                   put(root+name,s.encode())
-                  print('MAILING_LOCAL_CATALOG_RELEASE_OK local_catalogs=true auth_unchanged=true delivery_unchanged=true access_unchanged=true no_messages=true',flush=True)
+                  print('MAILING_BLOCK_MENU_RELEASE_OK blocks=20 auth_unchanged=true delivery_unchanged=true no_messages=true',flush=True)
               except BaseException:
                   put(root+name,before)
                   raise
