@@ -1,4 +1,4 @@
-name: Inspect existing individual test bonus grant controls
+name: Inspect free money source and owner display routing
 on:
   push:
     branches: [main]
@@ -13,13 +13,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read grant function names and existing administrative commands only
+      - name: Read current free money source and frontend anchors
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re
+          import ftplib,ssl,io,os,re,json
           base='private/numi-account-20261031/'
           root='www/xn--c1adkkdfjbp1a4l.online/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
@@ -28,16 +28,18 @@ jobs:
                   b=io.BytesIO()
                   try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
                   except ftplib.error_perm:return ''
-              for folder in [base,root+'api/','private/']:
-                  try:
-                      for n,info in f.mlsd(folder):
-                          if re.search(r'bonus|grant|referral|admin',n,re.I) and re.fullmatch(r'[a-zA-Z0-9._-]+',n):print('EXISTING_FILE',folder.split('/')[0],n)
+              for folder in [base+'store-content/data/redflag/money/',root+'data/redflag/money/']:
+                  try:print('BANK_FILES',folder,[n for n,_ in f.mlsd(folder)])
                   except ftplib.error_perm:pass
-              for name in ['referral-redemptions.php','referrals.php','core.php','wallet-real-payment.php']:
-                  s=read(base+name);print('FILE_EXISTS',name,bool(s))
-                  for i,line in enumerate(s.splitlines()):
-                      if re.search(r'function\s+\w*(?:Pilot|Grant|BonusBalance)|case\s+[\'"].*(?:grant|bonus)|nrOwnerPilotGrant\(|numi_referral_pilot_grants',line,re.I):
-                          if re.search(r'secret|password|token|key\s*=|[0-9]{7,}|[a-f0-9]{24,}',line,re.I):continue
-                          print('GRANT_CONTROL',name,i+1,line.strip()[:500])
-              print('GRANT_CONTROLS_READ_ONLY_OK no_database_writes=true')
+              for p in [base+'store-content/data/redflag/money/gift.json',root+'data/redflag/money/gift.json']:
+                  s=read(p)
+                  if s:
+                      j=json.loads(s);print('GIFT_BANK',p,list(j),len(j.get('entries',{})),j.get('status'))
+              for p in [root+'redflag-feature.js',root+'app.js',root+'index.html',root+'api/numi-owner-material.php',base+'question-repeat.php']:
+                  s=read(p);lines=s.splitlines()
+                  for i,line in enumerate(lines):
+                      if re.search(r'gift|First question in each|ensureAnswerResolved\s*=|category==="money"|redflag-feature\.js\?v|app\.js\?v|naRepeatMoneyExpand|naMaterialBuild\(',line,re.I):
+                          if re.search(r'password|secret|token|key\s*=|[a-f0-9]{32,}',line,re.I):continue
+                          print('ANCHOR',p.rsplit('/',1)[1],i+1,line[:400])
+              print('FREE_MONEY_INSPECT_OK')
           PY
