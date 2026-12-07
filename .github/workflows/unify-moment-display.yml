@@ -1,4 +1,4 @@
-name: Prevent install invitation interrupting mobile calculations
+name: Repair full report Android date input and submission
 on:
   push:
     branches: [main]
@@ -11,11 +11,11 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - name: Install local browser testing library
         run: npm install --no-save --ignore-scripts playwright-core@1.56.1
-      - name: Test and publish only mobile interface changes
+      - name: Test and publish isolated full report date fix
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -24,105 +24,83 @@ jobs:
           import ftplib,ssl,io,re,os,tempfile,pathlib,subprocess,time,urllib.request,json
           root='www/xn--c1adkkdfjbp1a4l.online/'
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='mobile-form-guard-20261206'
-          def once(s,a,b,label):
-              assert s.count(a)==1,label
-              return s.replace(a,b,1)
+          version='pro-date-20261207'
+          asset='pro/numi-pro-date-age-20261207.js'
+          names=['pro/index.html','pro/pro.js']
+          HANDLER="function syncProBirthDate(deleting=false) {\n  const raw=input.value;\n  const next=formatProBirthDate(raw,deleting);\n  if(raw===next)return;\n  const a=input.selectionStart,b=input.selectionEnd;\n  const count=s=>s.replace(/\\D/g,\"\").length;\n  const pos=(n,end)=>{\n    if(end)return next.length;\n    if(n===0)return 0;\n    let seen=0;\n    for(let i=0;i<next.length;i++){\n      if(/\\d/.test(next[i])&&++seen===n)return i+1;\n    }\n    return next.length;\n  };\n  input.value=next;\n  if(document.activeElement===input&&a!==null&&b!==null){\n    try{input.setSelectionRange(pos(count(raw.slice(0,a)),a===raw.length),pos(count(raw.slice(0,b)),b===raw.length));}catch(_){}\n  }\n}\ninput.addEventListener(\"input\",(event)=>{\n  if(!event.isComposing)syncProBirthDate(String(event.inputType||\"\").startsWith(\"delete\"));\n  error.hidden=true;\n});\ninput.addEventListener(\"compositionend\",()=>syncProBirthDate());\ninput.addEventListener(\"change\",()=>syncProBirthDate());\ninput.addEventListener(\"blur\",()=>syncProBirthDate());\n\n"
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
                   b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
               def put(rel,data):
                   f.storbinary('STOR '+rel,io.BytesIO(data));assert read(rel)==data
-              targets=['install.js','index.html','moment/moment.css','moment/index.html']
-              before={n:read(root+n) for n in targets}
-              js=before['install.js'].decode()
-              js=once(js,'  let previousFocus = null;','''  let previousFocus = null;
-            let enteredProduct = false;
-            const home = document.getElementById("home");
-            function busy() {
-              return enteredProduct || !home || !home.classList.contains("is-active") ||
-                !!document.querySelector("dialog[open]") ||
-                !!document.activeElement?.closest("input,textarea,select,[contenteditable=true]");
-            }
-            function suppressForProduct() {
-              enteredProduct = true;
-              if (!modal.hidden) modal.hidden = true;
-            }
-            // An invitation must never interrupt an already-started calculation.
-            document.addEventListener("pointerdown", event => {
-              const target = event.target;
-              if (target instanceof Element && !modal.contains(target) &&
-                  target.closest(".product-card,[data-account-open],form,input,textarea,select,dialog")) suppressForProduct();
-            }, true);
-            document.addEventListener("click", event => {
-              const target = event.target;
-              if (target instanceof Element && !modal.contains(target) &&
-                  target.closest(".product-card,[data-account-open],form,input,textarea,select,dialog")) suppressForProduct();
-            }, true);
-            document.addEventListener("focusin", event => {
-              const target = event.target;
-              if (target instanceof Element && !modal.contains(target) &&
-                  target.closest("input,textarea,select,[contenteditable=true]")) suppressForProduct();
-            }, true);
-            if (home) new MutationObserver(() => {
-              if (!home.classList.contains("is-active")) suppressForProduct();
-            }).observe(home, {attributes:true,attributeFilter:["class","hidden"]});''','INSTALL_STATE')
-              js=once(js,'if (installed() || Date.now() < expires() || !mobile || innerWidth > 1100 || (location.hash && location.hash !== "#home")) return;','if (busy() || installed() || Date.now() < expires() || !mobile || innerWidth > 1100 || (location.hash && location.hash !== "#home")) return;','INSTALL_GUARD')
-              home=before['index.html'].decode()
-              home,n=re.subn(r'(<script\s+src="install\.js\?v=)[^"]+(")',lambda m:m[1]+version+m[2],home)
-              assert n==1,'INSTALL_CACHE'
-              css=before['moment/moment.css'].decode()
-              assert '.moment-pair-grid input' in css and '.moment-pair-change' in css
-              css+='\n/* Mobile form controls: prevent iOS focus zoom without disabling user zoom. */\n@media (max-width:650px){\n .moment-book-page .moment-pair-grid input{font-size:16px;min-height:44px;height:44px;}\n .moment-book-page #moment-pair-change{min-height:44px;padding:8px 10px;margin-left:-10px;}\n .moment-book-page .moment-pair-grid label{grid-template-rows:16px minmax(44px,auto);}\n}\n'
-              moment=before['moment/index.html'].decode()
-              moment,n=re.subn(r'(<link[^>]+href="\./moment\.css\?v=)[^"]+(")',lambda m:m[1]+version+m[2],moment)
-              assert n==1,'CSS_CACHE'
-              after={'install.js':js.encode(),'index.html':home.encode(),'moment/moment.css':css.encode(),'moment/index.html':moment.encode()}
+              def get(rel):
+                  req=urllib.request.Request(origin+rel+('?' if '?' not in rel else '&')+'check='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=25) as response:return response.read()
+              before={n:read(root+n) for n in names}
+              html=before[names[0]].decode();js=before[names[1]].decode()
+              age=read(root+'moment/numi-date-fields-20261206.js').decode()
+              assert age.count('  function digits(s)')==1 and age.count('window.numiDateFields=Object.freeze({isAdult:isAdult,isChild:isChild});')==1,'AGE_SOURCE'
+              age=age.split('  function digits(s)',1)[0]+'  window.numiDateFields=Object.freeze({isAdult:isAdult,isChild:isChild});\n})();\n'
+              assert 'function isAdult(' in age and 'function isChild(' in age
+              html,n=re.subn(r'(<script\b[^>]*\bsrc=["\x27])[^"\x27]*numi-date-fields-20261206\.js(?:\?[^"\x27]*)?(["\x27][^>]*></script>)',lambda m:m[1]+'/'+asset+'?v='+version+m[2],html,flags=re.I)
+              assert n==1,'SHARED_DATE_TAG'
+              html,n=re.subn(r'<script\b[^>]*\bsrc=["\x27][^"\x27]*numi-date-mask-20261206\.js(?:\?[^"\x27]*)?["\x27][^>]*></script>\s*','',html,flags=re.I)
+              assert n<=1,'DUPLICATE_MASK'
+              html,n=re.subn(r'(\bsrc=["\x27](?:/)?pro/pro\.js\?v=)[^"\x27]+',lambda m:m[1]+version,html)
+              assert n==1,'PRO_CACHE'
+              assert 'id="pro-birth-date"' in html and 'id="pro-form"' in html
+              start=js.index('input.addEventListener("input",(event)=>{')
+              end=js.index('form.addEventListener("submit", async(event)=>{',start)
+              assert 'input.value=formatProBirthDate(input.value,deleting);' in js[start:end] and len(js[start:end])<500,'INPUT_ANCHOR'
+              js=js[:start]+HANDLER+js[end:]
+              old='  const birth=parseBirthDate(input.value);'
+              new='  // Accept eight digits even when the keyboard did not emit a final input event.\n  const rawBirth=input.value.trim();\n  if(/^\\d{8}$/.test(rawBirth))input.value=formatProBirthDate(rawBirth,true);\n  else if(/^\\d{2}[.\\/-]\\d{2}[.\\/-]\\d{4}$/.test(rawBirth))input.value=formatProBirthDate(rawBirth,true);\n  const birth=parseBirthDate(input.value);'
+              assert js.count(old)==1,'SUBMIT_ANCHOR'
+              js=js.replace(old,new,1)
+              after={names[0]:html.encode(),names[1]:js.encode(),asset:age.encode()}
+              core=read(root+'numerology-core.js').decode()
+              parser=core[core.index('export const parseBirthDate ='):core.index('export const calculateMatrix =')].replace('export const','const',1)
+              segment=js[js.index('function formatProBirthDate('):js.index('  closeKarmicInline();',js.index('form.addEventListener("submit", async(event)=>{'))]
               with tempfile.TemporaryDirectory() as d:
-                  local=pathlib.Path(d)
-                  (local/'install.js').write_bytes(after['install.js'])
-                  (local/'style.css').write_bytes(after['moment/moment.css'])
-                  subprocess.run(['node','--check',str(local/'install.js')],check=True)
-                  # Expose only static candidate assets to a local fixture; no real API, Cloud or account data.
-                  (local/'fixture.html').write_text('''<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><body class="moment-book-page"><section id="home" class="screen is-active"><button class="product-card" id="product">Product</button></section><section id="redflag"><form><input id="date" placeholder="ДД.ММ.ГГГГ"></form></section><div id="install-nudge" hidden><button id="install-dismiss">Close</button><button id="install-later">Later</button><button id="install-action">Install</button><span class="install-step-label"></span><span class="install-step-label"></span><span class="install-step-label"></span></div><div class="moment-pair-grid"><label>Date<input id="pair"></label></div><button id="moment-pair-change" class="moment-pair-change">Change</button><script src="install.js"></script><script>document.getElementById('product').addEventListener('click',()=>document.getElementById('home').classList.remove('is-active'));</script>''')
-                  test=local/'test.cjs'
-                  test.write_text('''const {chromium,devices}=require(process.cwd()+"/node_modules/playwright-core");
-          const assert=require("node:assert/strict");const cp=require("node:child_process");
-          (async()=>{const executablePath=cp.execSync("command -v google-chrome || command -v chromium",{encoding:"utf8"}).trim();const browser=await chromium.launch({executablePath,headless:true,args:["--no-sandbox"]});
-          for(const width of [320,360,412]){
-           const ctx=await browser.newContext({...devices["Pixel 5"],viewport:{width,height:740},serviceWorkers:"block"});
-           await ctx.route("**/*",route=>route.request().url().startsWith("file:")?route.continue():route.abort());
-           const page=await ctx.newPage();await page.goto("file://"+__dirname+"/fixture.html");await page.waitForTimeout(1400);assert.equal(await page.locator("#install-nudge").isVisible(),true,"home prompt preserved");await page.locator("#install-later").click();assert.equal(await page.locator("#install-nudge").isVisible(),false);
-           await ctx.close();
-           const c=await browser.newContext({...devices["Pixel 5"],viewport:{width,height:740},serviceWorkers:"block"});await c.route("**/*",route=>route.request().url().startsWith("file:")?route.continue():route.abort());
-           const p=await c.newPage();await p.goto("file://"+__dirname+"/fixture.html");await p.locator("#product").tap();await p.waitForTimeout(1400);assert.equal(await p.locator("#install-nudge").isVisible(),false,"no prompt during product");await p.locator("#date").tap();await p.locator("#date").fill("09.09.1986");assert.equal(await p.locator("#date").inputValue(),"09.09.1986");
-           const styles=await p.locator("#pair").evaluate(e=>({font:parseFloat(getComputedStyle(e).fontSize),height:e.getBoundingClientRect().height}));assert.equal(styles.font,16);assert.ok(styles.height>=44);
-           assert.ok((await p.locator("#moment-pair-change").boundingBox()).height>=44);
-           await c.close();
-           const d=await browser.newContext({...devices["Pixel 5"],viewport:{width,height:740},serviceWorkers:"block"});await d.route("**/*",route=>route.request().url().startsWith("file:")?route.continue():route.abort());const q=await d.newPage();await q.goto("file://"+__dirname+"/fixture.html");await q.waitForTimeout(1400);await q.evaluate(()=>document.getElementById("home").classList.remove("is-active"));await q.waitForTimeout(50);assert.equal(await q.locator("#install-nudge").isVisible(),false,"close when product becomes active");await d.close();
-           console.log("MOBILE_FIXTURE_OK width="+width);
-          }
-          await browser.close()})().catch(e=>{console.error(e);process.exit(1)});
+                  p=pathlib.Path(d)
+                  (p/'candidate.mjs').write_text(js)
+                  subprocess.run(['node','--check',str(p/'candidate.mjs')],check=True)
+                  (p/'age.js').write_text(age)
+                  subprocess.run(['node','--check',str(p/'age.js')],check=True)
+                  (p/'fixture.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><form id="pro-form" novalidate><input id="pro-birth-date" type="text" inputmode="numeric" maxlength="10"><button type="submit">Open</button><p id="pro-error" hidden></p></form><script src="age.js"></script><script>const input=document.querySelector("#pro-birth-date"),form=document.querySelector("#pro-form"),error=document.querySelector("#pro-error");'+parser+segment+'window.fixtureBirth=birth;});</script>')
+                  (p/'test.cjs').write_text(r'''const {chromium,devices}=require(process.cwd()+"/node_modules/playwright-core");const assert=require("node:assert/strict");const cp=require("node:child_process");
+          (async()=>{const browser=await chromium.launch({executablePath:cp.execSync("command -v google-chrome || command -v chromium",{encoding:"utf8"}).trim(),headless:true,args:["--no-sandbox"]});
+          for(const profile of ["Pixel 5","Galaxy S9+","iPhone 13"]){
+           const ctx=await browser.newContext({...devices[profile],serviceWorkers:"block"});await ctx.route("**/*",route=>route.request().url().startsWith("file:")?route.continue():route.abort());
+           const page=await ctx.newPage();await page.goto("file://"+__dirname+"/fixture.html");const input=page.locator("#pro-birth-date"),button=page.locator("button");
+           await input.tap();await input.pressSequentially("15041990");assert.equal(await input.inputValue(),"15.04.1990");await button.click();assert.deepEqual(await page.evaluate(()=>window.fixtureBirth),{day:15,month:4,year:1990});
+           await input.fill("");await input.focus();await page.keyboard.insertText("01022000");assert.equal(await input.inputValue(),"01.02.2000");
+           await input.press("End");await input.press("Backspace");assert.equal(await input.inputValue(),"01.02.200");await input.pressSequentially("1");assert.equal(await input.inputValue(),"01.02.2001");
+           await input.evaluate(e=>{e.value="12031990";e.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true,inputType:"insertCompositionText"}));});assert.equal(await input.inputValue(),"12031990");
+           await input.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));assert.equal(await input.inputValue(),"12.03.1990");
+           await input.evaluate(e=>{e.value="16051991";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.deepEqual(await page.evaluate(()=>window.fixtureBirth),{day:16,month:5,year:1991});assert.equal(await input.inputValue(),"16.05.1991");
+           await input.evaluate(e=>{e.value="31022000";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.equal(await page.evaluate(()=>window.fixtureBirth),null);assert.ok(await page.locator("#pro-error").isVisible());
+           await input.evaluate(e=>{e.value="01012020";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.equal(await page.evaluate(()=>window.fixtureBirth),null);assert.ok(await page.locator("#pro-error").isVisible());
+           console.log("PRO_DATE_FIXTURE_OK "+profile+" typing=true paste=true deletion=true composition=true raw_submit=true invalid_rejected=true minor_rejected=true");await ctx.close();
+          }await browser.close()})().catch(e=>{console.error(e);process.exit(1)});
           ''')
-                  subprocess.run(['node',str(test)],check=True)
-              backup='site-safeguard-backups/mobile-form-guard-'+str(time.time_ns());f.mkd(backup)
-              for i,n in enumerate(targets):
+                  subprocess.run(['node',str(p/'test.cjs')],check=True)
+              backup='site-safeguard-backups/pro-date-'+str(time.time_ns());f.mkd(backup)
+              for i,n in enumerate(names):
                   assert read(root+n)==before[n],'CONCURRENT_CHANGE'
-                  put(backup+'/'+str(i)+'.bak',before[n]);put(backup+'/'+str(i)+'.ready',after[n])
-              changed=[]
+                  put(backup+'/'+str(i)+'.bak',before[n])
+              assert asset.rsplit('/',1)[1] not in {n for n,_ in f.mlsd(root+'pro')},'ASSET_EXISTS'
+              changed=[];created=False
               try:
-                  for i,n in enumerate(targets):
+                  put(root+asset,after[asset]);created=True
+                  for n in [names[1],names[0]]:
                       assert read(root+n)==before[n],'CONCURRENT_CHANGE'
-                      f.rename(backup+'/'+str(i)+'.ready',root+n);changed.append((i,n));assert read(root+n)==after[n]
-                  for n in targets:
-                      req=urllib.request.Request(origin+n+'?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
-                      with urllib.request.urlopen(req,timeout=25) as response:
-                          assert response.read()==after[n],'HTTP_ASSET_MISMATCH'
-                  print('MOBILE_FORM_GUARD_RELEASE_OK files=4 cookie_unchanged=true date_mask_unchanged=true live_api_calls=0 cloud_calls=0 payment_calls=0 backup=true')
+                      changed.append(n);put(root+n,after[n])
+                  for n,b in after.items():assert get(n)==b,'HTTP_MISMATCH_'+n
+                  print('PRO_DATE_RELEASE_OK only_full_report=true age_validation_preserved=true actual_submit_fixture=true no_payments=true no_model_calls=true backup=true')
               except BaseException:
-                  for i,n in reversed(changed):
-                      if read(root+n)==after[n]:f.rename(backup+'/'+str(i)+'.bak',root+n)
+                  for n in reversed(changed):put(root+n,before[n])
+                  if created:f.delete(root+asset)
                   raise
-          
           PY
