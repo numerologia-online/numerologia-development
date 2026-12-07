@@ -1,4 +1,4 @@
-name: Inspect Full Life age guard and browser initialization
+name: Repair Full Life Android submit and verify live page
 on:
   push:
     branches: [main]
@@ -13,26 +13,97 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Trace public age guard and submit startup without modifications
+      - name: Fix undefined birth sync and test the public calculation
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re
+          import ftplib,ssl,io,os,re,time,tempfile,pathlib,subprocess,urllib.request
           root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          version='pro-android-submit-20261207'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO()
-                  try:f.retrbinary('RETR '+root+rel,b.write);return b.getvalue().decode()
-                  except ftplib.error_perm:return ''
-              age=read('pro/numi-pro-date-age-20261207.js')
-              print('AGE_SCRIPT_FOUND',bool(age))
-              print('AGE_SCRIPT',age[:10000])
-              js=read('pro/pro.js')
-              for i,l in enumerate(js.splitlines()[:340]):
-                  if re.search(r'await |Telegram|sessionStorage|localStorage|AbortSignal|\\.at\\(|\\.replaceAll\\(|\\.toSorted\\(|\\.requestSubmit|numiDateFields|\\.addEventListener|matchMedia|\\.showModal|\\.replaceChildren|\\.structuredClone',l):print('INIT',i+1,l[:600])
-              print('LIVE_JS_HEAD',js[:8500])
-              print('AGE_GUARD_INSPECT_OK')
+                  b=io.BytesIO();f.retrbinary('RETR '+root+rel,b.write);return b.getvalue()
+              def put(rel,b):
+                  f.storbinary('STOR '+root+rel,io.BytesIO(b));assert read(rel)==b,'FTP_READBACK'
+              def once(s,a,b):
+                  assert s.count(a)==1,'ANCHOR_MISMATCH'
+                  return s.replace(a,b,1)
+              paths=['pro/pro.js','pro/index.html']
+              before={p:read(p) for p in paths}
+              js=before[paths[0]].decode();html=before[paths[1]].decode()
+              age=read('pro/numi-pro-date-age-20261207.js').decode()
+              assert 'isAdult' in age and 'function normalizeProBirthDate()' in js
+              assert 'function syncProBirthDate(' not in js and 'const syncProBirthDate' not in js
+              assert js.count('()=>syncProBirthDate()')==3
+              js=js.replace('()=>syncProBirthDate()','normalizeProBirthDate')
+              js=js.replace('formatProBirthDate(rawBirth,true)','formatProBirthDate(rawBirth)')
+              # Preserve the existing submit and all access checks; inspect the actual age guard.
+              print('AGE_GUARD_REFERENCES',[(i+1,l.strip()[:300]) for i,l in enumerate(js.splitlines()) if 'isAdult' in l or '18 лет' in l or 'numiDateFields' in l])
+              print('HTML_GUARD_REFERENCES',[(i+1,l.strip()[:300]) for i,l in enumerate(html.splitlines()) if 'isAdult' in l or '18 лет' in l or 'numiDateFields' in l])
+              # Submit errors must be visible instead of disappearing before the try block.
+              # No age bypass: use the already deployed adult validator in this section.
+              if 'numiDateFields?.isAdult(birth)' not in js and 'numiDateFields.isAdult(birth)' not in js:
+                  marker='  error.hidden=true;\n  closeKarmicInline();'
+                  assert marker in js
+                  js=once(js,marker,'  if (!window.numiDateFields || typeof window.numiDateFields.isAdult !== "function") {\n    error.textContent="Не удалось проверить дату. Обновите страницу и попробуйте снова.";\n    error.hidden=false;\n    return;\n  }\n  if (!window.numiDateFields.isAdult(birth)) {\n    error.textContent="Этому человеку нет 18 лет.";\n    error.hidden=false;\n    return;\n  }\n'+marker)
+              html,n=re.subn(r'pro/pro\.js\?v=[A-Za-z0-9_-]+','pro/pro.js?v='+version,html)
+              assert n==1 and 'numi-pro-date-age-20261207.js' in html
+              assert js.count('product_code:"life_full"')==before[paths[0]].decode().count('product_code:"life_full"')
+              assert 'calculateMatrix(birth)' in js and 'access?.purchased === true' in js
+              after={paths[0]:js.encode(),paths[1]:html.encode()}
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d);(p/'pro.mjs').write_text(js)
+                  subprocess.run(['node','--check',str(p/'pro.mjs')],check=True)
+                  a=js.index('function formatProBirthDate(');b=js.index('form.addEventListener("submit"',a)
+                  snippet=js[a:b]
+                  (p/'test.cjs').write_text('const assert=require("node:assert/strict");\nconst handlers={};const input={value:"",addEventListener:(k,v)=>(handlers[k]??=[]).push(v)};const error={hidden:false};\n'+snippet+r"""
+          for(const c of '15041990'){input.value+=c;for(const h of handlers.input)h();}
+          assert.equal(input.value,'15.04.1990');
+          for(const k of ['compositionend','change','blur'])for(const h of handlers[k])h();
+          assert.equal(input.value,'15.04.1990');
+          console.log('PRO_SUBMIT_INPUT_EVENTS_OK');
+          """)
+                  subprocess.run(['node',str(p/'test.cjs')],check=True)
+              backup='site-safeguard-backups/pro-android-submit-'+str(time.time_ns());f.mkd(backup)
+              for i,k in enumerate(paths):f.storbinary('STOR '+backup+'/before-'+str(i)+'.bak',io.BytesIO(before[k]))
+              changed=[]
+              try:
+                  for k in paths:
+                      assert read(k)==before[k],'CONCURRENT_CHANGE'
+                      changed.append(k);put(k,after[k])
+                  for url,marker in [('pro/?v='+version,version),('pro/pro.js?v='+version,'input.addEventListener("blur",normalizeProBirthDate)')]:
+                      req=urllib.request.Request(origin+url,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'})
+                      with urllib.request.urlopen(req,timeout=25) as res:assert marker in res.read().decode(),'HTTP_READBACK'
+                  print('PRO_ANDROID_SUBMIT_RELEASE_OK undefined_callbacks_removed=true age_guard_retained=true payment_unchanged=true ftp_http_verified=true',flush=True)
+              except BaseException:
+                  for k in reversed(changed):put(k,before[k])
+                  raise
           PY
+          # Browser check of the free calculation only. No purchases or credentials.
+          mkdir -p /tmp/pro-mobile-check
+          cd /tmp/pro-mobile-check
+          npm install --no-audit --no-fund --silent playwright
+          cat > check.cjs <<'JS'
+          const {chromium,devices}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+            try {
+              const page=await browser.newPage({...devices['Pixel 7']});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(String(e.message).slice(0,200)));
+              await page.goto('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/pro/?v=pro-android-submit-20261207',{waitUntil:'domcontentloaded',timeout:45000});
+              await page.locator('#pro-birth-date').fill('');
+              await page.locator('#pro-birth-date').pressSequentially('15041990',{delay:30});
+              console.log('BROWSER_DATE',await page.locator('#pro-birth-date').inputValue());
+              await page.locator('#pro-form button[type=submit]').click();
+              try {await page.locator('#pro-results').waitFor({state:'visible',timeout:45000});console.log('ANDROID_EMULATION_MATRIX_VISIBLE',await page.locator('#pro-diagram').locator('svg').count());}catch(e){console.log('ANDROID_EMULATION_NOT_OPEN',await page.locator('#pro-error').textContent());process.exitCode=1;}
+              console.log('BROWSER_ERRORS',JSON.stringify(errors));
+            }finally{await browser.close();}
+          })().catch(e=>{console.log('BROWSER_TEST_FAILED',e.message);process.exitCode=1;});
+          JS
+          node check.cjs
+
