@@ -1,4 +1,4 @@
-name: Verify live repeat checkout for both question products
+name: Inspect existing individual test bonus grant controls
 on:
   push:
     branches: [main]
@@ -13,42 +13,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read current repeat checkout markers and question reopen behavior
+      - name: Read grant function names and existing administrative commands only
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
           import ftplib,ssl,io,os,re
-          root='www/xn--c1adkkdfjbp1a4l.online/'
           base='private/numi-account-20261031/'
+          root='www/xn--c1adkkdfjbp1a4l.online/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
-              files={p:read(root+p) for p in ['wallet-client.js','redflag-feature.js','moment/moment.js']}
-              files.update({p:read(base+p) for p in ['question-repeat.php','core.php','wallet-real-payment.php','moment-love-paid.php']})
-              tests={
-                  'BOTH_PRODUCTS_FRESH_CHECKOUT':('wallet-client.js','["redflag_question","moment_question"].includes(item?.product_code)'),
-                  'FRESH_UUID':('wallet-client.js','pending.get(logicalId)||crypto.randomUUID()'),
-                  'QUOTE_NEW_INSTANCE':('wallet-client.js','walletRequest("wallet_quote",{item:quoteItem})'),
-                  'BUY_SAME_INSTANCE':('wallet-client.js','answer_instance:key'),
-                  'CLEAR_COMPLETED_CHECKOUT':('wallet-client.js','await onMaterial(material,result.entitlement_id);'),
-                  'REDFLAG_REOPEN':('redflag-feature.js','!question.isFree&&!ownerDraftAccess'),
-                  'REDFLAG_EXIT':('redflag-feature.js','if(!ownerDraftAccess)for(const state of categoryStates.values())'),
-                  'MOMENT_USES_WALLET':('moment/moment.js','showInlinePurchase'),
-                  'SERVER_INSTANCE':('core.php','naRepeatResource($input,$code,$resource'),
-                  'SERVER_REDFLAG_SNAPSHOT':('wallet-real-payment.php',"naRepeatSave('redflag_question',$resource,naRepeatRedFlagBuild($resource))"),
-                  'SERVER_MOMENT_SNAPSHOT':('moment-love-paid.php',"naRepeatSave('moment_question',$resource,$material)"),
-                  'MONEY_NEW_EXPANSION':('question-repeat.php','function naRepeatMoneyExpand('),
-                  'HISTORY_IMMUTABLE':('question-repeat.php','if($old!==null)return $old;')
-              }
-              for k,(p,v) in tests.items():print('CHECK',k,v in files[p])
-              for p,pat in [('wallet-client.js',r'pending\.delete|quote\.owned|checkoutKey|logicalId|onMaterial\(material'),('redflag-feature.js',r'!opened&&|state\.answers\.delete|activeQuestionId===question.id|showInlinePurchase'),('moment/moment.js',r'showInlinePurchase|activeQuestion|openQuestion|answerCache|selectedQuestion|closeQuestion')]:
-                  lines=files[p].splitlines()
-                  for i,line in enumerate(lines):
-                      if re.search(pat,line):
-                          for j in range(max(0,i-1),min(len(lines),i+2)):
-                              print('UI',p,j+1,lines[j][:450])
-              print('REPEAT_LIVE_READONLY_OK no_writes=true no_purchases=true no_model_calls=true')
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
+                  except ftplib.error_perm:return ''
+              for folder in [base,root+'api/','private/']:
+                  try:
+                      for n,info in f.mlsd(folder):
+                          if re.search(r'bonus|grant|referral|admin',n,re.I) and re.fullmatch(r'[a-zA-Z0-9._-]+',n):print('EXISTING_FILE',folder.split('/')[0],n)
+                  except ftplib.error_perm:pass
+              for name in ['referral-redemptions.php','referrals.php','core.php','wallet-real-payment.php']:
+                  s=read(base+name);print('FILE_EXISTS',name,bool(s))
+                  for i,line in enumerate(s.splitlines()):
+                      if re.search(r'function\s+\w*(?:Pilot|Grant|BonusBalance)|case\s+[\'"].*(?:grant|bonus)|nrOwnerPilotGrant\(|numi_referral_pilot_grants',line,re.I):
+                          if re.search(r'secret|password|token|key\s*=|[0-9]{7,}|[a-f0-9]{24,}',line,re.I):continue
+                          print('GRANT_CONTROL',name,i+1,line.strip()[:500])
+              print('GRANT_CONTROLS_READ_ONLY_OK no_database_writes=true')
           PY
