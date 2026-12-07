@@ -1,4 +1,4 @@
-name: Audit all Red Flag question length and paragraph standards
+name: Inspect live Moment friend sharing flow
 on:
   push:
     branches: [main]
@@ -13,73 +13,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Compare live catalog, format rules and aggregate cached answer lengths
+      - name: Read current public sharing code and existing Telegram interfaces
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,statistics,collections
-          base='private/numi-account-20261031/'
+          import ftplib,ssl,io,os,re
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          cats=['money','love','flags','infidelity','intimacy','family','language','verdict']
-          engines=['question-repeat.php','money-editor-live.php','love-live.php','love-practical-engine.php','flags-fidelity-live.php','intimacy-live.php','intimacy-practical-engine.php','family-live.php','family-practical-engine.php','language-live.php','verdict-live.php','verdict-practical-engine.php']+[x+'-comic-verdict.php' for x in cats if x!='money']
-          def summary(vals):
-              if not vals:return {}
-              return {'n':len(vals),'min':min(vals),'median':round(statistics.median(vals)),'max':max(vals),'under1100':sum(v<1100 for v in vals),'over1600':sum(v>1600 for v in vals)}
-          def emit(tag,obj):print(tag,json.dumps(obj,ensure_ascii=False),flush=True)
+          base='private/numi-account-20261031/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
                   b=io.BytesIO()
                   try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
                   except ftplib.error_perm:return ''
-              def ls(rel):
-                  try:return list(f.mlsd(rel))
-                  except ftplib.error_perm:return []
-              raw=read(root+'redflag-public-catalog.js')
-              m=re.search(r'\bexport\s+const\s+PUBLIC_QUESTIONS\s*=\s*(\{.*\})\s*;\s*$',raw,re.S)
-              assert m,'CATALOG_NOT_FOUND'
-              catalog=json.loads(m[1])
-              ids={}
-              for cat in cats:
-                  qs=catalog[cat];ids[cat]=[q['id'] for q in qs]
-                  emit('CATALOG',{'category':cat,'total':len(qs),'free':[q['id'] for q in qs if q.get('isFree')],'paid':[q['id'] for q in qs if not q.get('isFree') and not q.get('isComingSoon')],'closed':[q['id'] for q in qs if q.get('isComingSoon')]})
-              for name in engines:
-                  s=read(base+name)
-                  if not s:emit('ENGINE_MISSING',name);continue
-                  for i,line in enumerate(s.splitlines()):
-                      if re.search(r'(знаков|символов|абзац|длин[ауые]|mb_strlen\(|TEXT_TOO_LONG|TEXT_LENGTH|TEXT_PARAGRAPH|function\s+\w*(?:Validate|PermitFree|EnsurePaidResource|CacheDir)|naRepeatMoneyExpand\(|niCloudCall\(|max_tokens)',line,re.I):
-                          if re.search(r'password|secret|cloudru_key|authorization|api_key|[a-f0-9]{32,}',line,re.I):continue
-                          if len(line)>1800:
-                              match=re.search(r'.{0,80}(?:знаков|символов|абзац).{0,110}',line,re.I)
-                              if match:line=match[0]
-                              else:line=line[:600]
-                          emit('RULE',{'file':name,'line':i+1,'text':line.strip()[:1800]})
-              for cat in cats:
-                  for qid in ids[cat]:
-                      if cat!='money' and not qid.startswith('comic-'):continue
-                      bankid='comic-verdict' if qid=='comic-verdict-money' else qid
-                      s=read(base+'store-content/data/redflag/'+cat+'/'+bankid+'.json')
-                      if not s:continue
-                      j=json.loads(s);entries=j.get('entries',{})
-                      vv=[v for v in entries.values() if isinstance(v,str)] if isinstance(entries,dict) else []
-                      emit('AUTHOR_BANK',{'category':cat,'question':qid,'status':j.get('status'),'length':summary([len(v.strip()) for v in vv]),'two_paragraphs':sum(len(re.split(r'\n\s*\n',v.strip()))==2 for v in vv)})
-              # Inspect only cached generated text, emit lengths and paragraph counts, never text or dates.
-              for folder in ['money-free-expanded-v1','love-answer-cache','flags-fidelity-answer-cache','intimacy-answer-cache','family-answer-cache','language-answer-cache','verdict-answer-cache']:
-                  entries=[(n,i) for n,i in ls(base+folder) if i.get('type')=='file' and n.endswith('.json') and int(i.get('size','0'))<=16000]
-                  # At most 35 top-level cache entries per engine, prioritizing newest. No customer data printed.
-                  entries.sort(key=lambda t:t[1].get('modify',''),reverse=True)
-                  agg=collections.defaultdict(list);paras=collections.Counter()
-                  for n,i in entries[:35]:
-                      try:
-                          j=json.loads(read(base+folder+'/'+n));a=j.get('answer')
-                          if not isinstance(a,str):continue
-                          q=j.get('question')
-                          if not isinstance(q,str) or q not in {x for arr in ids.values() for x in arr}:
-                              q=next((x for x in sorted({x for arr in ids.values() for x in arr},key=len,reverse=True) if n.startswith(x+'-')),'gift' if folder.startswith('money-free') else 'unmapped')
-                          agg[q].append(len(a.strip()));paras[q]+=len(re.split(r'\n\s*\n',a.strip()))==2
-                      except Exception:continue
-                  emit('CACHE_SUMMARY',{'folder':folder,'top_level_files':len(entries),'sampled':sum(map(len,agg.values())),'questions':{q:{**summary(v),'two_paragraphs':paras[q]} for q,v in agg.items()}})
-              print('REDFLAG_LENGTH_AUDIT_OK no_server_writes=true no_model_calls=true no_purchases=true',flush=True)
+              s=read(root+'moment/moment.js')
+              assert s
+              lines=s.splitlines()
+              for i,l in enumerate(lines):
+                  if re.search(r'function (openTelegramLink|add\w*AnswerActions)|const report=|const siteLink|const botLink|share\.addEventListener|navigator\.share|t\.me/share|add\w*AnswerActions\(',l):
+                      end=i+13 if 'share.addEventListener' in l or 'function add' in l else i+5
+                      for k in range(i,min(end,len(lines))):print('SHARE_CODE',k+1,lines[k][:500])
+              for name in ['moment/index.html','moment/paid-save.php','moment/owner-save.php']:
+                  s=read(root+name)
+                  print('EXISTS',name,bool(s))
+                  for i,l in enumerate(s.splitlines()):
+                      if re.search(r'telegram-web-app|moment\.js\?v|sendMessage|savePreparedInlineMessage|shareMessage',l) and not re.search(r'token|secret|password',l,re.I):print('SHARE_INTERFACE',name,i+1,l.strip()[:400])
+              print('SHARE_READONLY_OK no_messages_sent=true')
           PY
