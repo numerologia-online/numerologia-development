@@ -1,4 +1,4 @@
-name: Fix Full Life Android date input to match Personal Day
+name: Audit all live mobile date input implementations
 on:
   push:
     branches: [main]
@@ -13,121 +13,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify live working date mask and publish scoped Full Life fix
+      - name: Inspect input types and date formatting without changes
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,time,tempfile,pathlib,subprocess,urllib.request
+          import ftplib,ssl,io,os,re
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='pro-android-date-20261207'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
-              def put(rel,b):
-                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b,'FTP_READBACK'
-              def once(s,a,b):
-                  assert s.count(a)==1,'ANCHOR_MISMATCH'
-                  return s.replace(a,b,1)
-              def replace_one(s,pat,repl):
-                  s,n=re.subn(pat,repl,s)
-                  assert n==1,'ANCHOR_MISMATCH'
-                  return s
-              targets=[root+'pro/pro.js',root+'pro/index.html']
-              before={p:read(p) for p in targets}
-              day=read(root+'personal-day-feature.js').decode()
-              mask='[digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join(".")'
-              assert mask in day and 'type="tel" inputmode="numeric"' in day,'DAY_REFERENCE_DRIFT'
-              print('DAY_MASK_VERIFIED tel=true numeric=true separators_after_next_digit=true',flush=True)
-              js=before[targets[0]].decode();html=before[targets[1]].decode()
-              old_input=re.search(r'<input\b[^>]*\bid="pro-birth-date"[^>]*>',html)
-              assert old_input,'FULL_LIFE_INPUT_MISSING'
-              print('FULL_LIFE_OLD_INPUT',old_input.group(),flush=True)
-              old_format=re.search(r'function formatProBirthDate\([^)]*\)\s*\{[\s\S]*?\n\}\s*input\.addEventListener\("input",\s*\([^)]*\)\s*=>\s*\{[\s\S]*?\n\}\);',js)
-              assert old_format,'FULL_LIFE_FORMATTER_MISSING'
-              print('FULL_LIFE_OLD_FORMAT',old_format.group(),flush=True)
-              # Use exactly the Personal Day grouping, with a composition-end fallback.
-              # The independent inline binder works before the heavier report module loads.
-              new_format=r"""function formatProBirthDate(value) {
-                const digits=String(value).replace(/\D/g,"").slice(0,8);
-                return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join(".");
-              }
-              function normalizeProBirthDate() {
-                const formatted=formatProBirthDate(input.value);
-                if(input.value!==formatted)input.value=formatted;
-                error.hidden=true;
-              }
-              input.addEventListener("input",normalizeProBirthDate);
-              input.addEventListener("compositionend",normalizeProBirthDate);"""
-              js=once(js,old_format.group(),new_format)
-              js=once(js,'  const birth=parseBirthDate(input.value);','  normalizeProBirthDate();\n  const birth=parseBirthDate(input.value);')
-              new_input=replace_one(old_input.group(),r'\btype="text"','type="tel"')
-              assert 'inputmode="numeric"' in new_input and 'maxlength="10"' in new_input
-              html=once(html,old_input.group(),new_input)
-              # Apply early normalization even if external report modules are still loading.
-              # Existing shared caret helper is limited to type=text, so it will no longer
-              # interfere with this one mobile field. No other date field is modified.
-              early=r"""<script id="pro-date-input-android-fix">
-              (() => {
-                const input=document.getElementById("pro-birth-date");
-                if(!input)return;
-                const normalize=()=>{
-                  const digits=input.value.replace(/\D/g,"").slice(0,8);
-                  const formatted=[digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 8)].filter(Boolean).join(".");
-                  if(input.value!==formatted)input.value=formatted;
-                };
-                input.addEventListener("input",normalize);
-                input.addEventListener("compositionend",normalize);
-              })();
-              </script>"""
-              assert 'pro-date-input-android-fix' not in html
-              html=once(html,old_input.group() if False else new_input,new_input+'\n'+early)
-              html=replace_one(html,r'pro/pro\.js\?v=[A-Za-z0-9_-]+','pro/pro.js?v='+version)
-              after={targets[0]:js.encode(),targets[1]:html.encode()}
-              assert js.count('product_code:"life_full"')==before[targets[0]].decode().count('product_code:"life_full"')
-              assert 'calculateMatrix(birth)' in js and 'parseBirthDate(input.value)' in js
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)
-                  (p/'pro.mjs').write_text(js)
-                  subprocess.run(['node','--check',str(p/'pro.mjs')],check=True)
-                  fn=re.search(r'function formatProBirthDate\(value\)\s*\{[\s\S]*?\n    \}',js).group()
-                  (p/'fixture.cjs').write_text(fn+r"""
-          const assert=require('node:assert/strict');
-          const cases=['0','09','09.0','09.09','09.09.1','09.09.19','09.09.198','09.09.1986'];
-          let value='';
-          for(let i=0;i<8;i++){value=formatProBirthDate(value+'09091986'[i]);assert.equal(value,cases[i]);}
-          assert.equal(formatProBirthDate('09091986'),'09.09.1986');
-          assert.equal(formatProBirthDate('09/09/1986'),'09.09.1986');
-          assert.equal(formatProBirthDate('09.09.1986'),'09.09.1986');
-          assert.equal(formatProBirthDate('09.09.198'),'09.09.198');
-          assert.equal(formatProBirthDate('09.09.'),'09.09');
-          assert.equal(formatProBirthDate(''),'');
-          assert.equal(formatProBirthDate('abc09091986xyz'),'09.09.1986');
-          const handlers={}; const fake={value:'',addEventListener:(k,v)=>handlers[k]=v};
-          global.document={getElementById:()=>fake};
-          """+early.split('>',1)[1].rsplit('</script>',1)[0]+r"""
-          for(let i=0;i<8;i++){fake.value+='09091986'[i];handlers.input();assert.equal(fake.value,cases[i]);}
-          fake.value='15041990';handlers.compositionend();assert.equal(fake.value,'15.04.1990');
-          console.log('PRO_ANDROID_DATE_FIXTURE_OK eight_digits=true paste=true deletion=true compositionend=true early_input=true');
-          """)
-                  subprocess.run(['node',str(p/'fixture.cjs')],check=True)
-              backup='site-safeguard-backups/pro-android-date-'+str(time.time_ns());f.mkd(backup)
-              for i,k in enumerate(targets):
-                  put(backup+'/before-'+str(i)+'.bak',before[k])
-                  assert read(k)==before[k],'CONCURRENT_CHANGE'
-              changed=[]
-              try:
-                  for k in targets:
-                      changed.append(k);put(k,after[k])
-                  for rel,marker in [('pro/?v='+version,'pro-date-input-android-fix'),('pro/pro.js?v='+version,'function normalizeProBirthDate()')]:
-                      req=urllib.request.Request(origin+rel,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'})
-                      with urllib.request.urlopen(req,timeout=30) as res:
-                          assert res.status==200 and marker in res.read().decode(),'HTTP_READBACK'
-                  print('PRO_ANDROID_DATE_RELEASE_OK full_life_only=true day_unchanged=true calculation_unchanged=true prices_unchanged=true payment_unchanged=true ftp_and_http_verified=true',flush=True)
-              except BaseException:
-                  for k in reversed(changed):put(k,before[k])
-                  raise
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+root+rel,b.write);return b.getvalue().decode()
+                  except ftplib.error_perm:return ''
+              htmls=['index.html','pro/index.html','child/index.html','moment/index.html','moment/yes-no/index.html','day.html','appointment.html']
+              scripts=['personal-day-feature.js','pro/pro.js','year-feature.js','matrix-feature.js','redflag-feature.js','compatibility-feature.js','destiny-code-feature.js','account-browser.js','appointment.js','child/child.js','moment/moment.js','moment/yes-no/yes-no.js','assets/numi-date-fields.js']
+              for p in htmls:
+                  s=read(p)
+                  print('HTML',p,bool(s))
+                  for m in re.finditer(r'<input\b[^>]*>',s,re.I):
+                      tag=m.group()
+                      if re.search(r'bday|birth|date|ДД\.ММ|inputmode="numeric"',tag,re.I):print('FIELD',p,tag[:450])
+                  if p in ['child/index.html','moment/yes-no/index.html']:
+                      for m in re.finditer(r'<script\b[^>]*src="([^"]+)"',s):
+                          if re.search(r'child|yes.no',m.group(1),re.I):
+                              q=m.group(1).split('?')[0]
+                              if not q.startswith(('https:','http:')):
+                                  q=q.lstrip('/') if q.startswith('/') else p.rsplit('/',1)[0]+'/'+q.removeprefix('./') if '/' not in q.removeprefix('./') else q
+                                  if q not in scripts:scripts.append(q)
+              for p in scripts:
+                  s=read(p)
+                  print('SCRIPT',p,bool(s))
+                  if not s:continue
+                  lines=s.splitlines()
+                  for i,l in enumerate(lines):
+                      if re.search(r'format\w*(?:Birth|Date)|mask\w*Date|inputType|compositionend|beforeinput|selectionStart|setSelectionRange|slice\(0,\s*2\)|slice\(2,\s*4\)|type="tel".*inputmode|ДД\.ММ\.ГГГГ.*<|inputmode="numeric"',l,re.I):
+                          if len(l)>900:
+                              m=re.search(r'.{0,80}(?:inputmode="numeric"|slice\(0,\s*2\)|format\w*Date).{0,140}',l,re.I)
+                              if m:l=m.group()
+                              else:continue
+                          print('DATE_CODE',p,i+1,l.strip()[:900])
+              print('ANDROID_DATE_AUDIT_OK no_server_writes=true',flush=True)
           PY
