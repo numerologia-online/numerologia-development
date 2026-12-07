@@ -1,4 +1,4 @@
-name: Add all 300 questions to existing owner mailing picker
+name: Repair question picker using live local public catalogs
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Validate every question destination without sending messages
+      - name: Test all twenty catalog menus using actual deployed public data
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -22,7 +22,7 @@ jobs:
           import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess
           root='www/xn--c1adkkdfjbp1a4l.online/'
           name='api/owner-mailing.php'
-          HELPER="function mailingMomentCatalog(): array {\n    static $catalog=null;\n    if($catalog!==null)return $catalog;\n    $raw=@file_get_contents(dirname(__DIR__).'/moment/questions.json');\n    if(!is_string($raw)||strlen($raw)>1000000)return $catalog=[];\n    $data=json_decode($raw,true);\n    if(!is_array($data)||!is_array($data['categories']??null)||!is_array($data['questions']??null))return $catalog=[];\n    return $catalog=$data;\n}\n"
+          HELPER="function mailingRedFlagCatalog(): array {\n    static $catalog=null;\n    if($catalog!==null)return $catalog;\n    $raw=@file_get_contents(dirname(__DIR__).'/redflag-public-catalog.js');\n    if(!is_string($raw)||strlen($raw)>4000000)return $catalog=[];\n    if(!preg_match('/\\bexport\\s+const\\s+PUBLIC_QUESTIONS\\s*=\\s*(\\{.*\\})\\s*;\\s*$/sD',$raw,$m))return $catalog=[];\n    $data=json_decode($m[1],true);\n    return $catalog=is_array($data)?$data:[];\n}\n"
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
@@ -30,91 +30,60 @@ jobs:
               def put(rel,b):
                   f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
               before=read(root+name);s=before.decode()
-              data=read(root+'moment/questions.json');catalog=json.loads(data)
-              assert len(catalog['questions'])==300 and len(catalog['categories'])==12
-              assert len({q['id'] for q in catalog['questions']})==300
-              cats={c['id'] for c in catalog['categories']}
-              assert all(re.fullmatch(r'[a-z0-9-]{1,18}',c) for c in cats)
-              assert all(q['category'] in cats and re.fullmatch(r'[a-z0-9-]{1,45}',q['id']) and len('bc:q:m-'+q['category']+':'+q['id']+':'+('9'*18))<=64 for q in catalog['questions'])
-              assert 'function mailingMomentCatalog(' not in s
-              def once(a,b):
-                  global s
-                  assert s.count(a)==1,'ANCHOR_MISSING'
-                  s=s.replace(a,b,1)
-              old=s[s.index('function categoryNames(): array {'):s.index('function questionsFor(')]
-              assert old.count('    return [')==1 and old.count('    ];\n}')==1
-              updated=old.replace('    return [','    $names=[',1).replace('    ];\n}', '''    ];
-              $data=mailingMomentCatalog();
-              foreach($data['categories']??[] as $c){
-                  $key=(string)($c['id']??'');$title=(string)($c['title']??'');
-                  if(preg_match('/^[a-z0-9-]{1,18}$/D',$key)&&$title!=='')
-                      $names['m-'.$key]='300 вопросов · '.$title;
-              }
-              return $names;
-          }''',1)
-              once(old,HELPER+updated)
-              old="function questionsFor(string $category): array {\n    if (!array_key_exists($category,categoryNames())) return [];"
-              new=old+'''
-              if(str_starts_with($category,'m-')){
-                  $answers=[];$data=mailingMomentCatalog();$topic=substr($category,2);
-                  foreach($data['questions']??[] as $q){
-                      if(($q['category']??null)!==$topic)continue;
-                      $key=(string)($q['id']??'');$title=(string)($q['title']??'');
-                      if(preg_match('/^[a-z0-9-]{1,45}$/D',$key)&&$title!=='')$answers[$key]=$title;
-                  }
-                  return $answers;
-              }'''
-              once(old,new)
-              once("    if($parts)return SITE_URL.'?view=redflag&question='.rawurlencode($parts[0].':'.$parts[1]);","    if($parts&&str_starts_with($parts[0],'m-'))return SITE_URL.'moment/?category='.rawurlencode(substr($parts[0],2)).'&question='.rawurlencode($parts[1]);\n    if($parts)return SITE_URL.'?view=redflag&question='.rawurlencode($parts[0].':'.$parts[1]);")
-              once("    if(routeParts($route))return '🔎 Проверить мужчину';","    $parts=routeParts($route);\n    if($parts&&str_starts_with($parts[0],'m-'))return '❓ Получить ответ';\n    if($parts)return '🔎 Проверить мужчину';")
-              # Keep every existing callback, ownership check, recipient and sending function unchanged.
-              assert before.decode()[before.decode().index('function handleMessage('):]==s[s.index('function handleMessage('):],'CALLBACK_OR_DELIVERY_CHANGED'
+              red=read(root+'redflag-public-catalog.js');moment=read(root+'moment/questions.json')
+              m=re.search(r'\bexport\s+const\s+PUBLIC_QUESTIONS\s*=\s*(\{.*\})\s*;\s*$',red.decode(),re.S)
+              assert m,'PUBLIC_CATALOG_FORMAT'
+              catalog=json.loads(m[1]);categories=['money','love','flags','infidelity','intimacy','family','language','verdict']
+              assert all(c in catalog and isinstance(catalog[c],list) and catalog[c] for c in categories)
+              assert {'fire','without-feelings','other-if-love'}.issubset({q['id'] for q in catalog['intimacy']})
+              a=s.index("    $bank=$category==='money'?'money-questions':$category;")
+              b=s.index('    $answers=[];',a)
+              old=s[a:b]
+              assert 'curl_exec' in old and "['questions']" in old,'OLD_REMOTE_CATALOG_ANCHOR'
+              s=s[:a]+'''    $data=mailingRedFlagCatalog();
+              if(!is_array($data[$category]??null))return [];
+          '''+s[b:]
+              a=s.index('function questionsFor(')
+              assert s.count("foreach($data['questions'] as $question)")==1
+              s=s.replace("foreach($data['questions'] as $question)","foreach($data[$category] as $question)",1)
+              s=s[:a]+HELPER+s[a:]
+              assert before.decode()[before.decode().index('function routeParts('):]==s[s.index('function routeParts('):],'ROUTING_OR_SEND_CHANGED'
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d);(p/'api').mkdir();(p/'moment').mkdir()
-                  (p/'moment/questions.json').write_bytes(data)
+                  (p/'redflag-public-catalog.js').write_bytes(red);(p/'moment/questions.json').write_bytes(moment)
                   (p/'api/owner-mailing.php').write_text(s)
                   subprocess.run(['php','-l',str(p/'api/owner-mailing.php')],check=True)
                   funcs=s[s.index('function mailingMomentCatalog('):s.index('function sectionPicker(')]
                   picker=s[s.index('function questionPicker('):s.index('function handleMessage(')]
-                  recipient=s[s.index('function recipientKeyboard('):s.index('function categoryPicker(')]
                   test='''<?php
               const SITE_URL='https://example.test/';
-              function message($chat,$text,$markup){return $markup;}
-              '''+funcs+recipient+picker+r'''
+              function message($chat,$text,$markup=[]){return $markup;}
+              '''+funcs+picker+r'''
               function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
-              $catalog=mailingMomentCatalog();$names=categoryNames();ck(count($names)===20);
-              $count=0;
-              foreach($catalog['categories'] as $c){
-                  $category='m-'.$c['id'];ck(isset($names[$category]));
-                  $qs=questionsFor($category);ck(count($qs)===25);
-                  $menu=questionPicker(1,123,$category);ck(count($menu['inline_keyboard'])===26);
-                  foreach($qs as $id=>$title){
-                      $route='q:'.$category.':'.$id;
-                      ck(routeParts($route)===[$category,$id]);
-                      $url=urlForRoute($route);parse_str(parse_url($url,PHP_URL_QUERY),$args);
-                      ck($args===['category'=>$c['id'],'question'=>$id]);
-                      ck(str_contains($url,'/moment/?'));
-                      ck(labelForRoute($route)==='❓ Получить ответ');
-                      $recipient=recipientKeyboard($route);
-                      ck($recipient['inline_keyboard'][0][0]['web_app']['url']===$url);
-                      $count++;
+              $red=mailingRedFlagCatalog();
+              foreach(categoryNames() as $cat=>$title){
+                  $qs=questionsFor($cat);
+                  ck(count($qs)>0);
+                  if(str_starts_with($cat,'m-'))ck(count($qs)===25);
+                  else ck(count($qs)===count($red[$cat]));
+                  $menu=questionPicker(1,123,$cat);ck(count($menu['inline_keyboard'])===count($qs)+1);
+                  foreach($qs as $id=>$text){
+                      ck(strlen('bc:q:'.$cat.':'.$id.':'.str_repeat('9',18))<=64);
+                      ck(routeParts('q:'.$cat.':'.$id)===[$cat,$id]);
                   }
+                  echo 'MENU_CATALOG_OK '.$cat.' count='.count($qs)."\n";
               }
-              ck($count===300);
-              ck(urlForRoute('q:love:honest-or-disappear')==='https://example.test/?view=redflag&question=love%3Ahonest-or-disappear');
-              ck(labelForRoute('q:love:honest-or-disappear')==='🔎 Проверить мужчину');
-              ck(urlForRoute('horary')==='https://example.test/moment/');
-              echo "MAILING_QUESTION_FIXTURE_OK 300 moment links, 12 categories, existing redflag preserved\n";
+              ck(isset(questionsFor('intimacy')['other-if-love'],questionsFor('intimacy')['without-feelings']));
+              echo "ALL_20_MENU_CATALOGS_OK\n";
               '''
                   (p/'api/test.php').write_text(test)
                   subprocess.run(['php',str(p/'api/test.php')],check=True)
-              backup='site-safeguard-backups/mailing-question-destinations-'+str(time.time_ns());f.mkd(backup)
+              backup='site-safeguard-backups/mailing-local-catalog-'+str(time.time_ns());f.mkd(backup)
               put(backup+'/owner-mailing.php.bak',before)
               assert read(root+name)==before,'CONCURRENT_CHANGE'
-              new=s.encode()
               try:
-                  put(root+name,new)
-                  print('MAILING_QUESTION_DESTINATIONS_RELEASE_OK 300_questions=true 12_categories=true existing_redflag=true old_campaigns_preserved=true auth_unchanged=true sending_unchanged=true messages_sent=0',flush=True)
+                  put(root+name,s.encode())
+                  print('MAILING_LOCAL_CATALOG_RELEASE_OK local_catalogs=true auth_unchanged=true delivery_unchanged=true access_unchanged=true no_messages=true',flush=True)
               except BaseException:
                   put(root+name,before)
                   raise
