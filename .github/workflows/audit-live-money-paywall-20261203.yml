@@ -1,4 +1,4 @@
-name: Add direct navigation for all 300 question cards
+name: Add all 300 questions to existing owner mailing picker
 on:
   push:
     branches: [main]
@@ -13,88 +13,109 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Test and publish question navigation; inspect mailing menu functions
+      - name: Validate every question destination without sending messages
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess,urllib.request
+          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='question-direct-link-20261207'
+          name='api/owner-mailing.php'
+          HELPER="function mailingMomentCatalog(): array {\n    static $catalog=null;\n    if($catalog!==null)return $catalog;\n    $raw=@file_get_contents(dirname(__DIR__).'/moment/questions.json');\n    if(!is_string($raw)||strlen($raw)>1000000)return $catalog=[];\n    $data=json_decode($raw,true);\n    if(!is_array($data)||!is_array($data['categories']??null)||!is_array($data['questions']??null))return $catalog=[];\n    return $catalog=$data;\n}\n"
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
                   b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
               def put(rel,b):
                   f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
-              names=['moment/moment.js','moment/index.html']
-              before={n:read(root+n) for n in names}
-              s=before[names[0]].decode();h=before[names[1]].decode()
-              data=json.loads(read(root+'moment/questions.json'))
-              assert len(data['questions'])==300 and len(data['categories'])==12
-              assert len({q['id'] for q in data['questions']})==300
-              # Inspect only menu/catalog functions, without the private setup or auth code.
-              bot=read(root+'api/owner-mailing.php').decode()
-              for lo,hi in [(82,143),(177,186),(229,243),(249,279)]:
-                  for i,line in enumerate(bot.splitlines()[lo-1:hi],lo):
-                      if re.search(r'token|secret|password|credential|claim|digest|api_key|[a-f0-9]{32,}',line,re.I):continue
-                      print('MENU_STRUCTURE',i,line[:900])
-              print('CATALOG_IDS',[(c['id'],sum(q['category']==c['id'] for q in data['questions'])) for c in data['categories']])
-              print('MAX_CALLBACK_LENGTH',max(len('bc:q:m-'+q['category']+':'+q['id']+':'+('9'*18)) for q in data['questions']))
-              old='const b=elem("button","question-entry moment-soon-question");'
-              assert s.count(old)==1,'QUESTION_BUTTON_ANCHOR'
-              s=s.replace(old,old+'\n      b.dataset.questionId=q.id;\n      if(q.id===linkedQuestionId){b.setAttribute("aria-current","true");b.style.outline="2px solid currentColor";b.style.outlineOffset="2px";}',1)
-              old='  async function start(){'
-              helper='''  const linkedQuestionId=new URLSearchParams(location.search).get("question")||"";
-            function resolveQuestionLink(data,id){
-              if(!/^[a-z0-9-]{1,60}$/.test(id))return null;
-              return data.questions.find(q=>q.id===id)||null;
-            }
-          '''
-              assert s.count(old)==1
-              s=s.replace(old,helper+old,1)
-              pat=r'const topic=new URLSearchParams\(location\.search\)\.get\("category"\);\s*if\(topic&&data\.categories\.some\(c=>c\.id===topic\)\)\{\s*selectTopic\(topic\);\s*\}'
-              replacement='''const linked=resolveQuestionLink(data,linkedQuestionId);
-                const topic=linked?linked.category:new URLSearchParams(location.search).get("category");
-                if(topic&&data.categories.some(c=>c.id===topic)){
-                  selectTopic(topic);
-                  if(linked){
-                    // Navigate only: the normal question button still controls access and purchase.
-                    const index=data.questions.filter(q=>q.category===topic).findIndex(q=>q.id===linked.id);
-                    if(index>=visibleCount){visibleCount=index+1;renderQuestions();}
-                    requestAnimationFrame(()=>{
-                      const target=Array.from(list.querySelectorAll("[data-question-id]")).find(b=>b.dataset.questionId===linked.id);
-                      if(target)target.scrollIntoView({behavior:"auto",block:"center"});
-                    });
+              before=read(root+name);s=before.decode()
+              data=read(root+'moment/questions.json');catalog=json.loads(data)
+              assert len(catalog['questions'])==300 and len(catalog['categories'])==12
+              assert len({q['id'] for q in catalog['questions']})==300
+              cats={c['id'] for c in catalog['categories']}
+              assert all(re.fullmatch(r'[a-z0-9-]{1,18}',c) for c in cats)
+              assert all(q['category'] in cats and re.fullmatch(r'[a-z0-9-]{1,45}',q['id']) and len('bc:q:m-'+q['category']+':'+q['id']+':'+('9'*18))<=64 for q in catalog['questions'])
+              assert 'function mailingMomentCatalog(' not in s
+              def once(a,b):
+                  global s
+                  assert s.count(a)==1,'ANCHOR_MISSING'
+                  s=s.replace(a,b,1)
+              old=s[s.index('function categoryNames(): array {'):s.index('function questionsFor(')]
+              assert old.count('    return [')==1 and old.count('    ];\n}')==1
+              updated=old.replace('    return [','    $names=[',1).replace('    ];\n}', '''    ];
+              $data=mailingMomentCatalog();
+              foreach($data['categories']??[] as $c){
+                  $key=(string)($c['id']??'');$title=(string)($c['title']??'');
+                  if(preg_match('/^[a-z0-9-]{1,18}$/D',$key)&&$title!=='')
+                      $names['m-'.$key]='300 вопросов · '.$title;
+              }
+              return $names;
+          }''',1)
+              once(old,HELPER+updated)
+              old="function questionsFor(string $category): array {\n    if (!array_key_exists($category,categoryNames())) return [];"
+              new=old+'''
+              if(str_starts_with($category,'m-')){
+                  $answers=[];$data=mailingMomentCatalog();$topic=substr($category,2);
+                  foreach($data['questions']??[] as $q){
+                      if(($q['category']??null)!==$topic)continue;
+                      $key=(string)($q['id']??'');$title=(string)($q['title']??'');
+                      if(preg_match('/^[a-z0-9-]{1,45}$/D',$key)&&$title!=='')$answers[$key]=$title;
                   }
-                }'''
-              s,n=re.subn(pat,lambda m:replacement,s)
-              assert n==1,'LINK_ROUTING_ANCHOR'
-              h,n=re.subn(r'(\bsrc=["\x27](?:\./)?moment\.js)(?:\?[^"\x27]*)?(["\x27])',lambda m:m[1]+'?v='+version+m[2],h)
-              assert n==1,'SCRIPT_VERSION_ANCHOR'
-              after={names[0]:s.encode(),names[1]:h.encode()}
+                  return $answers;
+              }'''
+              once(old,new)
+              once("    if($parts)return SITE_URL.'?view=redflag&question='.rawurlencode($parts[0].':'.$parts[1]);","    if($parts&&str_starts_with($parts[0],'m-'))return SITE_URL.'moment/?category='.rawurlencode(substr($parts[0],2)).'&question='.rawurlencode($parts[1]);\n    if($parts)return SITE_URL.'?view=redflag&question='.rawurlencode($parts[0].':'.$parts[1]);")
+              once("    if(routeParts($route))return '🔎 Проверить мужчину';","    $parts=routeParts($route);\n    if($parts&&str_starts_with($parts[0],'m-'))return '❓ Получить ответ';\n    if($parts)return '🔎 Проверить мужчину';")
+              # Keep every existing callback, ownership check, recipient and sending function unchanged.
+              assert before.decode()[before.decode().index('function handleMessage('):]==s[s.index('function handleMessage('):],'CALLBACK_OR_DELIVERY_CHANGED'
               with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d);(p/'moment.js').write_text(s);subprocess.run(['node','--check',str(p/'moment.js')],check=True)
-                  helper=helper.split('  function resolveQuestionLink',1)[1]
-                  test='const assert=require("node:assert/strict");\nfunction resolveQuestionLink'+helper+'\nconst data='+json.dumps(data,ensure_ascii=False)+';\n'
-                  test+='for(const q of data.questions){assert.equal(resolveQuestionLink(data,q.id),q);assert.ok(data.categories.some(c=>c.id===q.category));}assert.equal(resolveQuestionLink(data,"not-a-real-question"),null);console.log("MOMENT_LINK_FIXTURE_OK 300");'
-                  (p/'test.cjs').write_text(test);subprocess.run(['node',str(p/'test.cjs')],check=True)
-              backup='site-safeguard-backups/moment-question-link-'+str(time.time_ns());f.mkd(backup)
-              for i,n in enumerate(names):
-                  assert read(root+n)==before[n],'CONCURRENT_CHANGE'
-                  put(backup+'/'+str(i)+'.bak',before[n])
-              changed=[]
+                  p=pathlib.Path(d);(p/'api').mkdir();(p/'moment').mkdir()
+                  (p/'moment/questions.json').write_bytes(data)
+                  (p/'api/owner-mailing.php').write_text(s)
+                  subprocess.run(['php','-l',str(p/'api/owner-mailing.php')],check=True)
+                  funcs=s[s.index('function mailingMomentCatalog('):s.index('function sectionPicker(')]
+                  picker=s[s.index('function questionPicker('):s.index('function handleMessage(')]
+                  recipient=s[s.index('function recipientKeyboard('):s.index('function categoryPicker(')]
+                  test='''<?php
+              const SITE_URL='https://example.test/';
+              function message($chat,$text,$markup){return $markup;}
+              '''+funcs+recipient+picker+r'''
+              function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
+              $catalog=mailingMomentCatalog();$names=categoryNames();ck(count($names)===20);
+              $count=0;
+              foreach($catalog['categories'] as $c){
+                  $category='m-'.$c['id'];ck(isset($names[$category]));
+                  $qs=questionsFor($category);ck(count($qs)===25);
+                  $menu=questionPicker(1,123,$category);ck(count($menu['inline_keyboard'])===26);
+                  foreach($qs as $id=>$title){
+                      $route='q:'.$category.':'.$id;
+                      ck(routeParts($route)===[$category,$id]);
+                      $url=urlForRoute($route);parse_str(parse_url($url,PHP_URL_QUERY),$args);
+                      ck($args===['category'=>$c['id'],'question'=>$id]);
+                      ck(str_contains($url,'/moment/?'));
+                      ck(labelForRoute($route)==='❓ Получить ответ');
+                      $recipient=recipientKeyboard($route);
+                      ck($recipient['inline_keyboard'][0][0]['web_app']['url']===$url);
+                      $count++;
+                  }
+              }
+              ck($count===300);
+              ck(urlForRoute('q:love:honest-or-disappear')==='https://example.test/?view=redflag&question=love%3Ahonest-or-disappear');
+              ck(labelForRoute('q:love:honest-or-disappear')==='🔎 Проверить мужчину');
+              ck(urlForRoute('horary')==='https://example.test/moment/');
+              echo "MAILING_QUESTION_FIXTURE_OK 300 moment links, 12 categories, existing redflag preserved\n";
+              '''
+                  (p/'api/test.php').write_text(test)
+                  subprocess.run(['php',str(p/'api/test.php')],check=True)
+              backup='site-safeguard-backups/mailing-question-destinations-'+str(time.time_ns());f.mkd(backup)
+              put(backup+'/owner-mailing.php.bak',before)
+              assert read(root+name)==before,'CONCURRENT_CHANGE'
+              new=s.encode()
               try:
-                  for n in names:
-                      assert read(root+n)==before[n],'CONCURRENT_CHANGE'
-                      changed.append(n);put(root+n,after[n])
-                  for n in names:
-                      req=urllib.request.Request(origin+n+'?check='+str(time.time_ns()),headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
-                      with urllib.request.urlopen(req,timeout=25) as resp:assert resp.read()==after[n],'HTTP_MISMATCH'
-                  print('MOMENT_QUESTION_LINK_RELEASE_OK questions=300 navigation_only=true no_purchase_changes=true no_messages=true')
+                  put(root+name,new)
+                  print('MAILING_QUESTION_DESTINATIONS_RELEASE_OK 300_questions=true 12_categories=true existing_redflag=true old_campaigns_preserved=true auth_unchanged=true sending_unchanged=true messages_sent=0',flush=True)
               except BaseException:
-                  for n in reversed(changed):put(root+n,before[n])
+                  put(root+name,before)
                   raise
           PY
