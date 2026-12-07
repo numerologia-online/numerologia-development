@@ -1,4 +1,4 @@
-name: Add whole question block destinations to owner mailing
+name: Verify live money answer engine and repeat purchase wiring
 on:
   push:
     branches: [main]
@@ -13,120 +13,34 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Test and publish block menu without sending any messages
+      - name: Read only active money implementation and length settings
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess
+          import ftplib,ssl,io,os,re,json
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          name='api/owner-mailing.php'
-          helper="""function blockRoutes(): array {
-              $routes=[];
-              foreach(categoryNames() as $category=>$title){
-                  $route='block'.str_replace('-','',$category);
-                  if(!preg_match('/^[a-z]{1,20}$/D',$route))continue;
-                  if($category==='intimacy')$title='💕 Секс и близость';
-                  $url=str_starts_with($category,'m-')
-                      ? 'moment/?category='.rawurlencode(substr($category,2))
-                      : '?view=redflag&question='.rawurlencode($category.':all');
-                  $routes[$route]=[$title,$url];
-              }
-              return $routes;
-          }
-          function blockPicker(int $chat,int $id): array {
-              $rows=[];
-              foreach(blockRoutes() as $route=>$section){
-                  $rows[]=[['text'=>$section[0],'callback_data'=>'bc:r:'.$route.':'.$id]];
-              }
-              $rows[]=[['text'=>'↩️ Назад к сообщению','callback_data'=>'bc:p:'.$id]];
-              return message($chat,'Выбери блок вопросов:',['inline_keyboard'=>$rows]);
-          }
-          """
-          callback=r"""    if(preg_match('~^bc:b:(\d{1,18})$~D',$data,$m)){
-                  $cid=(int)$m[1];
-                  if(!ownsDraft($db,$cid,$id))return message($id,'Черновик закрыт. Напиши /broadcast.');
-                  return blockPicker($chat,$cid);
-              }
-          """
+          base='private/numi-account-20261031/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
-              def put(rel,b):
-                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
-              before=read(root+name);s=before.decode()
-              red=read(root+'redflag-public-catalog.js');moment=read(root+'moment/questions.json')
-              def once(a,b):
-                  global s
-                  assert s.count(a)==1,'MENU_ANCHOR_MISMATCH'
-                  s=s.replace(a,b,1)
-              assert 'function blockRoutes(' not in s and 'function blockPicker(' not in s,'BLOCK_MENU_ALREADY_PRESENT'
-              a=s.index('function sectionRoutes(): array {')
-              b=s.index('function urlForRoute(',a)
-              old=s[a:b]
-              assert old.count('    return [')==1 and old.count('    ];')==1
-              updated=old.replace('    return [','    $routes=[',1).replace('    ];','    ];\n    return $routes+blockRoutes();',1)
-              once(old,helper+updated)
-              anchor='    foreach(sectionRoutes() as $route=>$section){'
-              once(anchor,anchor+"\n        if(str_starts_with($route,'block'))continue;")
-              anchor="            [['text'=>'🎯 Выбрать конкретный вопрос','callback_data'=>'bc:c:'.$id]],"
-              once(anchor,anchor+"\n            [['text'=>'📚 Выбрать блок вопросов','callback_data'=>'bc:b:'.$id]],")
-              anchor=r"    if(preg_match('~^bc:c:(\d{1,18})$~D',$data,$m)){"
-              once(anchor,callback+anchor)
-              oldcode=before.decode()
-              assert oldcode[oldcode.index('function handleMessage('):oldcode.index('function handleCallback(')]==s[s.index('function handleMessage('):s.index('function handleCallback(')]
-              assert oldcode[oldcode.index('function handleCallback('):]==s[s.index('function handleCallback('):].replace(callback,'',1),'EXISTING_CALLBACK_OR_DELIVERY_CHANGED'
-              assert r"~^bc:([rsx]):(?:([a-z]{1,20}):)?(\d{1,18})$~D" in s,'ROUTE_PATTERN_CHANGED'
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d);(p/'api').mkdir();(p/'moment').mkdir()
-                  (p/'redflag-public-catalog.js').write_bytes(red);(p/'moment/questions.json').write_bytes(moment)
-                  (p/'api/owner-mailing.php').write_text(s)
-                  subprocess.run(['php','-l',str(p/'api/owner-mailing.php')],check=True)
-                  funcs=s[s.index('function mailingMomentCatalog('):s.index('function handleMessage(')]
-                  test="""<?php
-              const SITE_URL='https://example.test/';
-              function message($chat,$text,$markup=[]){return ['text'=>$text,'reply_markup'=>$markup];}
-              """+funcs+r"""
-              function ck($v){if(!$v)throw new LogicException('BLOCK_MENU_FIXTURE_FAILED');}
-              $categories=categoryNames();$blocks=blockRoutes();
-              ck(count($categories)===20&&count($blocks)===20);
-              $menu=blockPicker(1,123)['reply_markup']['inline_keyboard'];
-              ck(count($menu)===21);
-              ck($menu[20][0]['callback_data']==='bc:p:123');
-              $preview=preview(1,123,'test','site')['reply_markup']['inline_keyboard'];
-              ck(in_array('bc:b:123',array_map(fn($r)=>$r[0]['callback_data'],$preview),true));
-              foreach(sectionPicker(1,123)['reply_markup']['inline_keyboard'] as $r)ck(!str_starts_with($r[0]['callback_data'],'bc:r:block'));
-              $idx=0;
-              foreach($categories as $cat=>$title){
-                  $key='block'.str_replace('-','',$cat);
-                  ck(isset($blocks[$key]));
-                  ck($menu[$idx++][0]['callback_data']==='bc:r:'.$key.':123');
-                  ck(preg_match('~^bc:([rsx]):(?:([a-z]{1,20}):)?(\d{1,18})$~D','bc:r:'.$key.':123')===1);
-                  $url=urlForRoute($key);
-                  $expected=str_starts_with($cat,'m-')?SITE_URL.'moment/?category='.rawurlencode(substr($cat,2)):SITE_URL.'?view=redflag&question='.rawurlencode($cat.':all');
-                  ck($url===$expected);
-                  ck(recipientKeyboard($key)['inline_keyboard'][0][0]['web_app']['url']===$url);
-                  ck(labelForRoute($key)===$blocks[$key][0]);
-                  $qs=questionsFor($cat);
-                  ck(count($qs)>0);
-                  ck(count(questionPicker(1,123,$cat)['reply_markup']['inline_keyboard'])===count($qs)+1);
-              }
-              ck(labelForRoute('blockintimacy')==='💕 Секс и близость');
-              ck(urlForRoute('q:love:honest-or-disappear')===SITE_URL.'?view=redflag&question=love%3Ahonest-or-disappear');
-              ck(urlForRoute('horary')===SITE_URL.'moment/');
-              echo "BLOCK_MENU_FIXTURE_OK 20 blocks and existing questions preserved\n";
-              """
-                  (p/'api/test.php').write_text(test)
-                  subprocess.run(['php',str(p/'api/test.php')],check=True)
-              backup='site-safeguard-backups/mailing-block-menu-'+str(time.time_ns());f.mkd(backup)
-              put(backup+'/owner-mailing.php.bak',before)
-              assert read(root+name)==before,'CONCURRENT_CHANGE'
-              try:
-                  put(root+name,s.encode())
-                  print('MAILING_BLOCK_MENU_RELEASE_OK blocks=20 auth_unchanged=true delivery_unchanged=true no_messages=true',flush=True)
-              except BaseException:
-                  put(root+name,before)
-                  raise
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
+                  except ftplib.error_perm:return ''
+              for rel in [base+'money-editor-live.php',base+'fulfillment.php',base+'wallet-real-payment.php',base+'question-repeat.php',root+'redflag-feature.js',root+'api/numi-money-editor-free.php']:
+                  s=read(rel);print('FILE',rel.rsplit('/',1)[1],bool(s))
+                  lines=s.splitlines()
+                  for i,line in enumerate(lines):
+                      if re.search(r'meEnsure|meMaterial|meReady|meParse|meValidate|money-editor|redflag:money|function naRepeatRedFlagBuild|Approved static|950.{0,6}1200|1200.{0,6}1500|money.*CacheDir|money.*free\.php',line,re.I):
+                          if re.search(r'password|secret|api_key|cloudru_key|token|[a-f0-9]{32,}',line,re.I):continue
+                          print('ROUTE',i+1,line[:500])
+              raw=read(base+'store-content/data/redflag/money/provider.json')
+              if raw:
+                  data=json.loads(raw);print('MONEY_BANK_SHAPE',list(data.keys()))
+                  for key,val in data.items():
+                      if isinstance(val,(list,dict)):
+                          vs=list(val.values()) if isinstance(val,dict) else val
+                          print('BANK_FIELD',key,len(vs),'value_types',sorted(set(type(x).__name__ for x in vs[:20])))
+              print('MONEY_ENGINE_READ_ONLY_OK no_writes=true no_model_calls=true')
           PY
