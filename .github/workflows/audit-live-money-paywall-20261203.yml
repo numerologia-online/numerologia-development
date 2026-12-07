@@ -1,4 +1,4 @@
-name: Diagnose Full Life submit and public dependency delivery
+name: Inspect Full Life age guard and browser initialization
 on:
   push:
     branches: [main]
@@ -13,40 +13,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Compare live submit handlers and dependency HTTP responses
+      - name: Trace public age guard and submit startup without modifications
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,urllib.request,urllib.error,urllib.parse,concurrent.futures
+          import ftplib,ssl,io,os,re
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
                   b=io.BytesIO()
                   try:f.retrbinary('RETR '+root+rel,b.write);return b.getvalue().decode()
                   except ftplib.error_perm:return ''
-              html=read('pro/index.html');js=read('pro/pro.js')
-              print('LIVE_SUBMIT',js[js.find('function formatProBirthDate'):js.find('function formatProBirthDate')+3500])
-              for i,l in enumerate(js.splitlines()):
-                  if 'syncProBirthDate' in l or 'numiDateFields' in l or l.startswith('import '):print('LIVE_DEP',i+1,l[:600])
-              for m in re.finditer(r'<script\b[^>]*src="([^"]+)"',html):print('LIVE_SCRIPT',m[1])
-              date=read('assets/numi-date-fields.js');print('DATE_FILE_FTP',bool(date))
-              print('HTML_INPUT',re.search(r'<input\b[^>]*id="pro-birth-date"[^>]*>',html).group())
-              files=['pro/','assets/numi-date-fields.js?v=age-date-edit-20261125','pro/pro.js?v=pro-android-date-20261207']
-              for spec in re.findall(r'from\s*["\']([^"\']+)["\']',js):
-                  if spec.startswith(('./','../','/')):files.append(urllib.parse.urljoin(origin+'pro/pro.js',spec))
-              def probe(p):
-                  url=urllib.parse.urljoin(origin,p)
-                  for platform,ua in [('android','Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36'),('ios','Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1')]:
-                      try:
-                          req=urllib.request.Request(url,headers={'User-Agent':ua,'Cache-Control':'no-cache'})
-                          with urllib.request.urlopen(req,timeout=20) as res:
-                              body=res.read(1000000);print('HTTP',platform,urllib.parse.urlparse(url).path,res.status,res.headers.get('Content-Type'),len(body),flush=True)
-                      except urllib.error.HTTPError as e:print('HTTP',platform,urllib.parse.urlparse(url).path,e.code,flush=True)
-                      except Exception as e:print('HTTP',platform,urllib.parse.urlparse(url).path,type(e).__name__,flush=True)
-              with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(probe,files))
-              print('PRO_SUBMIT_AUDIT_OK no_changes=true')
+              age=read('pro/numi-pro-date-age-20261207.js')
+              print('AGE_SCRIPT_FOUND',bool(age))
+              print('AGE_SCRIPT',age[:10000])
+              js=read('pro/pro.js')
+              for i,l in enumerate(js.splitlines()[:340]):
+                  if re.search(r'await |Telegram|sessionStorage|localStorage|AbortSignal|\\.at\\(|\\.replaceAll\\(|\\.toSorted\\(|\\.requestSubmit|numiDateFields|\\.addEventListener|matchMedia|\\.showModal|\\.replaceChildren|\\.structuredClone',l):print('INIT',i+1,l[:600])
+              print('LIVE_JS_HEAD',js[:8500])
+              print('AGE_GUARD_INSPECT_OK')
           PY
