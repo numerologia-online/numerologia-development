@@ -73,7 +73,7 @@ jobs:
               # Invalidate only the existing import chain's cache keys; no executable logic changes.
               for name,dep in [('redflag-text-bank.js','redflag-public-catalog.js'),('redflag-categories.js','redflag-text-bank.js'),('redflag-feature.js','redflag-categories.js'),('app.js','redflag-feature.js'),('index.html','app.js')]:
                   p=web+name;s=read(p).decode()
-                  pat=r'(?<![\w/-])'+re.escape(dep)+r'(?:\?v=[^"\'\s<>]+)?(?=["\'])'
+                  pat=r'(?<![\w-])'+re.escape(dep)+r'(?:\?v=[^"\'\s<>]+)?(?=["\'])'
                   new,n=re.subn(pat,dep+'?v='+version,s)
                   assert n==1,(name,dep,n)
                   change(p,new)
