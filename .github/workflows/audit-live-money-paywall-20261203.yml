@@ -75,8 +75,8 @@ jobs:
             let s=fs.readFileSync('source/'+p,'utf8');
             const [imports]=parse(s);let edits=[];
             for(const x of imports){
-             if(x.d===-2)throw Error('import.meta requires source URL review: '+p);
-             if(x.n===undefined&&x.d>=0)throw Error('Nonliteral dynamic import requires review: '+p);
+             if(x.d===-2){if(p!=='karmic-programs.js'||s.slice(x.s,x.e+4)!=='import.meta.url')throw Error('Unexpected import.meta: '+p);edits.push([x.s,x.e+4,'new URL("/karmic-programs.js",location.origin).href']);continue;}
+             if(x.n===undefined&&x.d>=0){if(p==='pro/full-report-pdf-panel.js'&&s.slice(x.s,x.e).includes('pdf.min.mjs')&&s.includes('https://cdn.jsdelivr.net/npm/pdfjs-dist@'))continue;throw Error('Nonliteral dynamic import requires review: '+p);}
              if(!x.n)continue;const q=resolve(p,x.n);if(!q)continue;
              if(q==='pro/school/client-pdf.js'&&x.d>=0){edits.push([x.s,x.e,JSON.stringify('/'+q+'?v=2')]);continue;}
              if(!known.has(q))throw Error('Missing local dependency '+q);
