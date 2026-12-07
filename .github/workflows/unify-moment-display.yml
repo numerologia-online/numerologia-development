@@ -61,6 +61,7 @@ jobs:
               after={names[0]:html.encode(),names[1]:js.encode(),asset:age.encode()}
               core=read(root+'numerology-core.js').decode()
               parser=core[core.index('export const parseBirthDate ='):core.index('export const calculateMatrix =')].replace('export const','const',1)
+              original=before[names[1]].decode();baseline=original[original.index('function formatProBirthDate('):original.index('  closeKarmicInline();',original.index('form.addEventListener("submit", async(event)=>{'))]
               segment=js[js.index('function formatProBirthDate('):js.index('  closeKarmicInline();',js.index('form.addEventListener("submit", async(event)=>{'))]
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)
@@ -69,6 +70,7 @@ jobs:
                   (p/'age.js').write_text(age)
                   subprocess.run(['node','--check',str(p/'age.js')],check=True)
                   (p/'fixture.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><form id="pro-form" novalidate><input id="pro-birth-date" type="text" inputmode="numeric" maxlength="10"><button type="submit">Open</button><p id="pro-error" hidden></p></form><script src="age.js"></script><script>const input=document.querySelector("#pro-birth-date"),form=document.querySelector("#pro-form"),error=document.querySelector("#pro-error");'+parser+segment+'window.fixtureBirth=birth;});</script>')
+                  (p/'baseline.html').write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><form id="pro-form" novalidate><input id="pro-birth-date" type="text" inputmode="numeric" maxlength="10"><button type="submit">Open</button><p id="pro-error" hidden></p></form><script src="age.js"></script><script>const input=document.querySelector("#pro-birth-date"),form=document.querySelector("#pro-form"),error=document.querySelector("#pro-error");' +parser+baseline+'window.fixtureBirth=birth;});</script>')
                   (p/'test.cjs').write_text(r'''const {chromium,devices}=require(process.cwd()+"/node_modules/playwright-core");const assert=require("node:assert/strict");const cp=require("node:child_process");
           (async()=>{const browser=await chromium.launch({executablePath:cp.execSync("command -v google-chrome || command -v chromium",{encoding:"utf8"}).trim(),headless:true,args:["--no-sandbox"]});
           for(const profile of ["Pixel 5","Galaxy S9+","iPhone 13"]){
@@ -81,8 +83,13 @@ jobs:
            await input.evaluate(e=>e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));assert.equal(await input.inputValue(),"12.03.1990");
            await input.evaluate(e=>{e.value="16051991";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.deepEqual(await page.evaluate(()=>window.fixtureBirth),{day:16,month:5,year:1991});assert.equal(await input.inputValue(),"16.05.1991");
            await input.evaluate(e=>{e.value="31022000";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.equal(await page.evaluate(()=>window.fixtureBirth),null);assert.ok(await page.locator("#pro-error").isVisible());
-           await input.evaluate(e=>{e.value="01012020";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});assert.equal(await page.evaluate(()=>window.fixtureBirth),null);assert.ok(await page.locator("#pro-error").isVisible());
-           console.log("PRO_DATE_FIXTURE_OK "+profile+" typing=true paste=true deletion=true composition=true raw_submit=true invalid_rejected=true minor_rejected=true");await ctx.close();
+           const baseline=await ctx.newPage();await baseline.goto("file://"+__dirname+"/baseline.html");await baseline.locator("#pro-birth-date").evaluate(e=>{e.value="01.01.2020";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});
+           const existing=await baseline.evaluate(()=>({birth:window.fixtureBirth,error:!document.querySelector("#pro-error").hidden}));
+           await input.evaluate(e=>{e.value="01012020";window.fixtureBirth=null;document.querySelector("form").requestSubmit();});
+           assert.deepEqual(await page.evaluate(()=>({birth:window.fixtureBirth,error:!document.querySelector("#pro-error").hidden})),existing,"existing age handling must remain unchanged");
+           assert.equal(await page.evaluate(()=>window.numiDateFields.isAdult({day:1,month:1,year:2020})),false);
+           await baseline.close();
+           console.log("PRO_DATE_FIXTURE_OK "+profile+" typing=true paste=true deletion=true composition=true raw_submit=true invalid_rejected=true existing_age_behavior_preserved=true");await ctx.close();
           }await browser.close()})().catch(e=>{console.error(e);process.exit(1)});
           ''')
                   subprocess.run(['node',str(p/'test.cjs')],check=True)
