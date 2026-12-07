@@ -1,4 +1,4 @@
-name: Verify isolated Full Life browser compatibility
+name: Publish tested scoped Full Life Android compatibility
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - name: Build and test separate Full Life compatibility assets
+      - name: Stage browser verification and publish only Full Life compatibility assets
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -176,3 +176,56 @@ jobs:
           JS
           node test.cjs staged
           echo COMPAT_STAGED_ONLY_OK
+          cat > release.py <<'PY'
+          import ftplib,ssl,io,os,pathlib,json,time,sys,subprocess
+          root='www/xn--c1adkkdfjbp1a4l.online/'
+          d=pathlib.Path('.')
+          manifest=json.loads((d/'manifest.json').read_text())
+          original=(d/'original.html').read_bytes()
+          candidate=(d/'candidate.html').read_bytes()
+          prefix=root+'pro/compat-20261207-v1/'
+          mode=sys.argv[1]
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              return f
+          with connect() as f:
+              def read(rel):
+                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
+              def put(rel,b):
+                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b,'FTP_READBACK'
+              if mode=='rollback':
+                  if read(root+'pro/index.html')==candidate:
+                      put(root+'pro/index.html',original);print('COMPAT_HTML_ROLLED_BACK',flush=True)
+                  else:print('ROLLBACK_SKIPPED_HTML_NOT_OURS',flush=True)
+              else:
+                  assert mode=='publish'
+                  assert read(root+'pro/index.html')==original,'HTML_CHANGED'
+                  for p in manifest['files']:
+                      assert read(root+p)==(d/'source'/p).read_bytes(),'SOURCE_CHANGED '+p
+                  backup='site-safeguard-backups/pro-compat-'+str(time.time_ns())
+                  f.mkd(backup);put(backup+'/pro-index-before.html.bak',original)
+                  # New files only; original report modules and shared payment files are never overwritten.
+                  f.mkd(prefix.rstrip('/'))
+                  folders=sorted({str(pathlib.PurePosixPath(p).parent) for p in manifest['files'] if '/' in p},key=lambda p:(p.count('/'),p))
+                  created=set()
+                  for folder in folders:
+                      for parent in reversed([pathlib.PurePosixPath(folder),*pathlib.PurePosixPath(folder).parents]):
+                          if str(parent)=='.' or str(parent) in created:continue
+                          f.mkd(prefix+str(parent));created.add(str(parent))
+                  for p in manifest['files']:put(prefix+p,(d/'output'/p).read_bytes())
+                  assert read(root+'pro/index.html')==original,'HTML_CHANGED_BEFORE_RELEASE'
+                  try:
+                      put(root+'pro/index.html',candidate)
+                      print('COMPAT_RELEASE_FTP_OK alternate_assets='+str(len(manifest['files']))+' original_js_unchanged=true html_backup=true',flush=True)
+                  except BaseException:
+                      put(root+'pro/index.html',original)
+                      raise
+          PY
+          python3 -u release.py publish
+          if node test.cjs live; then
+            echo COMPAT_LIVE_RELEASE_OK matrix_and_offer_verified=true no_real_purchase=true
+          else
+            python3 -u release.py rollback
+            exit 1
+          fi
