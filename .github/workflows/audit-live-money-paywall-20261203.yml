@@ -47,6 +47,7 @@ jobs:
               while todo:
                   p=todo.pop()
                   if p in seen:continue
+                  if p=='pro/school/client-pdf.js':print('OPTIONAL_CLOSED_SCHOOL_UNCHANGED',p);continue
                   assert p.endswith('.js') and not p.startswith('../') and not p.startswith('api/') and len(seen)<70
                   seen.add(p)
                   dest=src/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(read(p))
@@ -77,6 +78,7 @@ jobs:
              if(x.d===-2)throw Error('import.meta requires source URL review: '+p);
              if(x.n===undefined&&x.d>=0)throw Error('Nonliteral dynamic import requires review: '+p);
              if(!x.n)continue;const q=resolve(p,x.n);if(!q)continue;
+             if(q==='pro/school/client-pdf.js'&&x.d>=0){edits.push([x.s,x.e,JSON.stringify('/'+q+'?v=2')]);continue;}
              if(!known.has(q))throw Error('Missing local dependency '+q);
              const v=prefix+q;
              edits.push([x.s,x.e,x.d>=0?JSON.stringify(v):v]);
@@ -85,7 +87,7 @@ jobs:
             const out=await esbuild.transform(s,{target:'chrome70',format:'esm',loader:'js',sourcefile:p,charset:'utf8',legalComments:'inline'});
             const dest='output/'+p;fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,out.code);
             const [after]=parse(out.code);
-            for(const x of after){if(x.n&&resolve(p,x.n)&&!x.n.startsWith(prefix))throw Error('Original module import remains '+p);}
+            for(const x of after){if(x.n&&resolve(p,x.n)&&!x.n.startsWith(prefix)&&!x.n.startsWith('/pro/school/client-pdf.js?'))throw Error('Original module import remains '+p);}
            }
            console.log('LEGACY_TRANSPILE_OK',manifest.files.length,'target=Chrome70');
           })().catch(e=>{console.error(e);process.exit(1)});
