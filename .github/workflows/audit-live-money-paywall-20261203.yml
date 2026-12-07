@@ -1,4 +1,4 @@
-name: Verify live money answer engine and repeat purchase wiring
+name: Expand new paid Money Red Flag answers with immutable history
 on:
   push:
     branches: [main]
@@ -13,34 +13,126 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read only active money implementation and length settings
+      - name: Test two-paragraph paid answer expansion and publish only repeat helper
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json
-          root='www/xn--c1adkkdfjbp1a4l.online/'
+          import ftplib,ssl,io,os,re,json,time,pathlib,tempfile,subprocess
           base='private/numi-account-20261031/'
+          name='question-repeat.php'
+          helper=r"""function naRepeatMoneyLength(string $text,string $finish): string {
+              $text=trim(str_replace(["\r\n","\r",'—','–'],["\n","\n",',',','],$text));
+              if(in_array($finish,['length','max_tokens','content_filter','safety','refusal','blocked'],true))
+                  throw new RuntimeException('MONEY_REPEAT_FORMAT');
+              $parts=preg_split('/\n\s*\n/u',$text);
+              if(!is_array($parts)||count($parts)!==2)throw new RuntimeException('MONEY_REPEAT_FORMAT');
+              $parts=array_map('trim',$parts);$text=implode("\n\n",$parts);
+              $n=mb_strlen($text,'UTF-8');
+              // Aim at 1200–1500; allow modest natural variation to avoid needless failed orders.
+              if($n<1100||$n>1600||mb_strlen($parts[1],'UTF-8')>400||
+                  mb_strlen($parts[0],'UTF-8')<=mb_strlen($parts[1],'UTF-8'))
+                  throw new RuntimeException('MONEY_REPEAT_FORMAT');
+              foreach($parts as $part){
+                  if(preg_match('/[а-яё]/iu',$part)!==1||str_contains($part,"\n"))
+                      throw new RuntimeException('MONEY_REPEAT_FORMAT');
+              }
+              return $text;
+          }
+          function naRepeatMoneyExpand(array $material,?callable $generate=null): array {
+              $sections=$material['sections']??null;
+              if(!is_array($sections)||count($sections)!==1||!is_string($material['title']??null))
+                  throw new RuntimeException('MONEY_REPEAT_SOURCE');
+              $parts=$sections[0]['paragraphs']??null;
+              if(!is_array($parts)||!$parts)throw new RuntimeException('MONEY_REPEAT_SOURCE');
+              foreach($parts as $part)if(!is_string($part))throw new RuntimeException('MONEY_REPEAT_SOURCE');
+              $source=trim(implode("\n\n",$parts));
+              if($source==='')throw new RuntimeException('MONEY_REPEAT_SOURCE');
+              $rules='Ты редактор готового авторского нумерологического ответа о мужчине. Раскрой исходный смысл подробно, живым разговорным русским языком, как умная наблюдательная подруга. Обращайся на «ты». Начинай с прямого ответа на заданный вопрос. Сохрани исходный вывод, нюансы, условия, плюсы и минусы; не добавляй новых характеристик, причин, прогнозов, советов или расчётов. Не переписывай вопрос и не меняй авторскую трактовку. Жизненные примеры допустимы только как иллюстрации исходной мысли. Ровно два абзаца через пустую строку; общий объём примерно 1200–1500 знаков с пробелами. Первый абзац содержательный и более длинный; второй короче, сохраняет смысл исходного завершения и исходную рекомендацию другого вопроса, если она есть. Сохрани точные названия рекомендованного вопроса и раздела, если они присутствуют. Не добавляй новой рекомендации. Без заголовков, списков, Markdown, длинных тире, эзотерических терминов, упоминаний ИИ, расчётов и цены. Без приветствий и слова «знаешь». Только готовый текст.';
+              $messages=[['role'=>'system','content'=>$rules],['role'=>'user','content'=>json_encode(['вопрос'=>$material['title'],'авторский_ответ'=>$source],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];
+              if($generate===null){
+                  require_once __DIR__.'/intimacy-live.php';
+                  $generate=static fn(array $m):string=>niCloudCall($m,2800,'google/gemini-3-flash-preview',static fn(string $t,string $f):string=>naRepeatMoneyLength(niValidateGeneratedText($t,$f),$f));
+              }
+              $text=naRepeatMoneyLength($generate($messages),'stop');
+              $material['sections'][0]['paragraphs']=explode("\n\n",$text);
+              return $material;
+          }
+          """
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               def read(rel):
-                  b=io.BytesIO()
-                  try:f.retrbinary('RETR '+rel,b.write);return b.getvalue().decode()
-                  except ftplib.error_perm:return ''
-              for rel in [base+'money-editor-live.php',base+'fulfillment.php',base+'wallet-real-payment.php',base+'question-repeat.php',root+'redflag-feature.js',root+'api/numi-money-editor-free.php']:
-                  s=read(rel);print('FILE',rel.rsplit('/',1)[1],bool(s))
-                  lines=s.splitlines()
-                  for i,line in enumerate(lines):
-                      if re.search(r'meEnsure|meMaterial|meReady|meParse|meValidate|money-editor|redflag:money|function naRepeatRedFlagBuild|Approved static|950.{0,6}1200|1200.{0,6}1500|money.*CacheDir|money.*free\.php',line,re.I):
-                          if re.search(r'password|secret|api_key|cloudru_key|token|[a-f0-9]{32,}',line,re.I):continue
-                          print('ROUTE',i+1,line[:500])
-              raw=read(base+'store-content/data/redflag/money/provider.json')
-              if raw:
-                  data=json.loads(raw);print('MONEY_BANK_SHAPE',list(data.keys()))
-                  for key,val in data.items():
-                      if isinstance(val,(list,dict)):
-                          vs=list(val.values()) if isinstance(val,dict) else val
-                          print('BANK_FIELD',key,len(vs),'value_types',sorted(set(type(x).__name__ for x in vs[:20])))
-              print('MONEY_ENGINE_READ_ONLY_OK no_writes=true no_model_calls=true')
+                  b=io.BytesIO();f.retrbinary('RETR '+rel,b.write);return b.getvalue()
+              def put(rel,b):
+                  f.storbinary('STOR '+rel,io.BytesIO(b));assert read(rel)==b
+              before=read(base+name);s=before.decode()
+              wallet=read(base+'wallet-real-payment.php').decode()
+              fulfillment=read(base+'fulfillment.php').decode()
+              core=read(base+'core.php').decode()
+              engine=read(base+'intimacy-live.php').decode()
+              assert 'function niCloudCall(' in engine and 'function niValidateGeneratedText(' in engine
+              assert "naRepeatResource($input,$code,$resource" in core
+              assert "naRepeatRead('redflag_question',$resource)" in wallet
+              anchor="naRepeatSave('redflag_question',$resource,naRepeatRedFlagBuild($resource))"
+              assert wallet.count(anchor)==1
+              assert wallet.find('naRealWalletBuy(',wallet.index(anchor))>wallet.index(anchor),'MATERIAL_BEFORE_DEBIT_REQUIRED'
+              assert 'if($already)throw new RuntimeException' in wallet[wallet.index(anchor)-400:wallet.index(anchor)]
+              assert 'function naRepeatMoneyExpand(' not in s
+              marker='function naRepeatRedFlagBuild(string $resource): array {'
+              assert s.count(marker)==1
+              old="""        // Approved static products retain their original calculation/material path.
+                  return naMaterialBuild('redflag_question',$base);"""
+              new="""        // New ordinary paid money purchases get a fresh editorial expansion.
+                  // Old purchases and the short comic verdict retain the original path.
+                  if($category==='money'&&($parts[2]??'')!=='comic-verdict-money'&&
+                      !empty($GLOBALS['numi_repeat_scope'])){
+                      return naRepeatMoneyExpand(naMaterialBuild('redflag_question',$base));
+                  }
+          """+old
+              assert s.count(old)==1
+              s=s.replace(marker,helper+marker,1).replace(old,new,1)
+              assert s.replace(helper,'',1).replace(new,old,1)==before.decode(),'UNRELATED_CHANGE'
+              # Snapshot behavior and all other original routes must stay exactly as before.
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d);(p/name).write_text(s)
+                  subprocess.run(['php','-l',str(p/name)],check=True)
+                  test=r"""<?php
+              declare(strict_types=1);
+              require __DIR__.'/question-repeat.php';
+              function ck($v){if(!$v)throw new LogicException('FIXTURE_FAILED');}
+              function naMaterialBuild($code,$resource){return ['title'=>'Проверочный вопрос','sections'=>[['title'=>'Проверочный вопрос','paragraphs'=>['Авторский текст.','Авторское завершение.']]],'links'=>[],'pdf_available'=>true];}
+              $m=naMaterialBuild('redflag_question','test');
+              $a=trim(str_repeat('Первый тестовый абзац, смысл остаётся прежним. ',23))."\n\n".trim(str_repeat('Короткое завершение. ',12));
+              $b=trim(str_repeat('Второй тестовый ответ, смысл остаётся прежним. ',23))."\n\n".trim(str_repeat('Другое завершение. ',12));
+              $calls=0;
+              $expand=function($text)use(&$calls){return function($messages)use(&$calls,$text){$calls++;ck(str_contains($messages[0]['content'],'1200–1500'));ck(str_contains($messages[1]['content'],'Авторский текст'));return $text;};};
+              $r1='redflag:money:provider:1990-04-15:r-'.str_repeat('a',32);
+              $r2='redflag:money:provider:1990-04-15:r-'.str_repeat('b',32);
+              $one=naRepeatMoneyExpand($m,$expand($a));$two=naRepeatMoneyExpand($m,$expand($b));
+              ck($calls===2&&$one!==$two&&count($one['sections'][0]['paragraphs'])===2);
+              ck($one['title']===$m['title']&&$one['links']===$m['links']);
+              ck(naRepeatSave('redflag_question',$r1,$one)===$one);
+              ck(naRepeatSave('redflag_question',$r2,$two)===$two);
+              ck(naRepeatSave('redflag_question',$r1,$two)===$one);
+              ck(naRepeatRead('redflag_question',$r1)===$one&&naRepeatRead('redflag_question',$r2)===$two);
+              ck(naRepeatRedFlagBuild('redflag:money:provider:1990-04-15')===$m);
+              ck(naRepeatRedFlagBuild('redflag:money:comic-verdict-money:1990-04-15:r-'.str_repeat('c',32))===$m);
+              foreach(['Короткий ответ.',str_repeat('Слишком длинный текст. ',100),$a."\n\nТретий абзац."] as $bad){
+                  try{naRepeatMoneyLength($bad,'stop');throw new LogicException('BAD_FORMAT_ACCEPTED');}
+                  catch(RuntimeException $e){ck($e->getMessage()==='MONEY_REPEAT_FORMAT');}
+              }
+              echo "MONEY_REPEAT_LENGTH_FIXTURE_OK fresh_instances=2 immutable_history=true legacy_preserved=true two_paragraphs=true no_model_calls=true\n";
+              """
+                  (p/'test.php').write_text(test)
+                  subprocess.run(['php',str(p/'test.php')],check=True)
+              backup='site-safeguard-backups/money-repeat-length-'+str(time.time_ns());f.mkd(backup)
+              put(backup+'/'+name+'.bak',before)
+              assert read(base+name)==before,'CONCURRENT_CHANGE'
+              try:
+                  put(base+name,s.encode())
+                  print('MONEY_REPEAT_LENGTH_RELEASE_OK new_paid_ordinary_only=true immutable_history=true prices_unchanged=true free_unchanged=true comic_unchanged=true no_model_calls=true',flush=True)
+              except BaseException:
+                  put(base+name,before)
+                  raise
           PY
