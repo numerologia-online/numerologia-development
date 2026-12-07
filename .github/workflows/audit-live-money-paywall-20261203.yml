@@ -1,4 +1,4 @@
-name: Audit legacy Android JavaScript compatibility for Full Life
+name: Verify isolated Full Life browser compatibility
 on:
   push:
     branches: [main]
@@ -11,48 +11,166 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
-      - name: Check published module syntax and browser APIs without server changes
+      - name: Build and test separate Full Life compatibility assets
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,posixpath,pathlib,json
+          set -euo pipefail
+          mkdir -p /tmp/pro-compat
+          cd /tmp/pro-compat
+          npm install --no-audit --no-fund --silent esbuild@0.25.12 es-module-lexer@1.7.0 playwright@1.58.2 acorn
+          cat > imports.cjs <<'JS'
+          const fs=require('fs'),{init,parse}=require('es-module-lexer');
+          (async()=>{await init;console.log(JSON.stringify(parse(fs.readFileSync(process.argv[2],'utf8'))[0]));})().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          cat > collect.py <<'PY'
+          import ftplib,ssl,io,os,re,posixpath,pathlib,json,subprocess
           root='www/xn--c1adkkdfjbp1a4l.online/'
-          out=pathlib.Path('/tmp/pro-compat');out.mkdir(exist_ok=True)
+          d=pathlib.Path('.');src=d/'source';src.mkdir()
+          def resolve(p,s):
+              if s.startswith('/'):return posixpath.normpath(s.split('?')[0].lstrip('/'))
+              if s.startswith(('./','../')):return posixpath.normpath(posixpath.join(posixpath.dirname(p),s.split('?')[0]))
+              return None
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              pending=['pro/pro.js'];seen=set()
-              while pending:
-                  p=pending.pop()
+              def read(rel):
+                  b=io.BytesIO();f.retrbinary('RETR '+root+rel,b.write);return b.getvalue()
+              html=read('pro/index.html')
+              (d/'original.html').write_bytes(html)
+              tags=re.findall(r'<script\b[^>]*type="module"[^>]*src="([^"]+)"[^>]*>\s*</script>',html.decode())
+              assert len(tags)==2 and any('pro/pro.js?' in x for x in tags) and any('/club-checkout.js?' in x for x in tags),tags
+              roots=[x.split('?')[0].lstrip('/') for x in tags]
+              todo=roots[:];seen=set()
+              while todo:
+                  p=todo.pop()
                   if p in seen:continue
+                  assert p.endswith('.js') and not p.startswith('../') and not p.startswith('api/') and len(seen)<70
                   seen.add(p)
-                  assert not p.startswith('../') and p.endswith('.js')
-                  b=io.BytesIO();f.retrbinary('RETR '+root+p,b.write);data=b.getvalue()
-                  s=data.decode()
-                  dest=out/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
-                  print('LEGACY_MODULE',p,'optional_chaining='+str(s.count('?.')),'nullish='+str(s.count('??')),'runtime_apis='+','.join(x for x in ['replaceChildren','requestSubmit','replaceAll','matchAll','AbortSignal.timeout','crypto.randomUUID','structuredClone','Object.fromEntries','IntersectionObserver','ResizeObserver'] if x in s),flush=True)
-                  for spec in re.findall(r'^\s*import[\s\S]*?\bfrom\s*["\']([^"\']+)["\']',s,re.M):
-                      if spec.startswith(('./','../','/')):
-                          q=spec.split('?')[0];q=posixpath.normpath(posixpath.join(posixpath.dirname(p),q)) if not q.startswith('/') else q.lstrip('/')
-                          pending.append(q)
-              print('LEGACY_MODULE_COUNT',len(seen),flush=True)
-          (out/'modules.json').write_text(json.dumps(sorted(seen)))
+                  dest=src/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(read(p))
+                  for item in json.loads(subprocess.check_output(['node','imports.cjs',str(dest)])):
+                      n=item.get('n')
+                      if n:
+                          q=resolve(p,n)
+                          if q:todo.append(q)
+                          elif not n.startswith(('https:','http:','//')):raise RuntimeError('Unknown import '+p+' '+n)
+                      elif item['d']>=0:print('DYNAMIC_EXPRESSION',p,item['s'])
+                      elif item['d']==-2:print('IMPORT_META',p)
+                  print('LEGACY_SOURCE',p,flush=True)
+              (d/'manifest.json').write_text(json.dumps({'files':sorted(seen),'roots':roots,'tags':tags}))
+          print('LEGACY_GRAPH_OK',len(seen),flush=True)
           PY
-          cd /tmp/pro-compat
-          npm install --no-audit --no-fund --silent acorn
-          node - <<'JS'
-          const fs=require('fs'),acorn=require('acorn');
-          const modules=JSON.parse(fs.readFileSync('modules.json','utf8'));
-          for(const version of [2018,2019,2020,2021,2022,'latest']){
-            const failures=[];
-            for(const p of modules){
-              try{acorn.parse(fs.readFileSync(p,'utf8'),{ecmaVersion:version,sourceType:'module'});}
-              catch(e){failures.push(p+':'+e.loc.line);}
+          python3 -u collect.py
+          cat > compile.cjs <<'JS'
+          const fs=require('fs'),path=require('path'),esbuild=require('esbuild'),acorn=require('acorn'),{init,parse}=require('es-module-lexer');
+          const manifest=JSON.parse(fs.readFileSync('manifest.json','utf8')),prefix='/pro/compat-20261207-v1/';
+          const known=new Set(manifest.files);
+          function resolve(p,s){return s.startsWith('/')?path.posix.normalize(s.split('?')[0].slice(1)):s.startsWith('./')||s.startsWith('../')?path.posix.normalize(path.posix.join(path.posix.dirname(p),s.split('?')[0])):null;}
+          (async()=>{
+           await init;
+           for(const p of manifest.files){
+            let s=fs.readFileSync('source/'+p,'utf8');
+            const [imports]=parse(s);let edits=[];
+            for(const x of imports){
+             if(x.d===-2)throw Error('import.meta requires source URL review: '+p);
+             if(x.n===undefined&&x.d>=0)throw Error('Nonliteral dynamic import requires review: '+p);
+             if(!x.n)continue;const q=resolve(p,x.n);if(!q)continue;
+             if(!known.has(q))throw Error('Missing local dependency '+q);
+             const v=prefix+q;
+             edits.push([x.s,x.e,x.d>=0?JSON.stringify(v):v]);
             }
-            console.log('LEGACY_PARSE',version,'failures='+failures.length,failures.join(', '));
-          }
-          console.log('LEGACY_AUDIT_OK no_server_changes=true');
+            for(const [a,b,v] of edits.sort((a,b)=>b[0]-a[0]))s=s.slice(0,a)+v+s.slice(b);
+            const out=await esbuild.transform(s,{target:'chrome70',format:'esm',loader:'js',sourcefile:p,charset:'utf8',legalComments:'inline'});
+            const dest='output/'+p;fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,out.code);
+            const [after]=parse(out.code);
+            for(const x of after){if(x.n&&resolve(p,x.n)&&!x.n.startsWith(prefix))throw Error('Original module import remains '+p);}
+           }
+           console.log('LEGACY_TRANSPILE_OK',manifest.files.length,'target=Chrome70');
+          })().catch(e=>{console.error(e);process.exit(1)});
           JS
+          node compile.cjs
+          cat > bootstrap.js <<'JS'
+          (function(){
+           var match=/(?:Chrome|Chromium)\/(\d+)/.exec(navigator.userAgent);
+           var old=/Android/i.test(navigator.userAgent)||!!(match&&Number(match[1])<90)||!Element.prototype.replaceChildren||!HTMLFormElement.prototype.requestSubmit||!String.prototype.replaceAll||!String.prototype.matchAll||!(window.crypto&&crypto.randomUUID);
+           window.__numiProLegacy=old;
+           if(!old)return;
+           function putChildren(){while(this.firstChild)this.removeChild(this.firstChild);for(var i=0;i<arguments.length;i++)this.appendChild(arguments[i] instanceof Node?arguments[i]:document.createTextNode(String(arguments[i])));}
+           [Element.prototype,DocumentFragment.prototype,Document.prototype].forEach(function(p){if(!p.replaceChildren)Object.defineProperty(p,'replaceChildren',{value:putChildren,writable:true,configurable:true});});
+           if(!HTMLFormElement.prototype.requestSubmit)Object.defineProperty(HTMLFormElement.prototype,'requestSubmit',{value:function(button){if(button){button.click();return;}var tmp=document.createElement('button');tmp.type='submit';tmp.hidden=true;this.appendChild(tmp);try{tmp.click();}finally{this.removeChild(tmp);}},configurable:true,writable:true});
+           if(!String.prototype.replaceAll)Object.defineProperty(String.prototype,'replaceAll',{value:function(search,replacement){if(search instanceof RegExp){if(!search.global)throw new TypeError('Expected global RegExp');return String(this).replace(search,replacement);}var quoted=String(search).replace(/[.*+?^\$\{\}()|[\]\\]/g,'\\$&');return String(this).replace(new RegExp(quoted,'g'),replacement);},configurable:true,writable:true});
+           if(!String.prototype.matchAll)Object.defineProperty(String.prototype,'matchAll',{value:function(regexp){if(regexp instanceof RegExp&&!regexp.global)throw new TypeError('Expected global RegExp');var re=regexp instanceof RegExp?new RegExp(regexp.source,regexp.flags):new RegExp(regexp,'g');if(regexp instanceof RegExp)re.lastIndex=regexp.lastIndex;var s=String(this);return(function*(){var m;while((m=re.exec(s))!==null){yield m;if(m[0]==='')re.lastIndex++;}})();},configurable:true,writable:true});
+           if(!Object.fromEntries)Object.fromEntries=function(entries){var o={};for(var pair of entries)Object.defineProperty(o,pair[0],{value:pair[1],configurable:true,enumerable:true,writable:true});return o;};
+           if(window.crypto&&!crypto.randomUUID&&crypto.getRandomValues)Object.defineProperty(crypto,'randomUUID',{value:function(){var a=new Uint8Array(16);crypto.getRandomValues(a);a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;var h=Array.prototype.map.call(a,function(n){return ('0'+n.toString(16)).slice(-2);}).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);},configurable:true});
+          })();
+          JS
+          cat > html.py <<'PY'
+          import pathlib,re,json
+          d=pathlib.Path('.');html=(d/'original.html').read_text();manifest=json.loads((d/'manifest.json').read_text());bootstrap=(d/'bootstrap.js').read_text()
+          assert '</script' not in bootstrap.lower()
+          prefix='/pro/compat-20261207-v1/'
+          for n,tag in enumerate(manifest['tags']):
+              pattern=r'<script\b[^>]*type="module"[^>]*src="'+re.escape(tag)+r'"[^>]*>\s*</script>'
+              m=re.search(pattern,html);assert m
+              old=prefix+tag.split('?')[0].lstrip('/')
+              pre='<script id="numi-pro-compat-bootstrap">'+bootstrap+'</script>\n' if n==0 else ''
+              replacement=pre+'<script>(function(){var src=window.__numiProLegacy?'+json.dumps(old)+':'+json.dumps(tag)+';document.write(\'<script type="module" src="\'+src+\'"><\\/script>\');})();</script>'
+              html=html[:m.start()]+replacement+html[m.end():]
+          assert html.count('numi-pro-compat-bootstrap')==1
+          (d/'candidate.html').write_text(html)
+          print('LEGACY_HTML_OK original_modern_urls_preserved=true')
+          PY
+          python3 html.py
+          cat > test.cjs <<'JS'
+          const fs=require('fs'),{chromium,devices}=require('playwright');
+          const origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai',prefix='/pro/compat-20261207-v1/';
+          const mode=process.argv[2]||'staged';
+          (async()=>{
+           const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+           try{
+            for(const profile of ['old-android','samsung-a52','iphone']){
+             const legacy=profile!=='iphone';
+             const opts=profile==='iphone'?devices['iPhone 13']:devices['Pixel 7'];
+             const ua=profile==='old-android'?'Mozilla/5.0 (Linux; Android 8.1.0; Pixel 2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.110 Mobile Safari/537.36':profile==='samsung-a52'?'Mozilla/5.0 (Linux; Android 13; SM-A525F) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36':opts.userAgent;
+             const page=await browser.newPage({...opts,userAgent:ua});const errors=[],requests=[];
+             page.on('pageerror',e=>errors.push(String(e.message).slice(0,200)));
+             if(profile==='old-android')await page.addInitScript(()=>{for(const [obj,k] of [[Element.prototype,'replaceChildren'],[DocumentFragment.prototype,'replaceChildren'],[Document.prototype,'replaceChildren'],[HTMLFormElement.prototype,'requestSubmit'],[String.prototype,'replaceAll'],[String.prototype,'matchAll'],[Object,'fromEntries'],[Crypto.prototype,'randomUUID']])try{delete obj[k]}catch(_){}});
+             await page.route('**/*',async route=>{
+              const req=route.request(),u=new URL(req.url());
+              if(req.method()==='POST'&&u.origin===origin){
+                let body={};try{body=req.postDataJSON()||{}}catch(_){}
+                if(/buy|purchase|topup|create_payment|refund/i.test(String(body.action||''))&&!/quote|status/i.test(String(body.action||'')))return route.abort();
+              }
+              if(u.origin===origin&&mode==='staged'){
+               if(u.pathname==='/pro/'&&req.isNavigationRequest())return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:fs.readFileSync('candidate.html','utf8')});
+               if(u.pathname.startsWith(prefix))return route.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:fs.readFileSync('output/'+u.pathname.slice(prefix.length),'utf8')});
+              }
+              return route.continue();
+             });
+             page.on('request',req=>{const u=new URL(req.url());if(u.origin===origin&&u.pathname.startsWith(prefix))requests.push(u.pathname);});
+             await page.goto(origin+'/pro/?v=compat-check-20261207-'+mode,{waitUntil:'domcontentloaded',timeout:45000});
+             const selected=await page.evaluate(()=>window.__numiProLegacy);
+             if(selected!==legacy)throw Error('Wrong module route '+selected+' expected '+legacy);
+             await page.locator('#pro-birth-date').fill('');
+             await page.locator('#pro-birth-date').pressSequentially('15041990',{delay:15});
+             if(await page.locator('#pro-birth-date').inputValue()!=='15.04.1990')throw Error('Date mask failed');
+             await page.locator('#pro-form button[type=submit]').click();
+             try{await page.locator('#pro-results').waitFor({state:'visible',timeout:35000});}
+             catch(e){console.log('COMPAT_MATRIX_FAILURE',profile,await page.locator('#pro-error').textContent(),errors);throw e;}
+             if(await page.locator('#pro-diagram svg').count()!==1)throw Error('Matrix not rendered');
+             const pay=page.locator('#pro-paywall-buy');
+             await pay.scrollIntoViewIfNeeded();
+             await pay.click();
+             await page.locator('#pro-paywall-dialog').waitFor({state:'visible',timeout:10000});
+             if(!/990/.test(await page.locator('#pro-paywall-dialog').innerText())||!/490/.test(await page.locator('#pro-paywall-dialog').innerText()))throw Error('Price display');
+             console.log('COMPAT_BROWSER_OK',mode,profile,'matrix=true prices=true legacy_requests='+requests.length,'errors='+JSON.stringify(errors));
+             if(errors.length)throw Error('Browser errors');
+             await page.close();
+            }
+           }finally{await browser.close();}
+          })().catch(e=>{console.log('COMPAT_TEST_FAILED',e.message);process.exit(1)});
+          JS
+          node test.cjs staged
+          echo COMPAT_STAGED_ONLY_OK
