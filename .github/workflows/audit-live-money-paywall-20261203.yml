@@ -1,4 +1,4 @@
-name: Read current public Red Flag question titles for editorial review
+name: Publish four approved love-language question titles
 on:
   push:
     branches: [main]
@@ -13,26 +13,96 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - name: Read public question labels only without website changes
+      - name: Verify and replace only approved question labels
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,json,re
-          root='www/xn--c1adkkdfjbp1a4l.online/'
+          import ftplib,ssl,io,os,json,re,time,subprocess,tempfile,pathlib,urllib.request
+          web='www/xn--c1adkkdfjbp1a4l.online/'
+          priv='private/numi-account-20261031/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          version='language-approved-20261207'
+          pairs={
+          'love-language':('На каком языке любви он вообще понимает чувства?','Как он понимает, что его любят?'),
+          'accept-love':('Как он принимает любовь и заботу, чтобы не было мимо?','Какие проявления любви и заботы ему нравятся?'),
+          'ask':('Как у него лучше просить, а не ждать телепатии?','Как его о чём-то попросить, чтобы он действительно это сделал?'),
+          'conflict-style':('Как не промахнуться с ним в конфликте?','Как вести себя с ним во время ссоры?')}
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              def read(rel):
-                  b=io.BytesIO();f.retrbinary('RETR '+root+rel,b.write);return b.getvalue().decode()
-              s=read('redflag-public-catalog.js')
-              cats=json.JSONDecoder().raw_decode(s.split('PUBLIC_CATEGORIES =',1)[1].lstrip())[0]
-              qs=json.JSONDecoder().raw_decode(s.split('PUBLIC_QUESTIONS =',1)[1].lstrip())[0]
-              for c in cats:
-                  arr=qs[c['id']]
-                  print('QUESTIONS',json.dumps({'category':c['title'],'count':len(arr),'questions':[{'id':q['id'],'title':q['title'],'price':q.get('priceRub'),'status':q.get('status')} for q in arr]},ensure_ascii=False),flush=True)
-              js=read('redflag-feature.js')
-              for i,l in enumerate(js.splitlines()):
-                  if re.search(r'comic-verdict|PUBLIC_QUESTIONS|redFlagQuestions|redflag-public-catalog',l) and len(l)<600:print('RUNTIME',i+1,l.strip())
-              print('REDFLAG_EDITORIAL_READ_OK no_site_changes=true')
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              def optional(path):
+                  try:return read(path)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def put(path,data):
+                  f.storbinary('STOR '+path,io.BytesIO(data));assert read(path)==data,'FTP_READBACK'
+              def replace_titles(s,arr):
+                  byid={q['id']:q for q in arr}
+                  for q,(old,new) in pairs.items():
+                      assert byid[q]['title']==old,(q,'TITLE_MISMATCH')
+                      assert s.count(old)==1,(q,'DUPLICATE_TITLE')
+                      s=s.replace(old,new,1)
+                  return s
+              def public_obj(s):
+                  return json.JSONDecoder().raw_decode(s.split('PUBLIC_QUESTIONS =',1)[1].lstrip())[0]
+              def expected(arr):
+                  return [dict(q,title=pairs[q['id']][1]) if q['id'] in pairs else q for q in arr]
+              before={};after={}
+              def change(path,data):
+                  before[path]=read(path);after[path]=data.encode()
+              p=web+'redflag-public-catalog.js';s=read(p).decode();obj=public_obj(s)
+              new=replace_titles(s,obj['language']);o=public_obj(new)
+              assert o==dict(obj,language=expected(obj['language']))
+              change(p,new)
+              print('PUBLIC_QUESTIONS_VERIFIED',sum(len(v) for v in o.values()),flush=True)
+              p=priv+'language-live-questions.json';s=read(p).decode();j=json.loads(s)
+              new=replace_titles(s,j['questions']);assert json.loads(new)==dict(j,questions=expected(j['questions']))
+              change(p,new)
+              # Optional legacy private bank: only change title metadata if it exists and matches the approved questions.
+              p=priv+'store-content/data/redflag/banks/language.json';raw=optional(p)
+              if raw is not None:
+                  s=raw.decode();j=json.loads(s);arr=j.get('questions',[])
+                  if all(any(q.get('id')==i and q.get('title')==old for q in arr) for i,(old,_) in pairs.items()):
+                      new=replace_titles(s,arr);assert json.loads(new)==dict(j,questions=expected(arr));change(p,new)
+                      print('LEGACY_PRIVATE_BANK_LABELS_SYNCED',flush=True)
+                  else:print('LEGACY_PRIVATE_BANK_NOT_CHANGED_DIFFERENT_LAYOUT',flush=True)
+              # Invalidate only the existing import chain's cache keys; no executable logic changes.
+              for name,dep in [('redflag-text-bank.js','redflag-public-catalog.js'),('redflag-categories.js','redflag-text-bank.js'),('redflag-feature.js','redflag-categories.js'),('app.js','redflag-feature.js'),('index.html','app.js')]:
+                  p=web+name;s=read(p).decode()
+                  pat=r'(?<![\w/-])'+re.escape(dep)+r'(?:\?v=[^"\'\s<>]+)?(?=["\'])'
+                  new,n=re.subn(pat,dep+'?v='+version,s)
+                  assert n==1,(name,dep,n)
+                  change(p,new)
+                  print('CACHE_CHAIN',name,dep,flush=True)
+              with tempfile.TemporaryDirectory() as d:
+                  for i,(p,data) in enumerate(after.items()):
+                      if p.endswith('.js'):
+                          tmp=pathlib.Path(d)/(str(i)+'.mjs');tmp.write_bytes(data);subprocess.run(['node','--check',str(tmp)],check=True)
+              for c in ['family','language','verdict']:
+                  print('REVIEW',c,json.dumps([q['title'] for q in o[c]],ensure_ascii=False),flush=True)
+              backup='site-safeguard-backups/language-titles-'+str(time.time_ns());f.mkd(backup)
+              for i,(p,data) in enumerate(before.items()):
+                  put(backup+'/'+str(i)+'-before.bak',data)
+              put(backup+'/manifest.json',json.dumps(list(before)).encode())
+              changed=[]
+              try:
+                  for p,data in after.items():
+                      assert read(p)==before[p],('CONCURRENT_CHANGE',p)
+                      changed.append(p);put(p,data)
+                  for name in ['redflag-public-catalog.js','redflag-text-bank.js','redflag-categories.js','redflag-feature.js','app.js','index.html']:
+                      req=urllib.request.Request(origin+name+'?v='+version,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=25) as res:
+                          data=res.read()
+                      if name=='redflag-public-catalog.js':
+                          assert all(new in data.decode() for old,new in pairs.values()),'HTTP_PUBLIC_TITLES'
+                      else:assert version.encode() in data,('HTTP_CACHE_CHAIN',name)
+                  print('LANGUAGE_TITLES_RELEASE_OK titles=4 other_questions_unchanged=true pricing_unchanged=true calculation_unchanged=true payment_unchanged=true http_verified=true backup=true',flush=True)
+              except BaseException:
+                  for p in reversed(changed):put(p,before[p])
+                  print('RELEASE_ROLLED_BACK',flush=True)
+                  raise
           PY
