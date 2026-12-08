@@ -1,0 +1,179 @@
+name: Publish Android and iPhone answer sharing
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/share-android-ios-20261208.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Back up and patch live share handlers only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,subprocess,tempfile,pathlib,urllib.request,hashlib
+          root='www/xn--c1adkkdfjbp1a4l.online/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          version='share-compat-20261208'
+          helper=r'''async function shareAnswerWithFallback(button, title, report, siteUrl, env = globalThis) {
+                  const { navigator, document, window } = env;
+                  const parent = button.parentElement;
+                  const previous = parent.querySelector("[data-numi-share-fallback]");
+                  if (previous) previous.remove();
+                  const data = { title, text: report };
+                  const android = /Android/i.test(navigator.userAgent || "");
+                  try {
+                    if (typeof navigator.share === "function" &&
+                        (typeof navigator.canShare !== "function" || navigator.canShare(data))) {
+                      await navigator.share(data);
+                      return;
+                    }
+                  } catch (error) {
+                    // Android WebViews may return AbortError even when no chooser appeared.
+                    // Never open a messenger automatically, including after cancellation.
+                    if (error?.name === "AbortError" && !android) return;
+                  }
+                  const panel = document.createElement("div");
+                  panel.setAttribute("data-numi-share-fallback", "");
+                  panel.style.cssText = "grid-column:1/-1;width:100%;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;padding:10px";
+                  const status = document.createElement("p");
+                  status.setAttribute("role", "status");
+                  status.textContent = "Выбери, как отправить ответ, или скопируй его для любого приложения.";
+                  panel.append(status);
+                  function addAction(label, action) {
+                    const item = document.createElement("button");
+                    item.type = "button";
+                    item.textContent = label;
+                    item.style.cssText = "cursor:pointer;padding:9px 12px;border:1px solid currentColor;border-radius:10px;background:transparent;color:inherit;font:inherit";
+                    item.addEventListener("click", action);
+                    panel.append(item);
+                  }
+                  function manualCopy() {
+                    let area = panel.querySelector("textarea");
+                    if (!area) {
+                      area = document.createElement("textarea");
+                      area.readOnly = true;
+                      area.value = report;
+                      area.rows = 5;
+                      area.setAttribute("aria-label", "Полный текст ответа для копирования");
+                      area.style.cssText = "width:100%;box-sizing:border-box;font:inherit";
+                      panel.append(area);
+                    }
+                    status.textContent = "Выдели и скопируй текст, затем вставь в любое приложение.";
+                    area.focus();
+                    area.select();
+                  }
+                  addAction("Скопировать ответ", async () => {
+                    try {
+                      if (typeof navigator.clipboard?.writeText !== "function") throw new Error("Clipboard unavailable");
+                      await navigator.clipboard.writeText(report);
+                      status.textContent = "Ответ скопирован. Его можно вставить в любое приложение.";
+                    } catch (_) { manualCopy(); }
+                  });
+                  function openSelected(url, telegram) {
+                    const app = window.Telegram?.WebApp;
+                    const inMiniApp = Boolean(app?.initData || (app?.platform && app.platform !== "unknown"));
+                    try {
+                      if (inMiniApp && telegram && typeof app.openTelegramLink === "function") {
+                        app.openTelegramLink(url);
+                      } else if (inMiniApp && typeof app.openLink === "function") {
+                        app.openLink(url);
+                      } else {
+                        window.location.assign(url);
+                      }
+                    } catch (_) {
+                      try { window.location.assign(url); } catch (_) { manualCopy(); }
+                    }
+                  }
+                  addAction("Отправить в Telegram", () => openSelected(
+                    "https://t.me/share/url?url=" + encodeURIComponent(siteUrl) + "&text=" + encodeURIComponent(report), true));
+                  addAction("Отправить в WhatsApp", () => openSelected(
+                    "https://wa.me/?text=" + encodeURIComponent(report), false));
+                  addAction("Закрыть", () => panel.remove());
+                  parent.append(panel);
+                }'''
+          targets=['redflag-feature.js','personal-day-feature.js','moment/moment.js']
+          dependencies={'app.js':['redflag-feature.js','personal-day-feature.js'],'index.html':['app.js'],'moment/index.html':['moment.js']}
+          # Replace only click handlers with the previously reviewed native share and Telegram fallback.
+          pattern=re.compile(r'''(?m)^([ \t]*)([A-Za-z_$][\w$]*)\.addEventListener\((["'])click\3,\s*async\s*\(\s*\)\s*=>\s*\{[\s\S]*?^\1\}\);''')
+          payload=re.compile(r'''navigator\.share\(\s*\{\s*title\s*:\s*([^,\n]+),\s*text\s*:\s*([A-Za-z_$][\w$]*)\s*\}\s*\)''')
+          site=re.compile(r'''https://t\.me/share/url\?url=["']\s*\+\s*encodeURIComponent\(\s*([A-Za-z_$][\w$]*)\s*\)''')
+          def patch_handlers(src,name):
+              count=0
+              def replace(m):
+                  nonlocal count
+                  old=m.group(0)
+                  if 'navigator.share' not in old or 't.me/share/url' not in old:return old
+                  p=payload.search(old);u=site.search(old)
+                  if not p or not u:raise RuntimeError('UNRECOGNIZED_SHARE_HANDLER '+name)
+                  indent,button=m.group(1,2)
+                  title,report=p.groups()
+                  if 'AbortError' not in old or 'encodeURIComponent('+report+')' not in old.replace(' ',''):
+                      raise RuntimeError('UNRECOGNIZED_SHARE_PAYLOAD '+name)
+                  count+=1
+                  return indent+button+'.addEventListener("click", async () => {\n'+indent+'  await ('+helper+')('+button+', '+title.strip()+', '+report+', '+u.group(1)+');\n'+indent+'});'
+              new=pattern.sub(replace,src)
+              if count<1 or new==src:raise RuntimeError('NO_SHARE_HANDLER '+name)
+              if len(re.findall(r'navigator\.share\s*\(',src))!=count:raise RuntimeError('ADDITIONAL_SHARE_HANDLER '+name)
+              if new.count('data-numi-share-fallback')!=2*count:raise RuntimeError('FALLBACK_MARKER '+name)
+              print('SHARE_HANDLERS',name,count,flush=True)
+              return new
+          def bump(src,dep,name):
+              pat=r'(?<![\w-])'+re.escape(dep)+r'(?:\?v=[^"\'\s<>]+)?(?=["\'])'
+              new,n=re.subn(pat,dep+'?v='+version,src)
+              if n!=1:raise RuntimeError('CACHE_CHAIN '+name+' '+dep+' '+str(n))
+              return new
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              def put(path,data):
+                  f.storbinary('STOR '+path,io.BytesIO(data))
+                  if read(path)!=data:raise RuntimeError('FTP_READBACK '+path)
+              before={n:read(root+n) for n in targets+list(dependencies)}
+              after={}
+              for n in targets:
+                  after[n]=patch_handlers(before[n].decode('utf-8'),n).encode('utf-8')
+              for n,deps in dependencies.items():
+                  s=before[n].decode('utf-8')
+                  for dep in deps:s=bump(s,dep,n)
+                  after[n]=s.encode('utf-8')
+              with tempfile.TemporaryDirectory() as d:
+                  for i,(n,body) in enumerate(after.items()):
+                      if n.endswith('.js'):
+                          p=pathlib.Path(d)/(str(i)+'.mjs');p.write_bytes(body)
+                          subprocess.run(['node','--check',str(p)],check=True)
+              print('SYNTAX_OK',flush=True)
+              backup='site-safeguard-backups/share-compat-'+str(time.time_ns())
+              f.mkd(backup)
+              for i,(n,body) in enumerate(before.items()):
+                  put(backup+'/'+str(i)+'-before.bak',body)
+              put(backup+'/manifest.json',json.dumps([{'file':n,'sha256':hashlib.sha256(body).hexdigest()} for n,body in before.items()]).encode())
+              print('BACKUP_OK',backup,flush=True)
+              changed=[]
+              try:
+                  for n,body in after.items():
+                      if read(root+n)!=before[n]:raise RuntimeError('CONCURRENT_CHANGE '+n)
+                      changed.append(n);put(root+n,body)
+                  for n in after:
+                      url=origin+n+'?v='+version
+                      req=urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=30) as resp:body=resp.read()
+                      marker=b'data-numi-share-fallback' if n in targets else version.encode()
+                      if marker not in body:raise RuntimeError('HTTP_VERIFICATION '+n)
+                      print('HTTP_OK',n,flush=True)
+                  print('SHARE_RELEASE_OK all_three=true native_first=true explicit_fallback=true backup=true http_verified=true',flush=True)
+              except BaseException:
+                  for n in reversed(changed):put(root+n,before[n])
+                  print('RELEASE_ROLLED_BACK',flush=True)
+                  raise
+          PY
