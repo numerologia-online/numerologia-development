@@ -1,0 +1,308 @@
+name: Connect and publish future questions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/future25-sales-release-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_money_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate, back up and publish only future question integration
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,tempfile,pathlib,subprocess,time,urllib.request,urllib.error,hashlib
+          base='private/numi-account-20261031/'
+          web='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          version='future25-sales-v1'
+          def once(s,a,b,label):
+              assert s.count(a)==1,'ANCHOR_'+label
+              return s.replace(a,b,1)
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              return f
+          def read(f,p):
+              b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+          def put(f,p,data):
+              f.storbinary('STOR '+p,io.BytesIO(data));assert read(f,p)==data,'READBACK'
+          def request(name,method='GET'):
+              req=urllib.request.Request(origin+name+'?release='+str(time.time_ns()),data=b'{}' if method=='POST' else None,headers={'Cache-Control':'no-cache','Content-Type':'application/json'},method=method)
+              try:r=urllib.request.urlopen(req,timeout=25)
+              except urllib.error.HTTPError as e:r=e
+              with r:return r.status,r.read()
+          def state(enabled):
+              code,body=request('sales-status.php');j=json.loads(body)
+              assert code==200 and all(j.get(k) is True for k in ('love','money','money25','self25')) and (j.get('future25') is True)==enabled,'SALES_FLAGS'
+          state(False)
+          with connect() as f:
+              listing={n for n,_ in f.mlsd(base)}
+              newnames=('moment-future25.php','moment-future25-questions.json','moment-future25-sales-enabled')
+              assert not set(newnames).intersection(listing),'ALREADY_PRESENT'
+              privnames=('moment-love-paid.php','store.php','fulfillment.php')
+              pubnames=('moment.js','index.html','sales-status.php','paid-save.php')
+              before={base+n:read(f,base+n) for n in privnames}
+              before.update({web+n:read(f,web+n) for n in pubnames})
+              owner=read(f,web+'self-answer.php').decode()
+              catalog=read(f,web+'questions.json')
+              installed={n:read(f,base+n) for n in ('future25-calculation.php','future25-provider.php','future25-indicators.json','future25-answer-contract.md')}
+              spec=json.loads(installed['future25-indicators.json'])
+              questions=[{'id':q['id'],'title':q['title']} for q in json.loads(catalog)['questions'] if q['category']=='future']
+              assert questions==[{'id':q['id'],'title':q['title']} for q in spec['questions']],'CATALOG'
+              assert len(questions)==25
+              names=('core.php','fulfillment.php','store.php','wallet.php','wallet-real.php','wallet-real-payment.php','subscriptions.php','moment-love-paid.php','moment-love001.php','moment-money001.php','moment-money25.php','moment-money25-owner-prompts.php','intimacy-live.php','moment-love-paid-questions.json','moment-money25-questions.json','moment-love-sales-enabled','moment-self25.php','moment-self25-questions.json','moment-self25-sales-enabled','question-repeat.php','store-assets.json')
+              files={n:read(f,base+n) for n in names}
+              files.update(installed)
+              pending=list(files.values());seen=set(files)
+              while pending:
+                  raw=pending.pop()
+                  if not raw.startswith(b'<?php'):continue
+                  for m in re.finditer(rb"""(?m)^[ \t]*(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*['"]/([A-Za-z0-9_-]+\.php)['"]\s*\)?\s*;""",raw):
+                      n=m.group(1).decode()
+                      if n in seen:continue
+                      seen.add(n)
+                      if re.search(r'config|secret|token|credential|password|\.local',n,re.I):continue
+                      assert len(seen)<90 and n in listing,'SOURCE_DEPENDENCY_'+n
+                      files[n]=read(f,base+n);pending.append(files[n])
+              day=read(f,'private/numi-personal-day-v20261130/bank.json')
+              assert len(json.loads(day))==22
+              yearfiles={}
+              manifest=json.loads(files['store-assets.json'])['files']
+              for prefix in ('','odd/'):
+                  for n in range(1,10):
+                      rel='data/year/'+prefix+'energy-'+str(n)+'.txt'
+                      raw=read(f,base+'store-content/'+rel)
+                      assert hashlib.sha256(raw).hexdigest()==manifest[rel],'PERIOD_SOURCE_HASH'
+                      yearfiles[rel]=raw
+          after={}
+          paid=before[base+'moment-love-paid.php'].decode()
+          # Clone the existing Self category's server-side gate and subject semantics, not its calculations.
+          a=paid.index('function momSelfQuestionId(')
+          b=paid.index('function momPaidResourceEnabled(',a)
+          helpers=paid[a:b].replace('momSelf','momFuture').replace('self25','future25').replace('self-','future-').replace('SELF_','FUTURE_')
+          assert 'function momFutureEnabled(' in helpers and 'moment-future25.php' in helpers
+          paid=paid[:b]+helpers+paid[b:]
+          anchor="    if(str_starts_with($resource,'moment:self-'))return momSelfEnabled()&&momPaidParse($resource)!==null;"
+          paid=once(paid,anchor,anchor+'\n'+anchor.replace('self-','future-').replace('momSelf','momFuture'),'RESOURCE')
+          anchor='    if(momSelfQuestionId($id))return momSelfQuestions()[$id]??null;'
+          paid=once(paid,anchor,anchor+'\n'+anchor.replace('momSelf','momFuture'),'TITLE')
+          m=re.search(r"(?ms)^    if\(preg_match\('/\^moment:\(self-.*?^    \}",paid)
+          assert m,'PARSE'
+          block=m.group(0);paid=once(paid,block,block+'\n'+block.replace('self-','future-'),'PARSE_COPY')
+          anchor="momSelfQuestionId($input['question_id']??null)"
+          resolve=paid.index('function momPaidResolve(');ready=paid.index('function momPaidReady(',resolve)
+          part=paid[resolve:ready];part=once(part,anchor,anchor+'||momFutureQuestionId($input[\'question_id\']??null)','RESOLVE')
+          paid=paid[:resolve]+part+paid[ready:]
+          m=re.search(r"(?ms)^    if\(str_starts_with\(\$resource,'moment:self-'\)\)\{.*?^    \}",paid)
+          assert m,'READY'
+          block=m.group(0);paid=once(paid,block,block+'\n'+block.replace('self-','future-').replace('momSelf','momFuture'),'READY_COPY')
+          m=re.search(r"(?ms)^        elseif\(momSelfQuestionId\(\$p\['id'\]\)\)\{.*?^        \}",paid)
+          assert m,'GENERATE'
+          block=m.group(0);paid=once(paid,block,block+'\n'+block.replace('momSelf','momFuture').replace('moment-self25.php','moment-future25.php'),'GENERATOR_COPY')
+          purchase=paid.index('function momPaidPurchase(')
+          part=paid[purchase:]
+          m=re.search(r"(?ms)^    if\(momSelfQuestionId\(\$input\['question_id'\]\?\?null\)\)\{.*?^    \}",part)
+          assert m,'PURCHASE'
+          block=m.group(0)
+          part=once(part,block,block.replace('momSelf','momFuture')+'else'+block.lstrip()[0:],'PURCHASE_COPY')
+          # The copied branch must preserve indentation and an ordinary elseif chain.
+          part=part.replace('}elseif(momSelfQuestionId','}elseif(momSelfQuestionId',1)
+          paid=paid[:purchase]+part
+          after[base+'moment-love-paid.php']=paid.encode()
+          for n,v in [('fulfillment.php','$resource'),('store.php',"$quote['resource_id']")]:
+              a=f"str_starts_with({v},'moment:self-')"
+              s=before[base+n].decode()
+              after[base+n]=once(s,a,a+'||'+a.replace('self-','future-'),n).encode()
+          gen=r'''<?php
+          declare(strict_types=1);
+          require_once __DIR__.'/future25-provider.php';
+          function momFutureGenerate(string $id,string $birth,string $asOf,string $title,?callable $provider=null): string {
+            require_once __DIR__.'/fulfillment.php';
+            require_once __DIR__.'/moment-love001.php';
+            momLoveDate($birth);momLoveDate($asOf);
+            $spec=json_decode((string)file_get_contents(__DIR__.'/future25-indicators.json'),true,64,JSON_THROW_ON_ERROR);
+            $bank=json_decode((string)file_get_contents(dirname(__DIR__).'/numi-personal-day-v20261130/bank.json'),true,64,JSON_THROW_ON_ERROR);
+            $reader=static function(int $energy,int $position)use($bank):array{
+              $entry=$bank[(string)$energy][(string)$position]??null;
+              if(!is_array($entry))throw new RuntimeException('FUTURE_DAY_NOT_READY');
+              return $entry;
+            };
+            $approved=<<<'PROMPT'
+          __APPROVED__
+          PROMPT;
+            $supplement=<<<'PROMPT'
+          __SUPPLEMENT__
+          PROMPT;
+            return nf25Generate($spec,$id,$birth,$asOf,$reader,$approved,$supplement,$provider);
+          }
+          '''
+          prompt=files['moment-self25.php'].decode().split("<<<'PROMPT'\n",1)[1].split("\nPROMPT;",1)[0]
+          doc=installed['future25-answer-contract.md'].decode()
+          supplement=doc.split('## Дополнение к действующему промпту',1)[1].split('## Проверки перед подключением',1)[0].strip()
+          assert len(prompt)>400 and len(supplement)>400
+          gen=gen.replace('__APPROVED__',prompt).replace('__SUPPLEMENT__',supplement)
+          after[base+'moment-future25.php']=gen.encode()
+          after[base+'moment-future25-questions.json']=json.dumps(questions,ensure_ascii=False).encode()
+          # Owner uses the same generator on the existing page, with the original owner authorization unchanged.
+          a=owner.index('function selfOrderedIndicators(');b=owner.index('\n}\n',a)+3
+          own=owner[:a]+owner[b:]
+          a=own.index('  $m=naMatrix($birth);');b=own.index('  naReply(200,',a)
+          own=own[:a]+"""  require_once dirname(__DIR__,3).'/private/numi-account-20261031/moment-future25.php';
+            $answer=momFutureGenerate($id,$birth,$asOf,$question['title']);
+          """+own[b:]
+          own=own.replace('self-','future-').replace("'self'","'future'")
+          assert 'naTestOwner($account)' in own and 'momFutureGenerate(' in own
+          after[web+'future-answer.php']=own.encode()
+          js=before[web+'moment.js'].decode()
+          for a,b,label in [
+              ('self25Sales=false, salesChecked=false;','self25Sales=false, future25Sales=false, salesChecked=false;','VAR'),
+              ("(group.dataset.category==='self'&&self25Sales)","(group.dataset.category==='self'&&self25Sales)||(group.dataset.category==='future'&&future25Sales)",'AVAILABLE'),
+              ("(active==='self'&&(ownerMode||self25Sales))","(active==='self'&&(ownerMode||self25Sales))||(active==='future'&&(ownerMode||future25Sales))",'FORM'),
+              ("q.category==='self'?self25Sales:q.id===","q.category==='future'?future25Sales:q.category==='self'?self25Sales:q.id===",'BUY'),
+              ('self25Sales=response.ok&&status?.ok===true&&status?.self25===true;','self25Sales=response.ok&&status?.ok===true&&status?.self25===true;\n      future25Sales=response.ok&&status?.ok===true&&status?.future25===true;','STATUS'),
+              ('money25Sales=false;self25Sales=false;}','money25Sales=false;self25Sales=false;future25Sales=false;}','ERROR'),
+              ("(self25Sales?'Я и моя жизнь: 25 вопросов доступны.':'');","(self25Sales?'Я и моя жизнь: 25 вопросов доступны. ':'')+(future25Sales?'События и будущее: 25 вопросов доступны.':'');",'NOTE')
+          ]:js=once(js,a,b,label)
+          assert js.count("['love','money','self'].includes(")>=2,'CATEGORY_LISTS'
+          js=js.replace("['love','money','self'].includes(","['love','money','self','future'].includes(")
+          a=js.index('function toggleSelfOwner(');b=js.index('function toggleMoneyPilot(',a)
+          ownjs=js[a:b].replace('toggleSelfOwner','toggleFutureOwner').replace('./self-answer.php','./future-answer.php')
+          js=js[:b]+ownjs+js[b:]
+          a=js.index("if((ownerMode||self25Sales)&&q.category==='self'){")
+          b=js.index('}else if(',a)
+          branch=js[a:b]
+          futurebranch=branch.replace('self25Sales','future25Sales').replace("q.category==='self'","q.category==='future'").replace('toggleSelfOwner','toggleFutureOwner')
+          js=js[:a]+futurebranch+'}else '+js[a:]
+          after[web+'moment.js']=js.encode()
+          status=before[web+'sales-status.php'].decode()
+          anchor="    naReply(200,['ok'=>true,'love'=>$live,'money'=>$money,'money25'=>$money25,'self25'=>$self25]);"
+          status=once(status,anchor,"    $future25=naRealWalletGate(naRealWalletConfig())&&momFutureEnabled();\n"+anchor.replace("'self25'=>$self25","'self25'=>$self25,'future25'=>$future25"),'SALES')
+          after[web+'sales-status.php']=status.encode()
+          save=before[web+'paid-save.php'].decode()
+          a="str_starts_with($p['id'],'self-')"
+          after[web+'paid-save.php']=once(save,a,a+'||'+a.replace('self-','future-'),'SAVE').encode()
+          html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>'+version+r'\2',before[web+'index.html'].decode())
+          assert n==1,'HTML'
+          after[web+'index.html']=html.encode()
+          # Validate actual period/day banks and all question routes locally. No credentials or real requests.
+          with tempfile.TemporaryDirectory() as d:
+              parent=pathlib.Path(d);root=parent/'account';root.mkdir()
+              for n,data in files.items():(root/n).write_bytes(data)
+              for p,data in after.items():
+                  local=root/pathlib.Path(p).name
+                  if p.startswith(base):local.write_bytes(data)
+                  else:local=parent/pathlib.Path(p).name;local.write_bytes(data)
+                  if p.endswith('.php'):subprocess.run(['php','-l',str(local)],check=True)
+                  if p.endswith('.js'):subprocess.run(['node','--check',str(local)],check=True)
+              for rel,data in yearfiles.items():
+                  p=root/'store-content'/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+              daily=parent/'numi-personal-day-v20261130';daily.mkdir();(daily/'bank.json').write_bytes(day)
+              (root/'intimacy-live-config.php').write_text('<?php return [];')
+              (root/'moment-money25-sales-enabled').write_text('money25-v1')
+              (root/'moment-money001-sales-enabled').write_text('money001-v1')
+              # The existing money readiness checks use these local empty fixture files only.
+              src=files['moment-love-paid.php'].decode()
+              a=src.index('function momMoney25PreviewReady(');b=src.index('function ',a+10)
+              for suffix in re.findall(r"dirname\(__DIR__\)\s*\.\s*'(/[^']+)'",src[a:b]):
+                  p=(root.parent/suffix.lstrip('/')).resolve()
+                  assert p.is_relative_to(parent.resolve()) and p.suffix=='.json','FIXTURE_PATH'
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  if not p.exists():p.write_text('{}')
+              generator=root/'generator-test.php'
+              generator.write_text(r'''<?php
+          require __DIR__.'/core.php';
+          require __DIR__.'/moment-love-paid.php';
+          require __DIR__.'/moment-future25.php';
+          $spec=json_decode(file_get_contents(__DIR__.'/future25-indicators.json'),true);
+          foreach(['1990-04-15','1992-02-29','2000-12-31'] as $birth){
+            foreach(['2026-12-10','2026-12-31','2027-01-15','2028-02-29'] as $date){
+              foreach($spec['questions'] as $q){
+                $answer=momFutureGenerate($q['id'],$birth,$date,$q['title'],static function($messages)use($q){
+                  $p=json_decode($messages[1]['content'],true,64,JSON_THROW_ON_ERROR);
+                  if($p['вопрос']!==$q['title']||count($p['показатели'])!==3)throw new RuntimeException('PAYLOAD');
+                  return str_repeat('Тестовый ответ. ',15)."\n\n".str_repeat('Тестовая рекомендация. ',15);
+                });
+                if(!$answer)throw new RuntimeException('EMPTY');
+              }
+            }
+          }
+          echo "300_REAL_SOURCE_PAYLOADS_OK\n";
+          ''')
+              subprocess.run(['php',str(generator)],check=True)
+              fixture=pathlib.Path('releases/money001-sales/check.php').read_text()
+              fixture=fixture.replace('money-001','future-001').replace('money-002','future-026').replace('moment-money001-sales-enabled','moment-future25-sales-enabled').replace("file_put_contents($marker,'money001-v1')","file_put_contents($marker,'future25-v1')")
+              alltest=r'''for($i=1;$i<=25;$i++){
+              $id=sprintf('future-%03d',$i);$probe=array_replace($input,['question_id'=>$id]);
+              $r=naCatalogResolve($probe,false);$c=naCatalogResolve($probe,true);
+              moneyCheck($r['price_kopeks']===10000&&$c['price_kopeks']===4900&&momPaidReady($r)&&momPaidTitle($id)!==null,'FUTURE_ALL_25');
+          }
+          echo "FUTURE_ALL_25_PRICES_OK\n";
+          '''
+              fixture=fixture.replace('unlink($marker);',alltest+'\nunlink($marker);')
+              test=root/'fixture.php';test.write_text(fixture)
+              result=subprocess.run(['php',str(test),str(root)],capture_output=True,text=True)
+              for line in result.stdout.splitlines():
+                  if re.fullmatch(r'[A-Z0-9_]+',line) or line.startswith('FIXTURE_ERROR:'):print(line)
+              assert result.returncode==0 and 'GENERATION_FAILURE_NO_DEBIT' in result.stdout and 'FUTURE_ALL_25_PRICES_OK' in result.stdout,'PAYMENT_FIXTURE'
+          print('STAGED_SOURCE_AND_PAYMENT_TESTS_OK')
+          # Deploy the validated changes with the flag last; roll back on any failed public check.
+          marker=base+'moment-future25-sales-enabled'
+          backup='site-safeguard-backups/future25-'+str(time.time_ns())
+          with connect() as f:
+              assert all(read(f,p)==v for p,v in before.items()),'CONCURRENT_CHANGE'
+              assert read(f,web+'questions.json')==catalog and read(f,web+'self-answer.php').decode()==owner,'CONCURRENT_CATALOG'
+              assert all(read(f,base+n)==v for n,v in installed.items()),'MODULE_CHANGED'
+              state(False)
+              f.mkd(backup)
+              targets=list(after.items())
+              for i,(p,data) in enumerate(targets):
+                  if p in before:put(f,backup+'/'+str(i)+'.bak',before[p])
+                  else:
+                      assert pathlib.PurePosixPath(p).name not in {n for n,_ in f.mlsd(str(pathlib.PurePosixPath(p).parent))},'NEW_FILE_EXISTS'
+                  put(f,backup+'/'+str(i)+'.ready',data)
+              put(f,backup+'/flag.ready',b'future25-v1')
+              changed=[];enabled=False
+              try:
+                  for i,(p,data) in enumerate(targets):
+                      if p in before:assert read(f,p)==before[p],'CONCURRENT_CHANGE'
+                      f.rename(backup+'/'+str(i)+'.ready',p);changed.append((i,p));assert read(f,p)==data,'READBACK'
+                  state(False)
+                  assert request('future-answer.php','POST')[0] in (401,403),'OWNER_GUARD'
+                  assert request('paid-save.php','POST')[0] in (401,403),'SAVE_GUARD'
+                  f.rename(backup+'/flag.ready',marker);enabled=True
+                  state(True)
+                  assert version.encode() in request('')[1] and b'future25Sales' in request('moment.js')[1],'PUBLIC_ASSETS'
+              except BaseException:
+                  if enabled:f.rename(marker,backup+'/rolled-back-flag')
+                  for i,p in reversed(changed):
+                      if read(f,p)==after[p]:
+                          if p in before:f.rename(backup+'/'+str(i)+'.bak',p)
+                          else:f.delete(p)
+                  raise
+          print('FUTURE25_PUBLIC_RELEASE_OK; all 25 enabled; backups and existing sales preserved')
+          PY
