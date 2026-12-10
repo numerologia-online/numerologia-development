@@ -1,0 +1,64 @@
+name: Inspect Telegram menu and connection phases
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/site-telegram-diagnosis-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Read configured menu URL and mobile request arrival
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,urllib.request,urllib.error,secrets,hashlib,time,re,subprocess
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          token=secrets.token_urlsafe(36);name='menu-check-'+secrets.token_hex(16)+'.php'
+          with connect() as f:
+              home=f.pwd().rstrip('/');web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              raw=read(home+'/logs/xn--c1adkkdfjbp1a4l.online.access.log').decode(errors='replace')
+              events=[]
+              for line in raw.splitlines():
+                  m=re.search(r'\[([^\]]+)\] "(?:GET|POST|HEAD) ([^ "?]+)[^"]*" (\d{3}) [^ ]+ "[^"]*" "([^"]*)"',line)
+                  if m:
+                      stamp,path,status,ua=m.groups()
+                      if path in ['/','/moment/','/moment/sales-status.php'] and ('iPhone' in ua or status in ['499','500','502','503','504']):
+                          events.append({'time':stamp,'path':path,'status':status,'client':'Telegram' if 'Telegram' in ua else 'iPhone' if 'iPhone' in ua else 'other'})
+              print('RECENT_MOBILE_PAGE_REQUESTS',json.dumps(events[-25:]))
+              php=r'''<?php
+          header('Cache-Control: no-store');
+          header('Content-Type: application/json');
+          if(!hash_equals('__HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAG']??''))){http_response_code(404);exit;}
+          $config=require dirname(__DIR__,3).'/private/bot-config.php';
+          $c=curl_init('https://api.telegram.org/bot'.$config['token'].'/getChatMenuButton');
+          curl_setopt_array($c,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>12]);
+          $r=curl_exec($c);$status=curl_getinfo($c,CURLINFO_RESPONSE_CODE);curl_close($c);
+          $j=is_string($r)?json_decode($r,true):[];
+          echo json_encode(['status'=>$status,'menu_type'=>$j['result']['type']??null,'menu_url'=>$j['result']['web_app']['url']??null]);
+          '''.replace('__HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
+              remote=web+'moment/'+name;f.storbinary('STOR '+remote,io.BytesIO(php))
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          try:
+              with urllib.request.urlopen(urllib.request.Request(origin+'/moment/'+name,headers={'X-Numi-Diag':token}),timeout=25) as r:print('BOT_MENU',r.read().decode())
+          finally:
+              with connect() as f:f.delete(remote)
+          for host in ('xn----8sbhhqijddjgdebdz2c2o.xn--p1ai','www.xn----8sbhhqijddjgdebdz2c2o.xn--p1ai','xn--c1adkkdfjbp1a4l.online'):
+              for kind in ('A','AAAA'):
+                  r=subprocess.run(['dig','+short',host,kind],capture_output=True,text=True,timeout=10)
+                  print('DNS',host,kind,r.stdout.strip())
+          for path in ('/','/moment/'):
+              r=subprocess.run(['curl','-sS','-o','/dev/null','--connect-timeout','8','--max-time','15','-w','dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total} status=%{http_code}',origin+path],capture_output=True,text=True,timeout=20)
+              print('CONNECTION_PHASES',path,r.stdout)
+          PY
