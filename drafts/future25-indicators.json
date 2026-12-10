@@ -1,0 +1,621 @@
+{
+  "version": 1,
+  "status": "draft_not_connected",
+  "category": "future",
+  "description": "Independent editorial and calculation contract. No credentials, payment code, deployment or provider requests.",
+  "priorityRule": "Первый показатель определяет ответ, второй объясняет или уточняет его, третий помогает сформулировать конкретную рекомендацию.",
+  "pointDefinitions": {
+    "year": {
+      "kind": "period",
+      "source": "existing momLovePeriod and authored year bank",
+      "anchor": "as_of"
+    },
+    "month": {
+      "kind": "period",
+      "source": "existing momLovePeriod and authored year-month bank",
+      "anchor": "as_of"
+    },
+    "next_month": {
+      "kind": "period",
+      "source": "existing momLovePeriod and authored year-month bank",
+      "anchor": "first day of next calendar month"
+    },
+    "today": {
+      "kind": "day",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "as_of"
+    },
+    "tomorrow": {
+      "kind": "day",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "as_of + 1 day"
+    },
+    "week_remaining": {
+      "kind": "window",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "as_of through Sunday"
+    },
+    "next_week": {
+      "kind": "window",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "next Monday through Sunday"
+    },
+    "next_seven_days": {
+      "kind": "window",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "as_of through as_of + 6 days"
+    },
+    "weekend": {
+      "kind": "window",
+      "source": "existing personal-day calculation and authored daily bank",
+      "anchor": "next or current Saturday and Sunday, excluding elapsed days"
+    },
+    "character": {
+      "kind": "matrix",
+      "path": [
+        "left"
+      ],
+      "label": "характер"
+    },
+    "expression": {
+      "kind": "matrix",
+      "path": [
+        "right"
+      ],
+      "label": "как вы проявляетесь в этом мире"
+    },
+    "life_lesson": {
+      "kind": "matrix",
+      "path": [
+        "bottom"
+      ],
+      "label": "важнейший урок жизни"
+    },
+    "true_self": {
+      "kind": "matrix",
+      "path": [
+        "center"
+      ],
+      "label": "кто вы есть на самом деле"
+    },
+    "energy_leak": {
+      "kind": "matrix",
+      "path": [
+        "center"
+      ],
+      "label": "где утекают силы"
+    },
+    "recurring_pattern": {
+      "kind": "matrix",
+      "path": [
+        "tail",
+        "second"
+      ],
+      "label": "повторяющийся сценарий"
+    },
+    "talent_middle": {
+      "kind": "matrix",
+      "path": [
+        "topSpoke",
+        "near"
+      ],
+      "label": "что вам даётся легче других"
+    },
+    "impression": {
+      "kind": "matrix",
+      "path": [
+        "left"
+      ],
+      "label": "как видят окружающие"
+    },
+    "personal_purpose": {
+      "kind": "matrix",
+      "path": [
+        "purpose",
+        "personal"
+      ],
+      "label": "личное предназначение"
+    },
+    "social_purpose": {
+      "kind": "matrix",
+      "path": [
+        "purpose",
+        "social"
+      ],
+      "label": "социальное предназначение"
+    },
+    "general_purpose": {
+      "kind": "matrix",
+      "path": [
+        "purpose",
+        "general"
+      ],
+      "label": "общее предназначение"
+    },
+    "realization": {
+      "kind": "matrix",
+      "path": [
+        "channels",
+        "moneyPoint"
+      ],
+      "label": "профессия и реализация"
+    }
+  },
+  "questions": [
+    {
+      "id": "future-001",
+      "title": "Какая тема станет главной на этой неделе?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "week_remaining"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "year"
+        }
+      ],
+      "answerFocus": "Выдели общую тему оставшихся дней текущей недели, а не перечисляй ежедневные прогнозы."
+    },
+    {
+      "id": "future-002",
+      "title": "Что принесёт ближайший месяц?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "next_month"
+        },
+        {
+          "priority": 3,
+          "point": "year"
+        }
+      ],
+      "answerFocus": "Объясни тенденции ближайшего месяца от даты отсчёта, различая текущий и следующий календарные месяцы."
+    },
+    {
+      "id": "future-003",
+      "title": "На что обратить внимание завтра?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "tomorrow"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "character"
+        }
+      ],
+      "answerFocus": "Назови главное, на что обратить внимание завтра, и конкретный способ действовать."
+    },
+    {
+      "id": "future-004",
+      "title": "Какой день будет удобен для важного дела?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_seven_days"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "expression"
+        }
+      ],
+      "answerFocus": "Сопоставь семь дат и назови подходящие дни для разных типов важных дел, если само дело не указано."
+    },
+    {
+      "id": "future-005",
+      "title": "Что полезно завершить сейчас?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "life_lesson"
+        },
+        {
+          "priority": 3,
+          "point": "today"
+        }
+      ],
+      "answerFocus": "Назови конкретный тип незавершённых дел, которому полезно уделить внимание сейчас."
+    },
+    {
+      "id": "future-006",
+      "title": "С чего лучше начать новую неделю?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_week"
+        },
+        {
+          "priority": 2,
+          "point": "year"
+        },
+        {
+          "priority": 3,
+          "point": "expression"
+        }
+      ],
+      "answerFocus": "Определи, с какого действия стоит начать следующую календарную неделю."
+    },
+    {
+      "id": "future-007",
+      "title": "Какое решение требует времени?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "life_lesson"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "true_self"
+        }
+      ],
+      "answerFocus": "Объясни, какие решения не стоит принимать поспешно и какой информации может не хватать."
+    },
+    {
+      "id": "future-008",
+      "title": "Что может изменить мои планы?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "year"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "recurring_pattern"
+        }
+      ],
+      "answerFocus": "Опиши возможный источник изменения планов, не выдавая предполагаемое событие за факт."
+    },
+    {
+      "id": "future-009",
+      "title": "Что поможет подготовиться к переменам?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_month"
+        },
+        {
+          "priority": 2,
+          "point": "personal_purpose"
+        },
+        {
+          "priority": 3,
+          "point": "life_lesson"
+        }
+      ],
+      "answerFocus": "Предложи конкретную подготовку к вероятным переменам следующего периода."
+    },
+    {
+      "id": "future-010",
+      "title": "Благоприятен ли момент для нового начала?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "year"
+        },
+        {
+          "priority": 3,
+          "point": "expression"
+        }
+      ],
+      "answerFocus": "Оцени, что поддерживает новое начинание, и укажи разумный первый шаг."
+    },
+    {
+      "id": "future-011",
+      "title": "Какие задачи лучше отложить?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "today"
+        },
+        {
+          "priority": 2,
+          "point": "energy_leak"
+        },
+        {
+          "priority": 3,
+          "point": "month"
+        }
+      ],
+      "answerFocus": "Различи задачи, которые стоит отложить, и дела, которые требуют внимания сейчас."
+    },
+    {
+      "id": "future-012",
+      "title": "Что будет главным в ближайшие семь дней?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_seven_days"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "true_self"
+        }
+      ],
+      "answerFocus": "Определи главную тенденцию семи дней с даты отсчёта и её практический смысл."
+    },
+    {
+      "id": "future-013",
+      "title": "На что направить силы сегодня?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "today"
+        },
+        {
+          "priority": 2,
+          "point": "talent_middle"
+        },
+        {
+          "priority": 3,
+          "point": "month"
+        }
+      ],
+      "answerFocus": "Предложи конкретную область приложения сил сегодня."
+    },
+    {
+      "id": "future-014",
+      "title": "Подходит ли время для новых знакомств?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "impression"
+        },
+        {
+          "priority": 3,
+          "point": "social_purpose"
+        }
+      ],
+      "answerFocus": "Объясни, при каких условиях полезны новые знакомства и какую инициативу проявить."
+    },
+    {
+      "id": "future-015",
+      "title": "Как лучше встретить новый месяц?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_month"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "personal_purpose"
+        }
+      ],
+      "answerFocus": "Предложи конкретный способ завершить текущий месяц и начать следующий."
+    },
+    {
+      "id": "future-016",
+      "title": "Какая сфера жизни требует внимания?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "year"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "general_purpose"
+        }
+      ],
+      "answerFocus": "Выдели одну приоритетную сферу и обоснуй выбор через сочетание показателей."
+    },
+    {
+      "id": "future-017",
+      "title": "Стоит ли менять планы на выходные?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "weekend"
+        },
+        {
+          "priority": 2,
+          "point": "energy_leak"
+        },
+        {
+          "priority": 3,
+          "point": "true_self"
+        }
+      ],
+      "answerFocus": "Сопоставь тенденции ближайших выходных и предложи критерий изменения планов."
+    },
+    {
+      "id": "future-018",
+      "title": "Благоприятен ли предстоящий период для отдыха?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "energy_leak"
+        },
+        {
+          "priority": 3,
+          "point": "year"
+        }
+      ],
+      "answerFocus": "Объясни, какой формат отдыха сейчас может быть полезен и что следует учесть."
+    },
+    {
+      "id": "future-019",
+      "title": "Какая привычка поможет в новом цикле?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "next_month"
+        },
+        {
+          "priority": 2,
+          "point": "talent_middle"
+        },
+        {
+          "priority": 3,
+          "point": "life_lesson"
+        }
+      ],
+      "answerFocus": "Предложи одну конкретную привычку для ближайшего нового месячного цикла."
+    },
+    {
+      "id": "future-020",
+      "title": "Что важно успеть до конца месяца?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "month"
+        },
+        {
+          "priority": 2,
+          "point": "personal_purpose"
+        },
+        {
+          "priority": 3,
+          "point": "realization"
+        }
+      ],
+      "answerFocus": "Назови приоритет до конца текущего месяца и практическое действие."
+    },
+    {
+      "id": "future-021",
+      "title": "Как провести день с большей пользой?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "today"
+        },
+        {
+          "priority": 2,
+          "point": "true_self"
+        },
+        {
+          "priority": 3,
+          "point": "talent_middle"
+        }
+      ],
+      "answerFocus": "Объясни, чем наполнить сегодняшний день с пользой, не повторяя ответ о распределении сил."
+    },
+    {
+      "id": "future-022",
+      "title": "Подходящий ли момент для важного разговора?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "today"
+        },
+        {
+          "priority": 2,
+          "point": "character"
+        },
+        {
+          "priority": 3,
+          "point": "impression"
+        }
+      ],
+      "answerFocus": "Оцени условия для важного разговора и предложи подход к нему, не предсказывая реакцию другого человека."
+    },
+    {
+      "id": "future-023",
+      "title": "Стоит ли планировать большое событие?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "year"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "next_seven_days"
+        }
+      ],
+      "answerFocus": "Оцени готовность к планированию крупного события и предложи этап подготовки; не обещай исход."
+    },
+    {
+      "id": "future-024",
+      "title": "Что учесть при выборе следующего шага?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "personal_purpose"
+        },
+        {
+          "priority": 2,
+          "point": "month"
+        },
+        {
+          "priority": 3,
+          "point": "expression"
+        }
+      ],
+      "answerFocus": "Назови критерий выбора следующего шага и конкретный способ проверить решение."
+    },
+    {
+      "id": "future-025",
+      "title": "Какой настрой поддержит меня сейчас?",
+      "indicators": [
+        {
+          "priority": 1,
+          "point": "true_self"
+        },
+        {
+          "priority": 2,
+          "point": "today"
+        },
+        {
+          "priority": 3,
+          "point": "energy_leak"
+        }
+      ],
+      "answerFocus": "Определи поддерживающий внутренний настрой и предложи действие, которое поможет его сохранить."
+    }
+  ]
+}
