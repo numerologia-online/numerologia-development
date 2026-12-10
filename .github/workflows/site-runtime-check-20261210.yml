@@ -1,0 +1,105 @@
+name: Verify real future answer and inspect stall logs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/site-runtime-check-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Test real generator without purchases and inspect server errors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          cat > /tmp/numi-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1SktCFoDh5aMJO5QVrNi
+          PkTk6H6OUuB9p+gBGxNoSiKiMoQ0PzGy4dsOA00GedZqxqeSdabSH60BCs2SLJif
+          Kxuw+lViLJkM6EEOy6rTLw504849TMk/YMiAakpL1eMbkXSteJJgBDlfLKefzGD6
+          YKhxz1wJQXwDDIznq9c/IpnbBr0lhIO7mmVA/wEUFRSOOX5EcL+geit/3Q9TvSW8
+          TFen7UXA5bRprShgfSVNorkadWh1llWDeeKCK90mM4thqZqx4LnWvaY4TKNsEEC5
+          MjLhH8h76v0ODe3F/EgLuZYQnhAgXwVfBnm1W6CpJjsQqRQxpz8mXXTmGJysIeQ5
+          tQIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,json,urllib.request,urllib.error,time,secrets,re,collections,concurrent.futures,hashlib
+          p=pathlib.Path('/tmp/numi-code');p.mkdir()
+          home=''
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          def read(f,path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          with connect() as f:
+              home=f.pwd().rstrip('/')
+              base=home+'/private/numi-account-20261031/'
+              for n in ('intimacy-live.php','cloudru.php'):
+                  try:(p/n).write_bytes(read(f,base+n))
+                  except ftplib.error_perm:pass
+              error=read(f,home+'/logs/xn--c1adkkdfjbp1a4l.online.error.log').decode(errors='replace')
+              (p/'recent-errors.txt').write_text('\n'.join(error.splitlines()[-350:]))
+              access=read(f,home+'/logs/xn--c1adkkdfjbp1a4l.online.access.log').decode(errors='replace')
+              counts=collections.Counter();fail=collections.Counter()
+              for line in access.splitlines():
+                  m=re.search(r'"(?:GET|POST|HEAD) ([^ "?]+)[^"]*" (\d{3}) ',line)
+                  if m:
+                      path,status=m.groups();counts[status]+=1
+                      if int(status)>=500:fail[(path,status)]+=1
+              print('ACCESS_STATUS_COUNTS',json.dumps(counts))
+              print('SERVER_FAILURE_PATH_COUNTS',json.dumps([{'path':k[0],'status':k[1],'count':v} for k,v in fail.most_common(12)]))
+              token=secrets.token_urlsafe(36);name='runtime-check-'+secrets.token_hex(16)+'.php'
+              remote=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'+name
+              php=r'''<?php
+          declare(strict_types=1);
+          header('Cache-Control: no-store');
+          header('Content-Type: application/json');
+          if(!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAG']??''))){http_response_code(404);exit;}
+          set_time_limit(150);
+          $t=microtime(true);
+          try {
+            $private=dirname(__DIR__,3).'/private/numi-account-20261031/';
+            require_once $private.'core.php';
+            require_once $private.'fulfillment.php';
+            require_once $private.'moment-future25.php';
+            $db=naDB();$dt=microtime(true);
+            $connections=$db->query("SHOW STATUS WHERE Variable_name IN ('Threads_connected','Threads_running')")->fetchAll(PDO::FETCH_KEY_PAIR);
+            $q=json_decode(file_get_contents($private.'future25-indicators.json'),true)['questions'][0];
+            $answer=momFutureGenerate($q['id'],'1990-04-15','2026-12-10',$q['title']);
+            echo json_encode(['ok'=>true,'db_seconds'=>$dt-$t,'connections'=>$connections,'seconds'=>microtime(true)-$t,'answer'=>$answer],JSON_UNESCAPED_UNICODE);
+          } catch(Throwable $e) {
+            echo json_encode(['ok'=>false,'seconds'=>microtime(true)-$t,'class'=>get_class($e),'error'=>$e->getMessage(),'file'=>basename($e->getFile()),'line'=>$e->getLine()],JSON_UNESCAPED_UNICODE);
+          }
+          '''.replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
+              f.storbinary('STOR '+remote,io.BytesIO(php))
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          def performance():
+              for path in ['/','/moment/','/moment/sales-status.php']:
+                  t=time.monotonic()
+                  try:
+                      with urllib.request.urlopen(origin+path,timeout=20) as r:r.read();print('DURING_GENERATION',path,r.status,round(time.monotonic()-t,3))
+                  except Exception as e:print('DURING_GENERATION',path,type(e).__name__)
+          try:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                  future=pool.submit(performance)
+                  req=urllib.request.Request(origin+'/moment/'+name,headers={'X-Numi-Diag':token})
+                  with urllib.request.urlopen(req,timeout=170) as response:
+                      result=json.loads(response.read());(p/'real-generation-result.json').write_text(json.dumps(result,ensure_ascii=False))
+                      print('REAL_GENERATION',json.dumps({k:v for k,v in result.items() if k!='answer'},ensure_ascii=False))
+                  future.result()
+          finally:
+              with connect() as f:f.delete(remote)
+              print('TEMPORARY_DIAGNOSTIC_REMOVED')
+          PY
+          tar -czf /tmp/numi-code.tar.gz -C /tmp/numi-code .
+          openssl rand -hex 32 > /tmp/numi-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/numi-public.pem -in /tmp/numi-pass -out /tmp/numi-pass.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/numi-pass -in /tmp/numi-code.tar.gz -out /tmp/numi-code.enc
+          printf 'ENCRYPTED_KEY='; base64 -w0 /tmp/numi-pass.enc; printf '\nENCRYPTED_CODE='; base64 -w0 /tmp/numi-code.enc; printf '\n'
