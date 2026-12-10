@@ -20,8 +20,8 @@ jobs:
         run: |
           python3 -u - <<'PY'
           import ftplib,ssl,io,os,json,re,time,hashlib,copy,tempfile,pathlib,subprocess,urllib.request
-          expected=json.loads("{\"future-001\":\"Какая тема станет главной на этой неделе?\",\"future-002\":\"Что принесёт ближайший месяц?\",\"future-003\":\"На что обратить внимание завтра?\",\"future-004\":\"Какой день будет удобен для важного дела?\",\"future-005\":\"Что полезно завершить сейчас?\",\"future-006\":\"С чего лучше начать новую неделю?\",\"future-007\":\"Какое решение требует времени?\",\"future-008\":\"Что может изменить мои планы?\",\"future-009\":\"Что поможет подготовиться к переменам?\",\"future-010\":\"Благоприятен ли момент для нового начала?\",\"future-011\":\"Какие задачи лучше отложить?\",\"future-012\":\"Что будет главным в ближайшие семь дней?\",\"future-013\":\"На что направить силы сегодня?\",\"future-014\":\"Подходит ли время для новых знакомств?\",\"future-015\":\"Как лучше встретить новый месяц?\",\"future-016\":\"Какая сфера жизни требует внимания?\",\"future-017\":\"Стоит ли менять планы на выходные?\",\"future-018\":\"Благоприятен ли предстоящий период для отдыха?\",\"future-019\":\"Какая привычка поможет в новом цикле?\",\"future-020\":\"Что важно успеть до конца месяца?\",\"future-021\":\"Как провести день с большей пользой?\",\"future-022\":\"Подходящий ли момент для важного разговора?\",\"future-023\":\"Стоит ли планировать большое событие?\",\"future-024\":\"Что учесть при выборе следующего шага?\",\"future-025\":\"Какой настрой поддержит меня сейчас?\"}")
-          renames=json.loads("{\"future-001\":\"На что обратить внимание на этой неделе?\",\"future-002\":\"Что меня ждёт в ближайший месяц?\",\"future-003\":\"Что мне важно знать о завтрашнем дне?\",\"future-004\":\"Какой день выбрать для важного дела?\",\"future-005\":\"Что пора отпустить, чтобы двигаться дальше?\",\"future-007\":\"С каким решением мне сейчас не стоит торопиться?\",\"future-009\":\"Как мне подготовиться к предстоящим переменам?\",\"future-011\":\"За какие дела сейчас лучше не браться?\",\"future-012\":\"Чего мне ждать в ближайшие семь дней?\",\"future-014\":\"Удачное ли сейчас время для новых знакомств?\",\"future-016\":\"Что сейчас нельзя оставлять без внимания?\",\"future-018\":\"Пора отдохнуть или ещё рано сбавлять обороты?\",\"future-019\":\"Какая новая привычка поможет мне в следующем месяце?\",\"future-021\":\"Чем мне лучше заняться сегодня?\",\"future-022\":\"Стоит ли сейчас решаться на важный разговор?\",\"future-023\":\"Стоит ли сейчас строить масштабные планы?\"}")
+          expected=json.loads("{\"future-001\":\"На что обратить внимание на этой неделе?\",\"future-002\":\"Что меня ждёт в ближайший месяц?\",\"future-003\":\"Что мне важно знать о завтрашнем дне?\",\"future-004\":\"Какой день выбрать для важного дела?\",\"future-005\":\"Что пора отпустить, чтобы двигаться дальше?\",\"future-006\":\"С чего лучше начать новую неделю?\",\"future-007\":\"С каким решением мне сейчас не стоит торопиться?\",\"future-008\":\"Что может изменить мои планы?\",\"future-009\":\"Как мне подготовиться к предстоящим переменам?\",\"future-010\":\"Благоприятен ли момент для нового начала?\",\"future-011\":\"За какие дела сейчас лучше не браться?\",\"future-012\":\"Чего мне ждать в ближайшие семь дней?\",\"future-013\":\"На что направить силы сегодня?\",\"future-014\":\"Удачное ли сейчас время для новых знакомств?\",\"future-015\":\"Как лучше встретить новый месяц?\",\"future-016\":\"Что сейчас нельзя оставлять без внимания?\",\"future-017\":\"Стоит ли менять планы на выходные?\",\"future-018\":\"Пора отдохнуть или ещё рано сбавлять обороты?\",\"future-019\":\"Какая новая привычка поможет мне в следующем месяце?\",\"future-020\":\"Что важно успеть до конца месяца?\",\"future-021\":\"Чем мне лучше заняться сегодня?\",\"future-022\":\"Стоит ли сейчас решаться на важный разговор?\",\"future-023\":\"Стоит ли сейчас строить масштабные планы?\",\"future-024\":\"Что учесть при выборе следующего шага?\",\"future-025\":\"Какой настрой поддержит меня сейчас?\"}")
+          renames=json.loads("{\"future-003\":\"Что важно знать о завтрашнем дне?\",\"future-007\":\"С каким решением сейчас не стоит торопиться?\",\"future-009\":\"Как подготовиться к переменам?\",\"future-018\":\"Пора отдохнуть или ещё рано?\",\"future-019\":\"Какая привычка поможет мне в следующем месяце?\"}")
           def connect():
               f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
@@ -55,14 +55,14 @@ jobs:
               before={p:read(f,p) for p in paths};after={}
               for p in paths[:3]:after[p]=updated_json(before[p])
               js=before[web+'moment.js'].decode()
-              assert js.count('questions.json?v=money-life-v3')==1,'CATALOG_VERSION'
-              js=js.replace('questions.json?v=money-life-v3','questions.json?v=future-titles-20261210')
+              assert js.count('questions.json?v=future-titles-20261210')==1,'CATALOG_VERSION'
+              js=js.replace('questions.json?v=future-titles-20261210','questions.json?v=future-titles-20261210b')
               after[web+'moment.js']=js.encode()
               html=before[web+'index.html'].decode()
               for id,title in renames.items():
                   assert html.count(expected[id])==1,'STATIC_TITLE_'+id
                   html=html.replace(expected[id],title,1)
-              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>future-titles-20261210\2',html)
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>future-titles-20261210b\2',html)
               assert n==1 and 'numi-miniapp-ready-20261210' in html,'READY_GUARD'
               assert 'catalogJson' in js and 'CATALOG_TIMEOUT' in js,'STABILITY_GUARD'
               after[web+'index.html']=html.encode()
@@ -85,7 +85,7 @@ jobs:
                           assert r.status==200 and r.read()==after[web+name],'PUBLIC_READBACK_'+name
                   with urllib.request.urlopen(origin+'sales-status.php?titles='+str(time.time_ns()),timeout=25) as r:
                       flags=json.loads(r.read());assert all(flags.get(k) is True for k in ('ok','love','money','money25','self25','future25')),'SALES_FLAGS'
-                  print('PUBLISHED_16_TITLES; ALL_25_SYNCHRONIZED; FUTURE_010_UNCHANGED; STABILITY_AND_SALES_PRESERVED')
+                  print('PUBLISHED_5_SHORTER_TITLES; ALL_25_SYNCHRONIZED; FUTURE_010_UNCHANGED; STABILITY_AND_SALES_PRESERVED')
               except BaseException:
                   for p in paths:
                       live=read(f,p)
