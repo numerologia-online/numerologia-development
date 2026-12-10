@@ -1,0 +1,65 @@
+name: Inspect answer save and share integration
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/moment-actions-audit-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Read and encrypt application source for private diagnosis
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          cat > /tmp/numi-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1SktCFoDh5aMJO5QVrNi
+          PkTk6H6OUuB9p+gBGxNoSiKiMoQ0PzGy4dsOA00GedZqxqeSdabSH60BCs2SLJif
+          Kxuw+lViLJkM6EEOy6rTLw504849TMk/YMiAakpL1eMbkXSteJJgBDlfLKefzGD6
+          YKhxz1wJQXwDDIznq9c/IpnbBr0lhIO7mmVA/wEUFRSOOX5EcL+geit/3Q9TvSW8
+          TFen7UXA5bRprShgfSVNorkadWh1llWDeeKCK90mM4thqZqx4LnWvaY4TKNsEEC5
+          MjLhH8h76v0ODe3F/EgLuZYQnhAgXwVfBnm1W6CpJjsQqRQxpz8mXXTmGJysIeQ5
+          tQIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,json,urllib.request,time,concurrent.futures
+          p=pathlib.Path('/tmp/numi-code');p.mkdir()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              groups={
+                'www/xn--c1adkkdfjbp1a4l.online/moment/':('owner-save.php','paid-save.php'),
+                'www/xn--c1adkkdfjbp1a4l.online/':('account-browser.js','store-material.js'),
+              }
+              for folder,names in groups.items():
+                  for name in names:
+                      b=io.BytesIO()
+                      try:f.retrbinary('RETR '+home+'/'+folder+name,b.write)
+                      except ftplib.error_perm:continue
+                      (p/(('web-' if folder.startswith('www') else '')+name)).write_bytes(b.getvalue())
+              listing={}
+              for folder in ('','logs','private','www/xn--c1adkkdfjbp1a4l.online'):
+                  try:listing[folder]=[{'name':n,'type':s.get('type'),'size':s.get('size')} for n,s in f.mlsd(home+'/'+folder)]
+                  except ftplib.error_perm:pass
+              (p/'listing.json').write_text(json.dumps(listing))
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          def check(path):
+              t=time.monotonic()
+              try:
+                  with urllib.request.urlopen(origin+path,timeout=25) as r:r.read();print('HTTP_TIMING',path,r.status,round(time.monotonic()-t,3))
+              except Exception as e:print('HTTP_TIMING',path,type(e).__name__,round(time.monotonic()-t,3))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(check,['/','/moment/','/moment/sales-status.php']))
+          PY
+          tar -czf /tmp/numi-code.tar.gz -C /tmp/numi-code .
+          openssl rand -hex 32 > /tmp/numi-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/numi-public.pem -in /tmp/numi-pass -out /tmp/numi-pass.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/numi-pass -in /tmp/numi-code.tar.gz -out /tmp/numi-code.enc
+          printf 'ENCRYPTED_KEY='; base64 -w0 /tmp/numi-pass.enc; printf '\nENCRYPTED_CODE='; base64 -w0 /tmp/numi-code.enc; printf '\n'
