@@ -1,0 +1,50 @@
+name: Inspect future question integration contracts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/future25-contract-audit-20261210.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Read existing question routing without writes or model requests
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,json,urllib.request
+          base='private/numi-account-20261031/'
+          web='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              def lines(label,s,pattern):
+                  print('BEGIN '+label)
+                  for i,line in enumerate(s.splitlines()):
+                      if re.search(pattern,line):print(str(i+1)+': '+line[:500])
+                  print('END '+label)
+              js=read(web+'moment.js')
+              lines('PUBLIC_JS',js,r'self25Sales|toggleSelfOwner|toggleMoneySale|self-answer\.php|category===.self.|active===.self.|includes\(active\)|moneyForm|salesChecked')
+              status=read(web+'sales-status.php');lines('STATUS',status,r'naReply|momSelfEnabled|self25')
+              save=read(web+'paid-save.php');lines('SAVE',save,r'self-|momPaidParse|momPaidTitle|other')
+              paid=read(base+'moment-love-paid.php')
+              lines('PAID_ROUTES',paid,r'^function momSelf|^function momPaid(Parse|Resolve|Ready|ResourceEnabled|Title|Purchase)|momSelfQuestionId\(|momSelfEnabled\(|moment:self-|momSelfGenerate\(|moment-self25\.php')
+              for n in ('core.php','fulfillment.php','store.php','wallet-real-payment.php'):
+                  lines(n,read(base+n),r'moment:self-|momPaidResourceEnabled\(|momPaidResolve\(')
+              gen=read(base+'moment-self25.php');owner=read(web+'self-answer.php')
+              for n,s in [('paid_generator',gen),('owner_generator',owner)]:
+                  print(n, 'helper',bool(re.search(r'function (?:momSelf|self)OrderedIndicators\(',s)),'prompt',s.count("<<<'PROMPT'"),'cloud',s.count('niCloudCall('),'payload',s.count("$payload="))
+                  lines(n+'_structure',s,r'^function |^  \$m=naMatrix|^  \$indicators=|^  \$payload=|^  if\(isset\(\$indicators|niCloudCall\(|naTestOwner\(|preg_match\(.+self-')
+              cat=json.loads(read(web+'questions.json'))
+              print('FUTURE_IDS',','.join(q['id'] for q in cat['questions'] if q['category']=='future'))
+              print('FUTURE_FILES_EXIST',any(n.startswith('moment-future25') for n,_ in f.mlsd(base)))
+              print('DAY_BANK_EXISTS',any(n=='bank.json' for n,_ in f.mlsd('private/numi-personal-day-v20261130/')))
+          with urllib.request.urlopen('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/sales-status.php',timeout=20) as r:
+              print('SALES_STATUS',json.load(r))
+          print('READ_ONLY_AUDIT_OK no_writes no_model_calls no_customer_data')
+          PY
