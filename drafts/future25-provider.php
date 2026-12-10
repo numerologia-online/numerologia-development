@@ -12,13 +12,17 @@ function nf25ExistingPeriod(string $birth,string $date,string $kind): array {
     return ['number'=>$kind==='year'?$py:$pm,'text'=>$reading];
 }
 
+function nf25CloudProvider(array $messages): string {
+    return niCloudCall($messages,2800,'google/gemini-3-flash-preview','momLoveValidate');
+}
+
 function nf25Generate(array $spec,string $id,string $birth,string $asOf,
     callable $readDailyBank,string $approvedPrompt,string $supplement,
-    callable $provider): string {
+    ?callable $provider=null): string {
     $payload=nf25Payload($spec,$id,$birth,$asOf,naMatrix($birth),'nf25ExistingPeriod',$readDailyBank);
     $messages=nf25Messages($payload,$approvedPrompt,$supplement);
     // The existing private Cloud.ru caller is provided by the host, not duplicated.
-    $answer=$provider($messages);
+    $answer=($provider??'nf25CloudProvider')($messages);
     if(!is_string($answer)||mb_strlen(trim($answer),'UTF-8')<250||mb_strlen($answer,'UTF-8')>3500)
         throw new RuntimeException('FUTURE_ANSWER_INVALID');
     $answer=trim(str_replace(["\r\n","\r"],"\n",$answer));
