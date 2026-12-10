@@ -1,0 +1,73 @@
+name: Install future25 calculation modules
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/future25-install-calculation-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b3df61cf0aa3e9be725483bf347a0eab1b2f3c49
+          persist-credentials: false
+      - name: Validate modules before installation
+        run: |
+          set -euo pipefail
+          php -l drafts/future25-calculation.php
+          php -l drafts/future25-provider.php
+          python3 - <<'PY'
+          import json
+          s=json.load(open('drafts/future25-indicators.json'))
+          qs=s['questions']
+          assert {q['id'] for q in qs}=={'future-%03d'%i for i in range(1,26)} and len(qs)==25
+          for q in qs:
+              assert [a['priority'] for a in q['indicators']]==[1,2,3]
+              assert all(a['point'] in s['pointDefinitions'] for a in q['indicators'])
+              paths=[tuple(s['pointDefinitions'][a['point']]['path']) for a in q['indicators'] if s['pointDefinitions'][a['point']]['kind']=='matrix']
+              assert len(paths)==len(set(paths))
+          print('25 distinct question specifications validated')
+          PY
+      - name: Install only new private calculation modules with readback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,pathlib
+          base='private/numi-account-20261031/'
+          web='www/xn--c1adkkdfjbp1a4l.online/moment/'
+          files={n:pathlib.Path('drafts',n).read_bytes() for n in ('future25-calculation.php','future25-provider.php','future25-indicators.json','future25-answer-contract.md')}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              cat=json.loads(read(web+'questions.json'))
+              expected={q['id']:q['title'] for q in json.loads(files['future25-indicators.json'])['questions']}
+              actual={q['id']:q['title'] for q in cat['questions'] if q['category']=='future'}
+              assert expected==actual,'LIVE_CATALOG_DIFFERS'
+              existing={n for n,_ in f.mlsd(base)}
+              for name,data in files.items():
+                  if name in existing: assert read(base+name)==data,'EXISTING_FILE_DIFFERS '+name
+              added=[]
+              try:
+                  for name,data in files.items():
+                      if name not in existing:
+                          added.append(name)
+                          f.storbinary('STOR '+base+name,io.BytesIO(data))
+                      assert read(base+name)==data,'FTP_READBACK_MISMATCH '+name
+                      print('VERIFIED '+name)
+              except Exception:
+                  for name in reversed(added):
+                      try:f.delete(base+name)
+                      except ftplib.all_errors:pass
+                  raise
+          print('FUTURE25_MODULES_INSTALLED; no active routes or payment changes')
+          PY
