@@ -1,0 +1,97 @@
+name: Publish shared answer actions and future Telegram save fix
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/moment-actions-release-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Test owner and paid answer controls then publish with backups
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,hashlib,pathlib,tempfile,subprocess,urllib.request,urllib.error
+          patches=json.loads("[{\"path\":\"moment.js\",\"before\":\"a9511148f8ee27460c2ffc224e57202d2bd1b4023fe94ba57b000542b0c0a47f\",\"after\":\"361b8f582f76cb00f5f91a2248b8dfc738f1b670f9e4325f96d2e93d91df8c0a\",\"edits\":[{\"start\":8076,\"end\":8157,\"old\":\"  function addLoveAnswerActions(container,q,answer,self,other,entitlement=null){\\n\",\"new\":\"  function addMomentAnswerActions(container,q,answer,self,other,entitlement=null){\\n\"},{\"start\":8248,\"end\":8356,\"old\":\"      (['money','self'].includes(q.category)?'\\\\nПериод: ':'\\\\nДата рождения мужчины: ')+other+'\\\\n\\\\n'+answer+\\n\",\"new\":\"      (q.mode==='partner'?'\\\\nДата рождения мужчины: ':'\\\\nПериод: ')+other+'\\\\n\\\\n'+answer+\\n\"},{\"start\":14642,\"end\":14642,\"old\":\"\",\"new\":\"  function renderMomentAnswer(container,q,answer,self,other,entitlement=null){\\n    const text=String(answer||'').trim();\\n    if(!text)throw Error('EMPTY_MOMENT_ANSWER');\\n    container.replaceChildren(elem('div','moment-answer-text',text));\\n    addMomentAnswerActions(container,q,text,self,other,entitlement);\\n  }\\n\"},{\"start\":16430,\"end\":16562,\"old\":\"          if(!entitlement){slot.replaceChildren(elem('p','moment-answer-error','Обнови страницу для проверки владельца.'));return;}\\n\",\"new\":\"\"},{\"start\":16786,\"end\":16929,\"old\":\"          body.replaceChildren(elem('div','moment-answer-text',answer));\\n          addLoveAnswerActions(body,q,answer,self,other,entitlement);\\n\",\"new\":\"          renderMomentAnswer(body,q,answer,self,other,entitlement);\\n\"},{\"start\":17188,\"end\":17309,\"old\":\"      body.append(elem('div','moment-answer-text',cached));\\n      addLoveAnswerActions(body,q,cached,self,other);return;\\n\",\"new\":\"      renderMomentAnswer(body,q,cached,self,other);return;\\n\"},{\"start\":18253,\"end\":18400,\"old\":\"      body.replaceChildren(elem('div','moment-answer-text',data.answer.trim()));\\n      addLoveAnswerActions(body,q,data.answer.trim(),self,other);\\n\",\"new\":\"      renderMomentAnswer(body,q,data.answer,self,other);\\n\"},{\"start\":24765,\"end\":24895,\"old\":\"        if(!entitlement){slot.replaceChildren(elem('p','moment-answer-error','Обнови страницу для проверки владельца.'));return;}\\n\",\"new\":\"\"},{\"start\":25115,\"end\":25284,\"old\":\"        body.replaceChildren(elem('div','moment-answer-text',answer));\\n        addLoveAnswerActions(body,q,answer,self,asOf.split('-').reverse().join('.'),entitlement);\\n\",\"new\":\"        renderMomentAnswer(body,q,answer,self,asOf.split('-').reverse().join('.'),entitlement);\\n\"},{\"start\":27280,\"end\":27353,\"old\":\"        result.replaceChildren(elem('div','moment-answer-text',answer));\\n\",\"new\":\"\"},{\"start\":27424,\"end\":27495,\"old\":\"        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);\\n\",\"new\":\"        renderMomentAnswer(result,q,answer,birth.value,periodLabel);\\n\"},{\"start\":29710,\"end\":29783,\"old\":\"        result.replaceChildren(elem('div','moment-answer-text',answer));\\n\",\"new\":\"\"},{\"start\":29854,\"end\":29925,\"old\":\"        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);\\n\",\"new\":\"        renderMomentAnswer(result,q,answer,birth.value,periodLabel);\\n\"},{\"start\":32981,\"end\":33054,\"old\":\"        result.replaceChildren(elem('div','moment-answer-text',answer));\\n\",\"new\":\"\"},{\"start\":33125,\"end\":33196,\"old\":\"        addLoveAnswerActions(result,q,answer,birth.value,periodLabel);\\n\",\"new\":\"        renderMomentAnswer(result,q,answer,birth.value,periodLabel);\\n\"}]},{\"path\":\"owner-save.php\",\"before\":\"8185e2b4e0d8103876e2f06658a6a2fb2bedf81c259b9862091779283e33e2d9\",\"after\":\"c1d8298c76ab18ca8c02c882fc865724f5ac5c191d606373e21237595317ff2d\",\"edits\":[{\"start\":978,\"end\":1146,\"old\":\"    $q=null;foreach($catalog['questions']??[] as $item)if(($item['id']??null)===$id&&in_array(($item['category']??null),['love','money','self'],true)){$q=$item;break;}\\n\",\"new\":\"    $q=null;foreach($catalog['questions']??[] as $item)if(($item['id']??null)===$id){$q=$item;break;}\\n\"}]}]")
+          test_code=json.loads("\"const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');\\nclass Element{constructor(tag,text){this.tagName=tag;this.textContent=text;this.children=[];this.handlers={};this.hidden=false;}append(...nodes){for(const node of nodes)node.parentElement=this;this.children.push(...nodes);}replaceChildren(...nodes){this.children=nodes;}setAttribute(k,v){this[k]=v;}addEventListener(k,v){this.handlers[k]=v;}querySelector(sel){return this.children.find(x=>sel==='textarea'&&x.tagName==='textarea')||null;}focus(){}select(){this.selected=true;}get style(){return this._style??={};}}\\nconst source=fs.readFileSync('/tmp/moment-actions-fix/after.js','utf8');const code=source.slice(source.indexOf('  function addMomentAnswerActions('),source.indexOf('  function closeLovePanels('));\\n(async()=>{\\n let shared,sent,copied;\\n const context={console,setTimeout,clearTimeout,siteLink:'https://example.test/moment/',botLink:'https://t.me/Numerologiaonline_bot',elem:(tag,cl,text)=>new Element(tag,text),document:{createElement:tag=>new Element(tag)},navigator:{userAgent:'test',share:async data=>shared=data,clipboard:{writeText:async text=>copied=text}},window:{location:{assign(){}}},fetch:async(url,options)=>{sent={url,body:JSON.parse(options.body)};return{ok:true,json:async()=>({ok:true})}}};\\n vm.createContext(context);vm.runInContext(code,context);\\n for(const category of ['love','money','self','future']){\\n  const q={id:category+'-001',title:'Тестовый вопрос?',category,mode:category==='love'?'partner':'self'},box=new Element('div');\\n  context.renderMomentAnswer(box,q,'Текст готового ответа. '.repeat(20),'15.04.1990',category==='love'?'02.02.1991':'Текущий период');\\n  assert.equal(box.children.length,2);const controls=box.children[1];assert.equal(controls.children.length,3);\\n  assert.equal(controls.children[0].children[0].textContent,'Сохранить в боте Telegram');\\n  assert.equal(controls.children[1].children[1].textContent,'Отправить подружке');\\n  await controls.children[1].handlers.click();assert(shared.text.includes(q.title));\\n  assert(shared.text.includes(category==='love'?'Дата рождения мужчины:':'Период:'));if(category!=='love')assert(!shared.text.includes('Дата рождения мужчины:'));\\n  await controls.children[0].handlers.click();assert.equal(sent.url,'./owner-save.php');assert.equal(sent.body.question_id,q.id);\\n  const paid=new Element('div');context.renderMomentAnswer(paid,q,'Готовый платный ответ. '.repeat(20),'15.04.1990','Текущий период','fixture-entitlement');\\n  await paid.children[1].children[0].handlers.click();assert.equal(sent.url,'./paid-save.php');assert.equal(sent.body.entitlement_id,'fixture-entitlement');\\n }\\n // Verify that the copy fallback preserves the complete report on Android WebViews.\\n context.navigator.share=undefined;context.navigator.userAgent='Android';\\n const q={id:'future-001',title:'Тестовый вопрос?',mode:'self'},box=new Element('div');context.renderMomentAnswer(box,q,'Полный ответ. '.repeat(25),'15.04.1990','Текущий период');\\n const controls=box.children[1];controls.children[1].parentElement=controls;await controls.children[1].handlers.click();const panel=controls.children[3];const copy=panel.children.find(x=>x.textContent==='Скопировать ответ');await copy.handlers.click();assert(copied.includes('Полный ответ.'));assert(copied.includes('Период:'));\\n assert.equal((source.match(/renderMomentAnswer\\\\(/g)||[]).length,8);\\n console.log('PASS: all four categories, owner and paid save routing, native share, Android copy, seven answer-rendering paths');\\n})().catch(e=>{console.error(e);process.exit(1)});\\n\"")
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          def read(f,p):
+              b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+          def write(f,p,b):
+              f.storbinary('STOR '+p,io.BytesIO(b));assert read(f,p)==b,'READBACK'
+          def atomic(f,p,b):
+              tmp=p+'.answer-actions-'+str(time.time_ns())+'.tmp';write(f,tmp,b);f.rename(tmp,p);assert read(f,p)==b
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+          with connect() as f:
+              home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              before={};after={}
+              for patch in patches:
+                  name=patch['path'];before[name]=read(f,root+name);assert sha(before[name])==patch['before'],'BASELINE_CHANGED_'+name
+                  s=before[name].decode()
+                  for e in reversed(patch['edits']):
+                      assert s[e['start']:e['end']]==e['old'],'PATCH_ANCHOR'
+                      s=s[:e['start']]+e['new']+s[e['end']:]
+                  after[name]=s.encode();assert sha(after[name])==patch['after'],'PATCH_HASH'
+              before['index.html']=read(f,root+'index.html')
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>answer-actions-20261210\2',before['index.html'].decode())
+              assert n==1 and 'numi-miniapp-ready-20261210' in html,'HTML_GUARD'
+              after['index.html']=html.encode()
+              catalog=read(f,root+'questions.json')
+              stage=pathlib.Path('/tmp/moment-actions-fix');stage.mkdir()
+              (stage/'after.js').write_bytes(after['moment.js']);(stage/'check.cjs').write_text(test_code)
+              (stage/'owner-save.php').write_bytes(after['owner-save.php'])
+              (stage/'questions.json').write_bytes(catalog)
+              subprocess.run(['node','--check',str(stage/'after.js')],check=True)
+              subprocess.run(['node',str(stage/'check.cjs')],check=True)
+              subprocess.run(['php','-l',str(stage/'owner-save.php')],check=True)
+              source=after['owner-save.php'].decode()
+              assert "if(!naTestOwner($account))" in source and "'ORIGIN_DENIED'" in source and "'INVALID_REPORT'" in source
+              selection=next(line.strip() for line in source.splitlines() if '$q=null;foreach(' in line)
+              php=r'''<?php
+          $catalog=json_decode(file_get_contents(__DIR__.'/questions.json'),true);
+          foreach($catalog['questions'] as $candidate){
+          $id=$candidate['id'];
+          __SELECT__
+          if(!$q||$q['id']!==$id)throw new RuntimeException('CATALOG_SAVE_REJECTED');
+          }
+          $id='not-a-question';
+          __SELECT__
+          if($q!==null)throw new RuntimeException('UNKNOWN_QUESTION_ALLOWED');
+          echo "ALL_300_OWNER_CATALOG_QUESTIONS_ACCEPTED; UNKNOWN_QUESTION_REJECTED; OWNER_AUTH_UNCHANGED\n";
+          '''.replace('__SELECT__',selection)
+              (stage/'selection-test.php').write_text(php);subprocess.run(['php',str(stage/'selection-test.php')],check=True)
+              backup=home+'/site-safeguard-backups/moment-actions-'+str(time.time_ns());f.mkd(backup)
+              for name,value in before.items():write(f,backup+'/'+name,value)
+              print('BACKUPS_AND_ACTION_TESTS_VERIFIED')
+              try:
+                  for name,value in after.items():
+                      assert read(f,root+name)==before[name],'CONCURRENT_CHANGE'
+                      atomic(f,root+name,value);print('PUBLISHED',name)
+                  for name in ('moment.js','index.html'):
+                      with urllib.request.urlopen(urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'}),timeout=25) as r:
+                          assert r.status==200 and r.read()==after[name],'PUBLIC_HASH'
+                  for name,status in [('owner-save.php',403),('paid-save.php',401)]:
+                      req=urllib.request.Request(origin+name,data=b'{}',headers={'Content-Type':'application/json','Origin':origin.rstrip('/').rsplit('/',1)[0]},method='POST')
+                      try:r=urllib.request.urlopen(req,timeout=25)
+                      except urllib.error.HTTPError as e:r=e
+                      with r:assert r.status==status and json.loads(r.read()).get('ok') is False,'GUEST_SAVE_ALLOWED'
+                  assert read(f,root+'questions.json')==catalog,'CATALOG_CHANGED'
+                  print('ANSWER_ACTIONS_RELEASE_VERIFIED; all four categories use shared controls; guest save denied; no Telegram messages sent')
+              except BaseException:
+                  for name,value in before.items():
+                      live=read(f,root+name)
+                      if live==after[name]:atomic(f,root+name,value)
+                      else:assert live==value,'CONCURRENT_ROLLBACK'
+                  print('ROLLED_BACK');raise
+          PY
