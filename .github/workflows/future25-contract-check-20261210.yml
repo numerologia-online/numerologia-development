@@ -1,0 +1,77 @@
+name: Verify installed future calculation contracts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/future25-contract-check-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify live source structure and public integration anchors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,tempfile,pathlib,subprocess
+          base='private/numi-account-20261031/'
+          web='www/xn--c1adkkdfjbp1a4l.online/'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              files={n:read(base+n) for n in ('future25-calculation.php','future25-provider.php','future25-indicators.json','future25-answer-contract.md')}
+              day=json.loads(read('private/numi-personal-day-v20261130/bank.json'))
+              def shape(x,depth=0):
+                  if depth>4:return type(x).__name__
+                  if isinstance(x,dict):
+                      return {'type':'object','size':len(x),'sample':{str(k):shape(v,depth+1) for k,v in list(x.items())[:2] if re.fullmatch(r'[A-Za-z0-9_-]+',str(k))}}
+                  if isinstance(x,list):return {'type':'array','size':len(x),'first':shape(x[0],depth+1) if x else None}
+                  return type(x).__name__
+              print('DAY_BANK_SCHEMA',json.dumps(shape(day),ensure_ascii=False))
+              js=read(web+'moment/moment.js').decode()
+              # Public JS only, no private source or customer information.
+              a=js.index('async function toggleMoneySale(');b=js.index('function toggleSelfOwner(',a)
+              print('PUBLIC_PURCHASE_HANDLER',js[a:b])
+              a=js.index("if((ownerMode||self25Sales)&&q.category==='self')")
+              print('PUBLIC_CARD_BRANCH',js[a:a+1000])
+              a=js.index('let moneyForm=null;')
+              print('PUBLIC_FORM_GATE',js[a:a+650])
+              html=read(web+'moment/index.html').decode()
+              print('HTML_JS_VERSION',re.findall(r'src="[^"]*moment\.js[^"]*"',html))
+              paid=read(base+'moment-love-paid.php').decode()
+              print('PAID_SELF_ANCHORS', {name:paid.count(name) for name in ['function momSelfQuestionId','function momSelfQuestions','function momSelfEnabled','function momPaidResourceEnabled','function momPaidTitle','function momPaidParse','function momPaidResolve','function momPaidReady','elseif(momSelfQuestionId','if(momSelfQuestionId($input']})
+              # Validate the pure generator using a deterministic complete synthetic matrix and synthetic provider.
+              with tempfile.TemporaryDirectory() as d:
+                  root=pathlib.Path(d)
+                  for n,data in files.items():(root/n).write_bytes(data)
+                  test=root/'test.php'
+                  test.write_text("""<?php
+          require __DIR__.'/future25-calculation.php';
+          $spec=json_decode(file_get_contents(__DIR__.'/future25-indicators.json'),true,512,JSON_THROW_ON_ERROR);
+          $matrix=[];
+          foreach($spec['pointDefinitions'] as $def){
+            if($def['kind']!=='matrix')continue;
+            $node=&$matrix;
+            foreach($def['path'] as $key){if(!isset($node[$key]))$node[$key]=[];$node=&$node[$key];}
+            $node=12;unset($node);
+          }
+          foreach(['2026-12-10','2026-12-31','2028-02-29','2026-12-13'] as $date){
+            foreach($spec['questions'] as $q){
+              $payload=nf25Payload($spec,$q['id'],'1986-09-09',$date,$matrix,fn()=>['number'=>4,'text'=>'fixture'],fn()=>['text'=>'fixture','todayNeed'=>[],'todayAvoid'=>[]]);
+              if(count($payload['показатели'])!==3||$payload['вопрос']!==$q['title'])throw new Exception('PAYLOAD');
+              $messages=nf25Messages($payload,'fixture prompt','fixture addition');
+              if(count($messages)!==2)throw new Exception('MESSAGES');
+            }
+          }
+          echo "100_FIXTURE_PAYLOADS_OK\\n";
+          """)
+                  subprocess.run(['php',str(test)],check=True)
+          print('FUTURE25_CONTRACT_CHECK_OK; no writes, no external model or payment calls')
+          PY
