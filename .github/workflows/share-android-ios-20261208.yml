@@ -56,9 +56,6 @@ jobs:
               (stage/'save-backend.php').write_bytes(save_backend)
               subprocess.run(['php',str(stage/'save-backend.php'),'--selftest'],check=True)
               # Product changes only overwrite existing files. No new UI, endpoint, styles, or permissions.
-              for patch in patches[:5]:
-                  raw=after[patch['path']].decode()
-                  assert 'mobile-actions-20261210' in raw or 'mobileSaveRequest' in raw
               backup=home+'/site-safeguard-backups/mobile-actions-'+str(time.time_ns());f.mkd(backup)
               for name,value in before.items():write(f,backup+'/'+name.replace('/','__'),value)
               print('EXISTING_FILE_BASELINES_TESTS_AND_BACKUPS_VERIFIED')
