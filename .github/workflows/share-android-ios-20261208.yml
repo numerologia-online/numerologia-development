@@ -11,169 +11,72 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
-      - name: Back up and patch live share handlers only
+      - name: Test existing mobile actions and publish without new product UI
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,json,re,time,subprocess,tempfile,pathlib,urllib.request,hashlib
-          root='www/xn--c1adkkdfjbp1a4l.online/'
+          import ftplib,ssl,io,os,json,re,time,hashlib,pathlib,tempfile,subprocess,urllib.request,urllib.error,base64,zlib
+          bundle=json.loads("{\"patch.json\":\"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\",\"check.cjs\":\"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\",\"share-helper.js\":\"eNrNVstqHEcU3fsrrr1wd8O4JbK0GBshFPAisbHlhGCEqOmumamou2pSVa3RIA9I8ipIeOOFIeRBNtlkYysZo1iRDP6C6l/IF+QTcqv6Na3oQXZhYGa66r7vuec2URMeQT/jkWaCgxoSSZe5GlP5JdPDT0mS9Ei06fcyrQXvgGY6oR2QdCSk7oBimj6VSQco34IuDBLRI8nakKkAdm4ARIIrDTvAyRYbEC1kB2IRZSnlqDtmPBZjmKIeai/V4iOMgGs8LXyGxfNqQq1aI9anNLahoWAhEX6TUTl5QhMaoSffeyZFQru3lCY6U7fWvaDR1TRJUC+lSpEBhe49Fy0A64Nf2cUMah+hptt6RXBdBFbqLTX3QxbHlONVnyQKL6Zobtr4Uy6oL5hivaSsLsr6QeNZy0n5r9LBb00Yd5Jlgv+qRCOtiRxQG1utdr4cYSqs2h3i3N+xGXkBPH/eaLQtFjFbTHTLVoXo4Ul16gdtcUm4rWTd3zCSlGj62B43sk4qLEx/LmJa1lT5RfzBUuM2lDQVW3Q5SZwN5bcuSRwXpp3F2r5toJ6MqOg3gdBtGq2INCU8hm63C14Fdg9u375QzPciMZp4QVC3BBxkfM/8mO+bIzPL9yHfM+/NmflgjvNd/D0yb8xpCE7gvTv5A8xp/sK8w+8D+/Anqu2h1sycmt/xeJbvgjkGc4Sn+6h9lB8CXv5mzvDMmj/Dz9v8W6dwbGahV6eJhaQ6k7x6nrrfKURER0PwNzDw4qiM+jWaf4cBHAN6mmF86BHMWZWLedOxYRyYtzYolPr4q/munVu+nx9+PLki3mtzLcN3U2HbVE73xgbPUraC9a7mAltU0EtV/jKJOqL8Rf5yLvq/dn+pKpPgCGiWVlCeH6o5ZNRsFEYJG/UEkfH9cCyRytZwKOBmCyOWBi4YX4vGsgdl9Zu5HU1wDi5w0vjwywSr/pExYRoeSZEyRUNJIuo/s3Y6nI6rY9/f6Ej6NQYSdO/tuCy75VwqqtfwWWTa9/GykPJXpbRzv/Lw0Vcbaw8+W334dA0h3flkcXExWJoG67X3/xG0WxC+rO5FvfuM43LCBlfsFCWUyKoOrj61bDMt05qTcc6lYEgJsLBc/F1gyPNK+03rMkXl8sCSPvKkVwTZwliDsAvx5bbpOdJpSGVhAR7wLbFJAUlWD/FHsoHNCtl81IEe7QvUJnwCnOqxkJuYB5I6xi4kpCLOEgqJIHHY5u3C5/ko/J1qd1vmv1uOGExb1HmzLIotfoFJp3s51NMRlsN6uwjBNVnVx1SJZIv6zmgQYsrcAVbLjAadWnwe9KXKtYgvDLvt20C8tLjeyrEKOmhxqFvYFfionZxgrrHu4H7ISVp2c7mHxXMD5pZIU7c5pP0HhCISHlMEm0OBsl4KdrQgBbrNlGZ80LzxJLit7wIXeKUlwdcRnllI2EWO7zzK4uFSdi0bv9TItN9tvL9/enUA5ufzDGAXwBzpeg79BXF8b8e4ouQPqIADj+o4/6dmVpwibSBTnOD/vfwQqeSHeiHhqrnO19V75yR/iXvr7KqtM73xDy8zZYw=\"}")
+          def unpack(name):return zlib.decompress(base64.b64decode(bundle[name]))
+          patches=json.loads(unpack('patch.json'))
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          def read(f,p):
+              b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+          def write(f,p,b):
+              f.storbinary('STOR '+p,io.BytesIO(b));assert read(f,p)==b,'READBACK'
+          def atomic(f,p,b):
+              tmp=p+'.mobile-actions-'+str(time.time_ns())+'.tmp';write(f,tmp,b);f.rename(tmp,p);assert read(f,p)==b
+          def sha(b):return hashlib.sha256(b).hexdigest()
           origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
-          version='share-compat-20261208'
-          helper=r'''async function shareAnswerWithFallback(button, title, report, siteUrl, env = globalThis) {
-                  const { navigator, document, window } = env;
-                  const parent = button.parentElement;
-                  const previous = parent.querySelector("[data-numi-share-fallback]");
-                  if (previous) previous.remove();
-                  const data = { title, text: report };
-                  const android = /Android/i.test(navigator.userAgent || "");
-                  try {
-                    if (typeof navigator.share === "function" &&
-                        (typeof navigator.canShare !== "function" || navigator.canShare(data))) {
-                      await navigator.share(data);
-                      return;
-                    }
-                  } catch (error) {
-                    // Android WebViews may return AbortError even when no chooser appeared.
-                    // Never open a messenger automatically, including after cancellation.
-                    if (error?.name === "AbortError" && !android) return;
-                  }
-                  const panel = document.createElement("div");
-                  panel.setAttribute("data-numi-share-fallback", "");
-                  panel.style.cssText = "grid-column:1/-1;width:100%;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;padding:10px";
-                  const status = document.createElement("p");
-                  status.setAttribute("role", "status");
-                  status.textContent = "Выбери, как отправить ответ, или скопируй его для любого приложения.";
-                  panel.append(status);
-                  function addAction(label, action) {
-                    const item = document.createElement("button");
-                    item.type = "button";
-                    item.textContent = label;
-                    item.style.cssText = "cursor:pointer;padding:9px 12px;border:1px solid currentColor;border-radius:10px;background:transparent;color:inherit;font:inherit";
-                    item.addEventListener("click", action);
-                    panel.append(item);
-                  }
-                  function manualCopy() {
-                    let area = panel.querySelector("textarea");
-                    if (!area) {
-                      area = document.createElement("textarea");
-                      area.readOnly = true;
-                      area.value = report;
-                      area.rows = 5;
-                      area.setAttribute("aria-label", "Полный текст ответа для копирования");
-                      area.style.cssText = "width:100%;box-sizing:border-box;font:inherit";
-                      panel.append(area);
-                    }
-                    status.textContent = "Выдели и скопируй текст, затем вставь в любое приложение.";
-                    area.focus();
-                    area.select();
-                  }
-                  addAction("Скопировать ответ", async () => {
-                    try {
-                      if (typeof navigator.clipboard?.writeText !== "function") throw new Error("Clipboard unavailable");
-                      await navigator.clipboard.writeText(report);
-                      status.textContent = "Ответ скопирован. Его можно вставить в любое приложение.";
-                    } catch (_) { manualCopy(); }
-                  });
-                  function openSelected(url, telegram) {
-                    const app = window.Telegram?.WebApp;
-                    const inMiniApp = Boolean(app?.initData || (app?.platform && app.platform !== "unknown"));
-                    try {
-                      if (inMiniApp && telegram && typeof app.openTelegramLink === "function") {
-                        app.openTelegramLink(url);
-                      } else if (inMiniApp && typeof app.openLink === "function") {
-                        app.openLink(url);
-                      } else {
-                        window.location.assign(url);
-                      }
-                    } catch (_) {
-                      try { window.location.assign(url); } catch (_) { manualCopy(); }
-                    }
-                  }
-                  addAction("Отправить в Telegram", () => openSelected(
-                    "https://t.me/share/url?url=" + encodeURIComponent(siteUrl) + "&text=" + encodeURIComponent(report), true));
-                  addAction("Отправить в WhatsApp", () => openSelected(
-                    "https://wa.me/?text=" + encodeURIComponent(report), false));
-                  addAction("Закрыть", () => panel.remove());
-                  parent.append(panel);
-                }'''
-          targets=['redflag-feature.js','personal-day-feature.js','moment/moment.js']
-          dependencies={'app.js':['redflag-feature.js','personal-day-feature.js'],'index.html':['app.js'],'moment/index.html':['moment.js']}
-          # Replace only click handlers with the previously reviewed native share and Telegram fallback.
-          pattern=re.compile(r'''(?m)^([ \t]*)([A-Za-z_$][\w$]*)\.addEventListener\((["'])click\3,\s*async\s*\(\s*\)\s*=>\s*\{[\s\S]*?^\1\}\);''')
-          payload=re.compile(r'''navigator\.share\(\s*\{\s*title\s*:\s*([^,\n]+),\s*text\s*:\s*([A-Za-z_$][\w$]*)\s*\}\s*\)''')
-          site=re.compile(r'''https://t\.me/share/url\?url=["']\s*\+\s*encodeURIComponent\(\s*([A-Za-z_$][\w$]*)\s*\)''')
-          def patch_handlers(src,name):
-              count=0
-              def replace(m):
-                  nonlocal count
-                  old=m.group(0)
-                  if 'navigator.share' not in old or 't.me/share/url' not in old:return old
-                  p=payload.search(old);u=site.search(old)
-                  if not p or not u:raise RuntimeError('UNRECOGNIZED_SHARE_HANDLER '+name)
-                  indent,button=m.group(1,2)
-                  title,report=p.groups()
-                  if 'AbortError' not in old or 'encodeURIComponent('+report+')' not in old.replace(' ',''):
-                      raise RuntimeError('UNRECOGNIZED_SHARE_PAYLOAD '+name)
-                  count+=1
-                  return indent+button+'.addEventListener("click", async () => {\n'+indent+'  await ('+helper+')('+button+', '+title.strip()+', '+report+', '+u.group(1)+');\n'+indent+'});'
-              new=pattern.sub(replace,src)
-              if count<1 or new==src:raise RuntimeError('NO_SHARE_HANDLER '+name)
-              if len(re.findall(r'navigator\.share\s*\(',src))!=count:raise RuntimeError('ADDITIONAL_SHARE_HANDLER '+name)
-              if new.count('data-numi-share-fallback')!=2*count:raise RuntimeError('FALLBACK_MARKER '+name)
-              print('SHARE_HANDLERS',name,count,flush=True)
-              return new
-          def bump(src,dep,name):
-              pat=r'(?<![\w-])'+re.escape(dep)+r'(?:\?v=[^"\'\s<>]+)?(?=["\'])'
-              new,n=re.subn(pat,dep+'?v='+version,src)
-              if n!=1:raise RuntimeError('CACHE_CHAIN '+name+' '+dep+' '+str(n))
-              return new
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
-              f.connect('server172.hosting.reg.ru',21)
-              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              def read(path):
-                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
-              def put(path,data):
-                  f.storbinary('STOR '+path,io.BytesIO(data))
-                  if read(path)!=data:raise RuntimeError('FTP_READBACK '+path)
-              before={n:read(root+n) for n in targets+list(dependencies)}
-              after={}
-              for n in targets:
-                  after[n]=patch_handlers(before[n].decode('utf-8'),n).encode('utf-8')
-              for n,deps in dependencies.items():
-                  s=before[n].decode('utf-8')
-                  for dep in deps:s=bump(s,dep,n)
-                  after[n]=s.encode('utf-8')
-              with tempfile.TemporaryDirectory() as d:
-                  for i,(n,body) in enumerate(after.items()):
-                      if n.endswith('.js'):
-                          p=pathlib.Path(d)/(str(i)+'.mjs');p.write_bytes(body)
-                          subprocess.run(['node','--check',str(p)],check=True)
-              print('SYNTAX_OK',flush=True)
-              backup='site-safeguard-backups/share-compat-'+str(time.time_ns())
-              f.mkd(backup)
-              for i,(n,body) in enumerate(before.items()):
-                  put(backup+'/'+str(i)+'-before.bak',body)
-              put(backup+'/manifest.json',json.dumps([{'file':n,'sha256':hashlib.sha256(body).hexdigest()} for n,body in before.items()]).encode())
-              print('BACKUP_OK',backup,flush=True)
-              changed=[]
+          with connect() as f:
+              home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              before={};after={}
+              for patch in patches:
+                  name=patch['path'];before[name]=read(f,root+name);assert sha(before[name])==patch['before'],'BASELINE_CHANGED_'+name
+                  s=before[name].decode()
+                  for e in reversed(patch['edits']):
+                      assert s[e['start']:e['end']]==e['old'],'PATCH_ANCHOR'
+                      s=s[:e['start']]+e['new']+s[e['end']:]
+                  after[name]=s.encode();assert sha(after[name])==patch['after'],'PATCH_HASH'
+              preserved={name:sha(read(f,root+name)) for name in ('moment/questions.json','moment/moment.css','styles.css')}
+              save_backend=read(f,root+'api/numi-save-answer.php')
+              stage=pathlib.Path('/tmp/mobile-actions-fix');stage.mkdir()
+              for patch in patches:
+                  (stage/patch['local']).write_bytes(after[patch['path']])
+                  if patch['path'].endswith('.js'):
+                      subprocess.run(['node','--input-type=module','--check'],input=after[patch['path']],check=True)
+              (stage/'share-helper.js').write_bytes(unpack('share-helper.js'));(stage/'check.cjs').write_bytes(unpack('check.cjs'))
+              subprocess.run(['node',str(stage/'check.cjs')],check=True)
+              (stage/'save-backend.php').write_bytes(save_backend)
+              subprocess.run(['php',str(stage/'save-backend.php'),'--selftest'],check=True)
+              # Product changes only overwrite existing files. No new UI, endpoint, styles, or permissions.
+              for patch in patches[:5]:
+                  raw=after[patch['path']].decode()
+                  assert 'mobile-actions-20261210' in raw or 'mobileSaveRequest' in raw
+              backup=home+'/site-safeguard-backups/mobile-actions-'+str(time.time_ns());f.mkd(backup)
+              for name,value in before.items():write(f,backup+'/'+name.replace('/','__'),value)
+              print('EXISTING_FILE_BASELINES_TESTS_AND_BACKUPS_VERIFIED')
               try:
-                  for n,body in after.items():
-                      if read(root+n)!=before[n]:raise RuntimeError('CONCURRENT_CHANGE '+n)
-                      changed.append(n);put(root+n,body)
-                  for n in after:
-                      url=origin+n+'?v='+version
-                      req=urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
-                      with urllib.request.urlopen(req,timeout=30) as resp:body=resp.read()
-                      marker=b'data-numi-share-fallback' if n in targets else version.encode()
-                      if marker not in body:raise RuntimeError('HTTP_VERIFICATION '+n)
-                      print('HTTP_OK',n,flush=True)
-                  print('SHARE_RELEASE_OK all_three=true native_first=true explicit_fallback=true backup=true http_verified=true',flush=True)
+                  for name,value in after.items():
+                      assert read(f,root+name)==before[name],'CONCURRENT_CHANGE'
+                      atomic(f,root+name,value);print('PUBLISHED',name)
+                  for name,value in after.items():
+                      req=urllib.request.Request(origin+name+'?mobile_verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(req,timeout=25) as r:
+                          assert r.status==200 and sha(r.read())==sha(value),'PUBLIC_HASH_'+name
+                  for name,digest in preserved.items():assert sha(read(f,root+name))==digest,'PRESERVED_FILE_CHANGED_'+name
+                  assert read(f,root+'api/numi-save-answer.php')==save_backend,'SAVE_AUTH_CHANGED'
+                  print('MOBILE_ACTIONS_RELEASE_VERIFIED; all four question sections; existing buttons only; authentication/catalog/styles unchanged; no Telegram messages sent')
               except BaseException:
-                  for n in reversed(changed):put(root+n,before[n])
-                  print('RELEASE_ROLLED_BACK',flush=True)
-                  raise
+                  for name,value in before.items():
+                      live=read(f,root+name)
+                      if live==after[name]:atomic(f,root+name,value)
+                      else:assert live==value,'CONCURRENT_ROLLBACK'
+                  print('ROLLED_BACK');raise
           PY
