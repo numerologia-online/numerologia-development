@@ -1,0 +1,78 @@
+name: Publish bounded catalogue loading and Telegram ready fix
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/site-stability-release-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Validate, back up, atomically publish and verify exact live files
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,hashlib,time,pathlib,subprocess,tempfile,urllib.request,re
+          patches=json.loads("[{\"path\":\"moment/moment.js\",\"before\":\"78aaffeefa3b953976c312219752dc68e556c97916c3a61e2e707c8a78878c8c\",\"after\":\"eba3b371876fbc2a97c58e49fa33f8987724c42b729928e1b1decc6de1dd59d0\",\"edits\":[{\"start\":4869,\"end\":4997,\"old\":\"    state.textContent=openCount?'Доступно '+openCount+(openCount===1?' вопрос':' вопросов'):pending?'Проверяем':'В разработке';\\n\",\"new\":\"    state.textContent=openCount?'Доступно '+openCount+(openCount===1?' вопрос':' вопросов'):pending?'Проверяем':salesCheckFailed&&['love','money','self','future'].includes(group.dataset.category)?'Повторить проверку':'В разработке';\\n\"},{\"start\":39473,\"end\":39473,\"old\":\"\",\"new\":\"  // Bound catalogue reads, including JSON decoding; never cancel or retry purchases.\\n  async function catalogJson(url,options={},timeout=12000){\\n    const controller=typeof AbortController==='function'?new AbortController():null;\\n    let timer;\\n    try{\\n      const request=(async()=>{\\n        const response=await fetch(url,{...options,...(controller?{signal:controller.signal}:{})});\\n        if(!response.ok)throw Error('CATALOG_HTTP_'+response.status);\\n        return await response.json();\\n      })();\\n      const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{\\n        reject(Error('CATALOG_TIMEOUT'));\\n        if(controller)controller.abort();\\n      },timeout);});\\n      return await Promise.race([request,deadline]);\\n    }finally{clearTimeout(timer);}\\n  }\\n  function catalogNotice(message){\\n    if(!catalogStatus)return;\\n    const text=catalogStatus.querySelector('p');\\n    if(text)text.textContent=message;\\n    catalogStatus.hidden=false;\\n  }\\n  let salesCheckFailed=false;\\n\"},{\"start\":39514,\"end\":40128,\"old\":\"      const response=await fetch('./sales-status.php',{cache:'no-store',credentials:'same-origin'});\\n      const status=await response.json();\\n      loveSales=response.ok&&status?.ok===true&&status?.love===true;\\n      moneySales=response.ok&&status?.ok===true&&status?.money===true;\\n      money25Sales=response.ok&&status?.ok===true&&status?.money25===true;\\n      self25Sales=response.ok&&status?.ok===true&&status?.self25===true;\\n      future25Sales=response.ok&&status?.ok===true&&status?.future25===true;\\n    }catch(_){loveSales=false;moneySales=false;money25Sales=false;self25Sales=false;future25Sales=false;}\\n\",\"new\":\"      const status=await catalogJson('./sales-status.php',{cache:'no-store',credentials:'same-origin'});\\n      loveSales=status?.ok===true&&status?.love===true;\\n      moneySales=status?.ok===true&&status?.money===true;\\n      money25Sales=status?.ok===true&&status?.money25===true;\\n      self25Sales=status?.ok===true&&status?.self25===true;\\n      future25Sales=status?.ok===true&&status?.future25===true;\\n      if(status?.ok!==true)throw Error('CATALOG_STATUS');\\n      salesCheckFailed=false;\\n      if(catalogStatus)catalogStatus.hidden=true;\\n    }catch(_){\\n      salesCheckFailed=true;\\n      catalogNotice('Не удалось проверить доступ к ответам. Нажми «Повторить загрузку».');\\n    }\\n\"},{\"start\":40770,\"end\":40977,\"old\":\"      const response=await fetch(\\\"./owner-ai.php\\\",{credentials:\\\"same-origin\\\",cache:\\\"no-store\\\",headers:{\\\"Accept\\\":\\\"application/json\\\"}});\\n      if(!response.ok)return;\\n      const result=await response.json();\\n\",\"new\":\"      const result=await catalogJson(\\\"./owner-ai.php\\\",{credentials:\\\"same-origin\\\",cache:\\\"no-store\\\",headers:{\\\"Accept\\\":\\\"application/json\\\"}});\\n\"},{\"start\":42001,\"end\":42202,\"old\":\"      const response=await fetch(\\\"./questions.json?v=money-life-v3\\\",{cache:\\\"no-store\\\"});\\n      if(!response.ok)throw Error(\\\"catalog response \\\"+response.status);\\n      const data=await response.json();\\n\",\"new\":\"      const data=await catalogJson(\\\"./questions.json?v=money-life-v3\\\",{cache:\\\"no-store\\\"});\\n\"},{\"start\":43673,\"end\":43724,\"old\":\"      if(catalogStatus)catalogStatus.hidden=false;\\n\",\"new\":\"      catalogNotice('Не удалось обновить каталог. Темы и названия всех 300 вопросов доступны ниже.');\\n\"},{\"start\":43784,\"end\":43888,\"old\":\"  if(catalogRetry)catalogRetry.addEventListener(\\\"click\\\",()=>{catalogStatus.hidden=true;void start();});\\n\",\"new\":\"  if(catalogRetry)catalogRetry.addEventListener(\\\"click\\\",async()=>{\\n    if(catalogRetry.disabled)return;\\n    catalogRetry.disabled=true;\\n    try{\\n      if(catalog){if(catalogStatus)catalogStatus.hidden=true;await verifySales();void verifyOwner();}\\n      else await start();\\n    }finally{catalogRetry.disabled=false;}\\n  });\\n\"}]},{\"path\":\"app.js\",\"before\":\"8461a15ffed95d288062ced9a21ae99fda4926e380d55971fc680788f4c801c1\",\"after\":\"4406354cda30a624ca3a31528f00d60da97118eec3877f360485cd93b4f5a807\",\"edits\":[{\"start\":4331,\"end\":4432,\"old\":\"      .catch(() => alert(\\\"Не удалось открыть расчёт дня. Обновите страницу и попробуйте ещё раз.\\\"));\\n\",\"new\":\"      .catch(() => {\\n        if (home) home.hidden = false;\\n        alert(\\\"Не удалось открыть расчёт дня. Обновите страницу и попробуйте ещё раз.\\\");\\n      });\\n\"}]},{\"path\":\"moment/index.html\",\"before\":\"c645c34986357b3b2a3af45604237342c02b21a7c541b8da5129a31dd33b7c5b\",\"after\":\"87dd90fbe97f13b61211e1e58e4f08501d63f2d5b2ab53fe879d4e65b8f8c288\",\"edits\":[{\"start\":533,\"end\":597,\"old\":\"  <script defer src=\\\"./moment.js?v=future25-sales-v1\\\"></script>\\n\",\"new\":\"  <script defer src=\\\"./moment.js?v=site-stability-20261210\\\"></script>\\n\"},{\"start\":26457,\"end\":26457,\"old\":\"\",\"new\":\"<script id=\\\"numi-miniapp-ready-20261210\\\">\\n(function(){\\n  try{\\n    var app=window.Telegram&&window.Telegram.WebApp;\\n    if(app&&typeof app.ready==='function')app.ready();\\n    else if(window.TelegramWebviewProxy&&typeof window.TelegramWebviewProxy.postEvent==='function')\\n      window.TelegramWebviewProxy.postEvent('web_app_ready',JSON.stringify(''));\\n  }catch(e){}\\n})();\\n</script>\\n\"}]},{\"path\":\"index.html\",\"before\":\"3fd84ffc027b0a9cb02708e9caa52036e388c75cefab238e2cf8f827dffd002a\",\"after\":\"cdd161524eae18bf930c5f88c2bcb708551665e3aa6c392c28efd8d08f82045d\",\"edits\":[{\"start\":72655,\"end\":72732,\"old\":\"  <script type=\\\"module\\\" src=\\\"app.js?v=compat-pdf-reading-20261210\\\"></script>\\n\",\"new\":\"  <script type=\\\"module\\\" src=\\\"app.js?v=site-stability-20261210\\\"></script>\\n\"},{\"start\":78098,\"end\":78098,\"old\":\"\",\"new\":\"<script id=\\\"numi-miniapp-ready-20261210\\\">\\n(function(){\\n  try{\\n    var app=window.Telegram&&window.Telegram.WebApp;\\n    if(app&&typeof app.ready==='function')app.ready();\\n    else if(window.TelegramWebviewProxy&&typeof window.TelegramWebviewProxy.postEvent==='function')\\n      window.TelegramWebviewProxy.postEvent('web_app_ready',JSON.stringify(''));\\n  }catch(e){}\\n})();\\n</script>\\n\"}]}]")
+          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          def read(f,path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def write(f,path,value):
+              f.storbinary('STOR '+path,io.BytesIO(value))
+              assert read(f,path)==value,'READBACK'
+          def atomic(f,path,value):
+              tmp=path+'.stability-'+str(time.time_ns())+'.tmp'
+              write(f,tmp,value);f.rename(tmp,path);assert read(f,path)==value,'ATOMIC_READBACK'
+          with connect() as f:
+              home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              before={};after={}
+              for patch in patches:
+                  name=patch['path'];raw=read(f,root+name)
+                  assert sha(raw)==patch['before'],'BASELINE_CHANGED_'+name
+                  before[name]=raw;s=raw.decode()
+                  for e in reversed(patch['edits']):
+                      assert s[e['start']:e['end']]==e['old'],'PATCH_ANCHOR'
+                      s=s[:e['start']]+e['new']+s[e['end']:]
+                  after[name]=s.encode();assert sha(after[name])==patch['after'],'PATCH_HASH'
+              with tempfile.TemporaryDirectory() as d:
+                  for name,value in after.items():
+                      local=pathlib.Path(d)/name;local.parent.mkdir(parents=True,exist_ok=True);local.write_bytes(value)
+                      if name.endswith('.js'):subprocess.run(['node','--check',str(local)],check=True)
+                  for name in ['index.html','moment/index.html']:
+                      assert after[name].count(b'id="numi-miniapp-ready-20261210"')==1
+              backup=home+'/site-safeguard-backups/stability-'+str(time.time_ns());f.mkd(backup)
+              for name,value in before.items():write(f,backup+'/'+name.replace('/','__'),value)
+              print('BACKUPS_AND_SYNTAX_VERIFIED')
+              try:
+                  for name in after:
+                      assert read(f,root+name)==before[name],'CONCURRENT_CHANGE'
+                      atomic(f,root+name,after[name]);print('PUBLISHED',name)
+                  for name,value in after.items():
+                      req=urllib.request.Request(origin+name+'?stability_check='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(req,timeout=25) as r:
+                          assert r.status==200 and sha(r.read())==sha(value),'PUBLIC_READBACK_'+name
+                  with urllib.request.urlopen(origin+'moment/sales-status.php?stability='+str(time.time_ns()),timeout=25) as r:
+                      flags=json.loads(r.read());assert all(flags.get(k) is True for k in ('ok','love','money','money25','self25','future25')),'SALES_FLAGS_CHANGED'
+                  print('ALL_PUBLIC_HASHES_AND_FOUR_SALES_FLAGS_OK')
+              except BaseException:
+                  for name,value in before.items():
+                      live=read(f,root+name)
+                      if live==after[name]:atomic(f,root+name,value)
+                      else:assert live==value,'CONCURRENT_ROLLBACK'
+                  print('ROLLED_BACK');raise
+              raw=read(f,home+'/logs/xn--c1adkkdfjbp1a4l.online.error.log').decode(errors='replace')
+              terms=['client sent too large','request header or cookie too large','upstream timed out','MaxRequestWorkers','PHP Fatal','Connection reset by peer']
+              print('FULL_ERROR_LOG_SIGNATURES',json.dumps({term:raw.lower().count(term.lower()) for term in terms}))
+          print('STABILITY_RELEASE_VERIFIED; no account, payment, subscription or bot changes')
+          PY
