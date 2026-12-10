@@ -1,0 +1,95 @@
+name: Publish approved future question titles
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/future25-title-release-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Back up and publish approved titles with calculation data unchanged
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,hashlib,copy,tempfile,pathlib,subprocess,urllib.request
+          expected=json.loads("{\"future-001\":\"Какая тема станет главной на этой неделе?\",\"future-002\":\"Что принесёт ближайший месяц?\",\"future-003\":\"На что обратить внимание завтра?\",\"future-004\":\"Какой день будет удобен для важного дела?\",\"future-005\":\"Что полезно завершить сейчас?\",\"future-006\":\"С чего лучше начать новую неделю?\",\"future-007\":\"Какое решение требует времени?\",\"future-008\":\"Что может изменить мои планы?\",\"future-009\":\"Что поможет подготовиться к переменам?\",\"future-010\":\"Благоприятен ли момент для нового начала?\",\"future-011\":\"Какие задачи лучше отложить?\",\"future-012\":\"Что будет главным в ближайшие семь дней?\",\"future-013\":\"На что направить силы сегодня?\",\"future-014\":\"Подходит ли время для новых знакомств?\",\"future-015\":\"Как лучше встретить новый месяц?\",\"future-016\":\"Какая сфера жизни требует внимания?\",\"future-017\":\"Стоит ли менять планы на выходные?\",\"future-018\":\"Благоприятен ли предстоящий период для отдыха?\",\"future-019\":\"Какая привычка поможет в новом цикле?\",\"future-020\":\"Что важно успеть до конца месяца?\",\"future-021\":\"Как провести день с большей пользой?\",\"future-022\":\"Подходящий ли момент для важного разговора?\",\"future-023\":\"Стоит ли планировать большое событие?\",\"future-024\":\"Что учесть при выборе следующего шага?\",\"future-025\":\"Какой настрой поддержит меня сейчас?\"}")
+          renames=json.loads("{\"future-001\":\"На что обратить внимание на этой неделе?\",\"future-002\":\"Что меня ждёт в ближайший месяц?\",\"future-003\":\"Что мне важно знать о завтрашнем дне?\",\"future-004\":\"Какой день выбрать для важного дела?\",\"future-005\":\"Что пора отпустить, чтобы двигаться дальше?\",\"future-007\":\"С каким решением мне сейчас не стоит торопиться?\",\"future-009\":\"Как мне подготовиться к предстоящим переменам?\",\"future-011\":\"За какие дела сейчас лучше не браться?\",\"future-012\":\"Чего мне ждать в ближайшие семь дней?\",\"future-014\":\"Удачное ли сейчас время для новых знакомств?\",\"future-016\":\"Что сейчас нельзя оставлять без внимания?\",\"future-018\":\"Пора отдохнуть или ещё рано сбавлять обороты?\",\"future-019\":\"Какая новая привычка поможет мне в следующем месяце?\",\"future-021\":\"Чем мне лучше заняться сегодня?\",\"future-022\":\"Стоит ли сейчас решаться на важный разговор?\",\"future-023\":\"Стоит ли сейчас строить масштабные планы?\"}")
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
+          def read(f,p):
+              b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+          def write(f,p,b):
+              f.storbinary('STOR '+p,io.BytesIO(b));assert read(f,p)==b,'READBACK'
+          def atomic(f,p,b):
+              tmp=p+'.title-release-'+str(time.time_ns())+'.tmp';write(f,tmp,b);f.rename(tmp,p);assert read(f,p)==b
+          def titles(doc):
+              rows=doc['questions'] if isinstance(doc,dict) else doc
+              return {q['id']:q['title'] for q in rows if q['id'].startswith('future-')}
+          def updated_json(raw):
+              doc=json.loads(raw);assert titles(doc)==expected,'TITLE_BASELINE'
+              changed=copy.deepcopy(doc)
+              rows=changed['questions'] if isinstance(changed,dict) else changed
+              for q in rows:
+                  if q['id'] in renames:q['title']=renames[q['id']]
+              s=raw.decode()
+              for id,title in renames.items():
+                  old=json.dumps(expected[id],ensure_ascii=False)
+                  new=json.dumps(title,ensure_ascii=False)
+                  if old not in s:old=json.dumps(expected[id],ensure_ascii=True)
+                  assert s.count(old)==1,'TITLE_OCCURRENCE_'+id
+                  s=s.replace(old,new,1)
+              result=s.encode();assert json.loads(result)==changed,'NON_TITLE_CHANGE'
+              return result
+          with connect() as f:
+              home=f.pwd().rstrip('/');web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/';private=home+'/private/numi-account-20261031/'
+              paths=[web+'questions.json',private+'future25-indicators.json',private+'moment-future25-questions.json',web+'moment.js',web+'index.html']
+              before={p:read(f,p) for p in paths};after={}
+              for p in paths[:3]:after[p]=updated_json(before[p])
+              js=before[web+'moment.js'].decode()
+              assert js.count('questions.json?v=money-life-v3')==1,'CATALOG_VERSION'
+              js=js.replace('questions.json?v=money-life-v3','questions.json?v=future-titles-20261210')
+              after[web+'moment.js']=js.encode()
+              html=before[web+'index.html'].decode()
+              for id,title in renames.items():
+                  assert html.count(expected[id])==1,'STATIC_TITLE_'+id
+                  html=html.replace(expected[id],title,1)
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>future-titles-20261210\2',html)
+              assert n==1 and 'numi-miniapp-ready-20261210' in html,'READY_GUARD'
+              assert 'catalogJson' in js and 'CATALOG_TIMEOUT' in js,'STABILITY_GUARD'
+              after[web+'index.html']=html.encode()
+              final={**expected,**renames}
+              for p in paths[:3]:assert titles(json.loads(after[p]))==final
+              assert len(final)==25 and final['future-010']==expected['future-010'],'UNCHANGED_NEW_BEGINNING'
+              # The only data changes are the approved title fields, checked by deep equality above.
+              with tempfile.TemporaryDirectory() as d:
+                  local=pathlib.Path(d)/'moment.js';local.write_bytes(after[web+'moment.js']);subprocess.run(['node','--check',str(local)],check=True)
+              backup=home+'/site-safeguard-backups/future-titles-'+str(time.time_ns());f.mkd(backup)
+              for i,p in enumerate(paths):write(f,backup+'/'+str(i)+'-'+p.rsplit('/',1)[1],before[p])
+              print('TITLE_ONLY_DIFF_AND_BACKUPS_VERIFIED')
+              try:
+                  for p in paths:
+                      assert read(f,p)==before[p],'CONCURRENT_CHANGE'
+                      atomic(f,p,after[p])
+                  origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/moment/'
+                  for name in ('questions.json','moment.js','index.html'):
+                      with urllib.request.urlopen(urllib.request.Request(origin+name+'?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'}),timeout=25) as r:
+                          assert r.status==200 and r.read()==after[web+name],'PUBLIC_READBACK_'+name
+                  with urllib.request.urlopen(origin+'sales-status.php?titles='+str(time.time_ns()),timeout=25) as r:
+                      flags=json.loads(r.read());assert all(flags.get(k) is True for k in ('ok','love','money','money25','self25','future25')),'SALES_FLAGS'
+                  print('PUBLISHED_16_TITLES; ALL_25_SYNCHRONIZED; FUTURE_010_UNCHANGED; STABILITY_AND_SALES_PRESERVED')
+              except BaseException:
+                  for p in paths:
+                      live=read(f,p)
+                      if live==after[p]:atomic(f,p,before[p])
+                      else:assert live==before[p],'CONCURRENT_ROLLBACK'
+                  print('ROLLED_BACK');raise
+          PY
