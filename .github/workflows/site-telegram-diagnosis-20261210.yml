@@ -11,54 +11,60 @@ concurrency:
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Read configured menu URL and mobile request arrival
+      - name: Inspect VPN-related arrival, protection, DNS and TLS evidence without changes
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,json,urllib.request,urllib.error,secrets,hashlib,time,re,subprocess
+          import ftplib,ssl,io,os,json,re,time,collections,subprocess,concurrent.futures,urllib.request,pathlib
           def connect():
-              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();return f
-          token=secrets.token_urlsafe(36);name='menu-check-'+secrets.token_hex(16)+'.php'
+          def read(f,path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
           with connect() as f:
-              home=f.pwd().rstrip('/');web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
-              def read(path):
-                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
-              raw=read(home+'/logs/xn--c1adkkdfjbp1a4l.online.access.log').decode(errors='replace')
-              events=[]
-              for line in raw.splitlines():
-                  m=re.search(r'\[([^\]]+)\] "(?:GET|POST|HEAD) ([^ "?]+)[^"]*" (\d{3}) [^ ]+ "[^"]*" "([^"]*)"',line)
-                  if m:
-                      stamp,path,status,ua=m.groups()
-                      if path in ['/','/moment/','/moment/sales-status.php'] and ('iPhone' in ua or status in ['499','500','502','503','504']):
-                          events.append({'time':stamp,'path':path,'status':status,'client':'Telegram' if 'Telegram' in ua else 'iPhone' if 'iPhone' in ua else 'other'})
-              print('RECENT_MOBILE_PAGE_REQUESTS',json.dumps(events[-25:]))
-              php=r'''<?php
-          header('Cache-Control: no-store');
-          header('Content-Type: application/json');
-          if(!hash_equals('__HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAG']??''))){http_response_code(404);exit;}
-          $config=require dirname(__DIR__,3).'/private/bot-config.php';
-          $c=curl_init('https://api.telegram.org/bot'.$config['token'].'/getChatMenuButton');
-          curl_setopt_array($c,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>12]);
-          $r=curl_exec($c);$status=curl_getinfo($c,CURLINFO_RESPONSE_CODE);curl_close($c);
-          $j=is_string($r)?json_decode($r,true):[];
-          echo json_encode(['status'=>$status,'menu_type'=>$j['result']['type']??null,'menu_url'=>$j['result']['web_app']['url']??null]);
-          '''.replace('__HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
-              remote=web+'moment/'+name;f.storbinary('STOR '+remote,io.BytesIO(php))
-          origin='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
-          try:
-              with urllib.request.urlopen(urllib.request.Request(origin+'/moment/'+name,headers={'X-Numi-Diag':token}),timeout=25) as r:print('BOT_MENU',r.read().decode())
-          finally:
-              with connect() as f:f.delete(remote)
-          for host in ('xn----8sbhhqijddjgdebdz2c2o.xn--p1ai','www.xn----8sbhhqijddjgdebdz2c2o.xn--p1ai','xn--c1adkkdfjbp1a4l.online'):
+              home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              guard=read(f,root+'.htaccess').decode()
+              # Report only protection directives relevant to connection/geo/IP handling.
+              directives=[l.strip() for l in guard.splitlines() if re.search(r'deny|allow|REMOTE_ADDR|GEO|COUNTRY|HTTP_USER_AGENT|mod_security|SecRule|LimitRequest|RewriteCond.*HTTP_HOST|RewriteRule.*https',l,re.I)]
+              print('HOST_ACCESS_DIRECTIVES',json.dumps(directives,ensure_ascii=False))
+              error=read(f,home+'/logs/xn--c1adkkdfjbp1a4l.online.error.log').decode(errors='replace')
+              terms=['upstream timed out','MaxRequestWorkers','PHP Fatal','Connection reset by peer','client sent too large','request header or cookie too large','limiting requests','limiting connections','no live upstream','connect() failed']
+              print('ERROR_SIGNATURE_COUNTS',json.dumps({term:error.lower().count(term.lower()) for term in terms}))
+              details=[]
+              for line in error.splitlines():
+                  if any(term.lower() in line.lower() for term in terms):
+                      line=re.sub(r'client: [^,]+','client: [redacted]',line)
+                      line=re.sub(r'\[client [^\]]+\]','[client redacted]',line)
+                      line=re.sub(r'/var/www/[^ /]+','/var/www/[account]',line)
+                      details.append(line[:650])
+              print('SERVER_CONNECTION_ERRORS',json.dumps(details[-15:]))
+              access=read(f,home+'/logs/xn--c1adkkdfjbp1a4l.online.access.log').decode(errors='replace')
+              counts=collections.Counter();mobile=[]
+              for line in access.splitlines():
+                  m=re.search(r'\[([^\]]+)\] "([A-Z]+) ([^ "?]+)[^"]*" (\d{3}) [^ ]+ "[^"]*" "([^"]*)"',line)
+                  if not m:continue
+                  stamp,method,path,status,ua=m.groups()
+                  if path in ('/','/moment/','/index.html','/moment/index.html'):
+                      counts[(path,status)]+=1
+                      if 'iPhone' in ua or 'Android' in ua:
+                          mobile.append({'time':stamp,'path':path,'status':status,'client':'Android' if 'Android' in ua else 'iPhone'})
+              print('PAGE_STATUS_COUNTS',json.dumps([{'path':k[0],'status':k[1],'count':v} for k,v in counts.items()]))
+              print('RECENT_MOBILE_PAGE_ARRIVALS',json.dumps(mobile[-35:]))
+          host='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          for resolver in ('','@1.1.1.1','@8.8.8.8'):
               for kind in ('A','AAAA'):
-                  r=subprocess.run(['dig','+short',host,kind],capture_output=True,text=True,timeout=10)
-                  print('DNS',host,kind,r.stdout.strip())
-          for path in ('/','/moment/'):
-              r=subprocess.run(['curl','-sS','-o','/dev/null','--connect-timeout','8','--max-time','15','-w','dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total} status=%{http_code}',origin+path],capture_output=True,text=True,timeout=20)
-              print('CONNECTION_PHASES',path,r.stdout)
+                  args=['dig','+time=3','+tries=1','+short']+([resolver] if resolver else [])+[host,kind]
+                  r=subprocess.run(args,capture_output=True,text=True,timeout=8)
+                  print('DNS',resolver or 'default',kind,r.stdout.strip()[:500])
+          def probe(mode):
+              cmd=['curl','-sS','-o','/dev/null','--connect-timeout','8','--max-time','15']+mode+['-w','status=%{http_code} ip=%{remote_ip} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total}','https://'+host+'/']
+              r=subprocess.run(cmd,capture_output=True,text=True,timeout=20)
+              return {'mode':' '.join(mode),'exit':r.returncode,'result':r.stdout,'error':r.stderr.strip()[:150]}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              for r in pool.map(probe,[['-4','--http1.1'],['-4','--http2'],['-6','--http1.1']]):print('PROTOCOL_PROBE',json.dumps(r))
+          print('READ_ONLY_NETWORK_DIAGNOSIS_COMPLETE; no website or protection settings changed')
           PY
