@@ -1,59 +1,55 @@
-name: Publish Club cabinet copy
+name: Audit live Club checkout source
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/regru-readonly-connection.yml']
 permissions:
   contents: read
-concurrency:
-  group: reg-ru-manual-publication
-  cancel-in-progress: false
 jobs:
-  publish:
+  audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Patch one homepage file with backup and readback
+      - name: Fetch encrypted checkout source
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
+          cat > /tmp/club-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx44SH8h11ocWyprtY8Su
+          Z7BnhQCVuPmoaK6yqvvSc8FyxVJeIyPbpd4FyLoDCgsCXqj88StkLgGlcR1ZBRDS
+          P6am8+ZbHL7bLarU/kBKxipw6WkueMgNdfrVV+3uTljP0cU000JC10O55Mrrm+u0
+          cjBny8NBbYWL0CzYxUA/qJxxHwWeOm1oSw3lLdzA8NyMfsJICV4e8XYh27MhxEch
+          346AMY9OCyzft9daeMYgFJUTNj+wWawvHBhkT1f15ABMr6FGMZ188N2Ej01VC2Yk
+          6NCb/zROOGACP2XMfoyjwRf2mZVvjVGiF7X8TIef5+G4Dv4ISERD2BYMMr19Rjx5
+          1QIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
           python3 - <<'PY'
-          import ftplib,ssl,io,os
-          edits=[
-            ('      .numi-pricing .numi-pricing-plan-note{margin:0;color:#e0ece3;font-size:12px;line-height:1.4}',
-             '      .numi-pricing .numi-pricing-plan-note{margin:0;color:#e0ece3;font-size:12px;line-height:1.4}\n      .numi-pricing .numi-club-bonus-note{margin:0 0 15px;padding:12px 14px;border:1px solid #cbdccc;border-radius:12px;background:#edf5ed;color:#173f30;font-size:13px;line-height:1.45}'),
-            ('          <p class="numi-pricing-plan-note">После первой подтверждённой оплаты Клуба и каждого оплаченного продления начисляются 490 бонусов на отдельный счёт. Ими можно оплатить до 100% стоимости вопросов и больших разборов. Подписку бонусами оплатить нельзя.</p>',
-             '          <p class="numi-club-bonus-note">Оплачиваете 490 ₽ за месяц Клуба. После подтверждения оплаты на отдельный счёт начисляются 490 бонусов. Ими можно оплатить до 100% стоимости вопросов и больших разборов. После каждого оплаченного продления бонусы начисляются снова. Подписку бонусами оплатить нельзя.</p>'),
-            ('<td>1 в день</td><td>Все 100</td>','<td>1 в день</td><td>Безлимитно</td>')
-          ]
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+          import ftplib,ssl,io,os,pathlib,tarfile
+          p=pathlib.Path('/tmp/club-source');p.mkdir()
+          targets={'private':['wallet-real-payment.php','referral-redemptions.php','wallet-real.php'],
+                   'web':['club-checkout.js','wallet-client.js','account-browser.js']}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              path=home+'/www/xn--c1adkkdfjbp1a4l.online/index.html'
-              def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              old=read(path);new=old
-              for a,b in edits:
-                  a=a.encode();b=b.encode()
-                  assert new.count(a)==1 and b not in new,'COPY_BASELINE_CHANGED'
-                  new=new.replace(a,b,1)
-              assert new.count(b'numi-club-bonus-note')==2
-              assert new.count('Безлимитно'.encode())>=1
-              back=home+'/site-safeguard-backups'
-              try:f.mkd(back)
-              except ftplib.error_perm as e:
-                  if not str(e).startswith('550'):raise
-              back+='/club-cabinet-copy-20261212.html'
-              f.storbinary('STOR '+back,io.BytesIO(old))
-              assert read(back)==old,'BACKUP_FAILED'
-              assert read(path)==old,'CONCURRENT_CHANGE'
-              tmp=path+'.club-cabinet-stage'
-              f.storbinary('STOR '+tmp,io.BytesIO(new))
-              assert read(tmp)==new,'STAGE_FAILED'
-              f.rename(tmp,path)
-              if read(path)!=new:
-                  f.storbinary('STOR '+path,io.BytesIO(old))
-                  raise RuntimeError('POST_VERIFY_FAILED')
-          print('CLUB_CABINET_COPY_OK')
+              for area,names in targets.items():
+                  root=home+('/private/numi-account-20261031/' if area=='private' else '/www/xn--c1adkkdfjbp1a4l.online/')
+                  for n in names:
+                      b=io.BytesIO();f.retrbinary('RETR '+root+n,b.write)
+                      (p/(area+'-'+n)).write_bytes(b.getvalue())
+          with tarfile.open('/tmp/club-source.tar.gz','w:gz') as t:
+              for file in p.iterdir():t.add(file,arcname=file.name)
+          print('SELECTED_FILES',sum(map(len,targets.values())))
           PY
+          openssl rand -hex 32 > /tmp/club-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/club-public.pem -in /tmp/club-pass -out /tmp/club-key.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/club-pass -in /tmp/club-source.tar.gz -out /tmp/club-source.enc
+          mkdir -p /tmp/club-encrypted
+          cp /tmp/club-key.enc /tmp/club-source.enc /tmp/club-encrypted/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: club-checkout-source-encrypted
+          path: /tmp/club-encrypted/
+          retention-days: 1
