@@ -134,7 +134,7 @@ jobs:
               source=(root/'private-moment-love-paid.php').read_text()
               functions=source[source.index('function momClubGiftLimit('):source.index('function momClubGiftQuote(')]
               fixture=(root/'fixture-body.php').read_text()
-              (root/'fixture.php').write_text('<?php\n'+functions+'\n'+fixture[5:])
+              (root/'fixture.php').write_text('<?php\n'+functions+'\n'+fixture[5:].replace('declare(strict_types=1);','',1))
               subprocess.run(['php',str(root/'fixture.php')],check=True)
               back=home+'/site-safeguard-backups'
               try:f.mkd(back)
