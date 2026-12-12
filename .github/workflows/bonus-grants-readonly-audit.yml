@@ -1,54 +1,235 @@
-name: Audit bonus backend source read only
+name: Release verified Club bonuses
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/bonus-grants-readonly-audit.yml']
 permissions:
   contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
 jobs:
-  audit:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: bonus_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
-      - name: Download selected live source into encrypted archive
+      - name: Patch checked live source and run isolated payment fixture
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/bonus-public.pem <<'KEY'
-          -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA47ULskGWKYwFnJ8P7C4P
-          50qmqn2+g4qr6jQU0fzt07i8zXqw7rlNJEf96/COcFhjxNct38aR0zlyUCKGGvdO
-          uf4ZO+uQyODnSTBdTMk/FBvtigG+eG+8bgdMiZYClZ5qZVe6Yk5oB4tJytGfGAIY
-          UbXIsJUVaA/1eiKg1+boiic6RqTuTOYuPl1HPc34BRpvvXHLqTdiq7RtTFBt1agZ
-          +FIodDEpCwxnl6RtDTY5M1dgignkKZraXn7AACFnKEYY6Gd0Tt3fHDpbRKHAW8qG
-          BLlegpYgf6wThj9p23MtESKLAL6xOeO1fc9XwYPUEH/xIi9rPTdpnWhY74xkqwVI
-          fwIDAQAB
-          -----END PUBLIC KEY-----
-          KEY
+          mkdir -p /tmp/club-release
+          cat > /tmp/club-release/referral-redemptions.patch <<'PATCH'
+          --- referral-redemptions.php
+          +++ referral-redemptions.php
+          @@ -7,6 +7,26 @@
+            */
+           require_once __DIR__.'/referrals.php';
+           
+          +/** Bonus discounts are only for questions and reports, never subscriptions. */
+          +const NR_BONUS_PRODUCTS=['year_full','life_full','compatibility_full','child_full_v1','redflag_question','moment_question'];
+          +
+          +/** A new, settled Club payment grants one separate bonus award. The order id
+          + * is the idempotency key. A refunded order stops contributing to the balance. */
+          +function nrClubSubscriptionGrant(PDO $db,string $account,string $order): void {
+          +    if(!$db->inTransaction())throw new RuntimeException('CLUB_BONUS_TRANSACTION_REQUIRED');
+          +    $q=$db->prepare("SELECT 1 FROM numi_orders WHERE id=? AND account_id=?
+          +        AND product_code='club_month' AND amount_kopeks=49000 AND currency='RUB'
+          +        AND provider IN ('real_wallet','real_subscription') AND status='paid'
+          +        AND verified_at IS NOT NULL FOR UPDATE");
+          +    $q->execute([$order,$account]);
+          +    if(!$q->fetchColumn())throw new RuntimeException('CLUB_BONUS_ORDER_NOT_SETTLED');
+          +    $q=$db->prepare("INSERT INTO numi_referral_pilot_grants
+          +        (grant_key,account_id,bonus_kopeks,created_at)
+          +        VALUES(?,?,49000,UTC_TIMESTAMP())
+          +        ON DUPLICATE KEY UPDATE grant_key=grant_key");
+          +    $q->execute(['club-subscription-'.$order,$account]);
+          +}
+          +
+           function nrRedemptionSplit(int $gross,int $available,bool $useBonus): array {
+               if($gross<=0||$available<0)throw new InvalidArgumentException('REF_BAD_PRICE');
+               $bonus=$useBonus?min($gross,$available):0;
+          @@ -26,7 +46,15 @@
+                  AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks=r.amount_kopeks");
+               $q->execute([$account]);$earned=(int)$q->fetchColumn();
+               // Pilot credit is isolated from earned rewards and is never real money.
+          -    $q=$db->prepare('SELECT COALESCE(SUM(bonus_kopeks),0) FROM numi_referral_pilot_grants WHERE account_id=?');
+          +    $q=$db->prepare("SELECT COALESCE(SUM(g.bonus_kopeks),0)
+          +        FROM numi_referral_pilot_grants g
+          +        LEFT JOIN numi_orders o ON g.grant_key=CONCAT('club-subscription-',o.id)
+          +            AND o.account_id=g.account_id
+          +        WHERE g.account_id=? AND
+          +          (g.grant_key NOT LIKE 'club-subscription-%' OR
+          +           (o.status='paid' AND o.verified_at IS NOT NULL
+          +            AND o.product_code='club_month' AND o.amount_kopeks=49000
+          +            AND o.provider IN ('real_wallet','real_subscription')))");
+               $q->execute([$account]);$earned+=(int)$q->fetchColumn();
+               $q=$db->prepare("SELECT COALESCE(SUM(d.bonus_kopeks),0)
+                   FROM numi_referral_redemptions d JOIN numi_orders o ON o.id=d.order_id AND o.account_id=d.account_id
+          @@ -47,7 +75,7 @@
+               $q=$db->prepare('SELECT * FROM numi_orders WHERE id=? FOR UPDATE');
+               $q->execute([$order]);$o=$q->fetch(PDO::FETCH_ASSOC);
+               if(!$o||$o['account_id']!==$account||$o['currency']!=='RUB'
+          -        ||!in_array($o['product_code'],NR_PRODUCTS,true)
+          +        ||!in_array($o['product_code'],NR_BONUS_PRODUCTS,true)
+                   ||!in_array($o['status'],['pending','paid'],true)
+                   ||(int)$o['amount_kopeks']!==$cash
+                   ||$o['provider']!==($cash>0?'real_wallet':'referral_bonus'))
+          @@ -107,7 +135,15 @@
+                   $balances[$row['inviter_id']]=(int)$row['mature'];
+                   $pending+=(int)$row['pending'];
+               }
+          -    $q=$db->query('SELECT account_id,SUM(bonus_kopeks) granted FROM numi_referral_pilot_grants GROUP BY account_id');
+          +    $q=$db->query("SELECT g.account_id,SUM(g.bonus_kopeks) granted
+          +      FROM numi_referral_pilot_grants g
+          +      LEFT JOIN numi_orders o ON g.grant_key=CONCAT('club-subscription-',o.id)
+          +        AND o.account_id=g.account_id
+          +      WHERE g.grant_key NOT LIKE 'club-subscription-%' OR
+          +        (o.status='paid' AND o.verified_at IS NOT NULL
+          +         AND o.product_code='club_month' AND o.amount_kopeks=49000
+          +         AND o.provider IN ('real_wallet','real_subscription'))
+          +      GROUP BY g.account_id");
+               $pilotGranted=0;
+               foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+                   $id=$row['account_id'];$amount=(int)$row['granted'];
+          @@ -180,7 +216,7 @@
+               if(!nrDiscountsEnabled())throw new RuntimeException('REAL_PRICE_CHANGED');
+               $bonus=$input['expected_bonus_kopeks']??null;
+               if(!is_int($bonus)||$bonus<=0||$bonus>$gross)throw new InvalidArgumentException('REF_BAD_SPLIT');
+          -    if(!in_array($input['product_code']??'',NR_PRODUCTS,true)||nrAvailable($db,$account)<$bonus)
+          +    if(!in_array($input['product_code']??'',NR_BONUS_PRODUCTS,true)||nrAvailable($db,$account)<$bonus)
+                   throw new RuntimeException('REAL_PRICE_CHANGED');
+               return ['gross_kopeks'=>$gross,'cash_kopeks'=>$gross-$bonus,'bonus_kopeks'=>$bonus];
+           }
+          PATCH
+          cat > /tmp/club-release/subscriptions.patch <<'PATCH'
+          --- subscriptions.php
+          +++ subscriptions.php
+          @@ -1,5 +1,6 @@
+           <?php
+           declare(strict_types=1);
+          +require_once __DIR__.'/referral-redemptions.php';
+           /** Billing preferences only; access and expiry remain exclusively in numi_entitlements. */
+           function naSubscriptionSchema(PDO $db): void {
+               $db->exec("CREATE TABLE IF NOT EXISTS numi_subscription_settings (
+          @@ -415,6 +416,7 @@
+                           (id,account_id,order_id,product_code,resource_id,status,expires_at)
+                           VALUES(?,?,?,?,?,'active',?)")
+                           ->execute([naUuid(),$accountId,$fresh['order_id'],$code,$fresh['resource_id'],$expires]);
+          +            if($code==='club_month')nrClubSubscriptionGrant($db,$accountId,$fresh['order_id']);
+                       $consent=$db->prepare("SELECT receipt_email,consent_at FROM numi_checkout_consents
+                           WHERE checkout_id=? AND product_code=? AND version='live-subscription-v1'");
+                       $consent->execute([$checkoutId,$code]);$first=$consent->fetch(PDO::FETCH_ASSOC);
+          PATCH
+          cat > /tmp/club-release/wallet-real.patch <<'PATCH'
+          --- wallet-real.php
+          +++ wallet-real.php
+          @@ -543,6 +543,8 @@
+                   $db->prepare("INSERT INTO numi_entitlements(id,account_id,order_id,product_code,resource_id,status,expires_at)
+                       VALUES(?,?,?,?,?,'active',?)")
+                       ->execute([$entitlementId,$account['id'],$orderId,$item['product_code'],$item['resource_id'],$expiry]);
+          +        if($item['product_code']==='club_month')
+          +            nrClubSubscriptionGrant($db,(string)$account['id'],$orderId);
+                   if($item['kind']==='subscription'){
+                       $db->prepare("INSERT INTO numi_subscription_settings(account_id,product_code,auto_renew,source_order_id)
+                           VALUES(?,?,0,?) ON DUPLICATE KEY UPDATE auto_renew=0,
+          PATCH
+          cat > /tmp/club-release/fixture.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require __DIR__.'/referral-redemptions.php';
+          $db=new PDO('mysql:host=127.0.0.1;dbname=bonus_fixture','root','test',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec("CREATE TABLE numi_accounts (id CHAR(36) PRIMARY KEY)");
+          $db->exec("CREATE TABLE numi_orders (id CHAR(36) PRIMARY KEY,account_id CHAR(36),product_code VARCHAR(64),amount_kopeks INT,currency CHAR(3),provider VARCHAR(32),status VARCHAR(32),verified_at DATETIME)");
+          $db->exec("CREATE TABLE numi_referral_pilot_grants (grant_key VARCHAR(120) PRIMARY KEY,account_id CHAR(36),bonus_kopeks INT,created_at DATETIME)");
+          $db->exec("CREATE TABLE numi_referral_rewards (order_id CHAR(36),invitee_id CHAR(36),amount_kopeks INT,reward_kopeks INT,release_at DATETIME)");
+          $db->exec("CREATE TABLE numi_referral_bindings (invitee_id CHAR(36),inviter_id CHAR(36),state VARCHAR(32))");
+          $db->exec("CREATE TABLE numi_referral_redemptions (order_id CHAR(36) PRIMARY KEY,account_id CHAR(36),gross_kopeks INT,cash_kopeks INT,bonus_kopeks INT,club_price TINYINT,created_at DATETIME)");
+          $a='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';$o='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';$p='cccccccc-cccc-cccc-cccc-cccccccccccc';
+          $db->prepare("INSERT INTO numi_accounts VALUES(?)")->execute([$a]);
+          $db->prepare("INSERT INTO numi_orders VALUES(?,?,'club_month',49000,'RUB','real_subscription','pending',NULL)")->execute([$o,$a]);
+          $db->beginTransaction();
+          try { nrClubSubscriptionGrant($db,$a,$o); throw new Exception('PENDING_GRANTED'); }
+          catch(RuntimeException $e) { $db->rollBack(); }
+          if(nrRedemptionBalance($db,$a)!==0)throw new Exception('RETROACTIVE_GRANT');
+          $db->prepare("UPDATE numi_orders SET status='paid',verified_at=UTC_TIMESTAMP() WHERE id=?")->execute([$o]);
+          $db->beginTransaction();nrClubSubscriptionGrant($db,$a,$o);nrClubSubscriptionGrant($db,$a,$o);$db->commit();
+          if(nrRedemptionBalance($db,$a)!==49000)throw new Exception('GRANT_ONCE');
+          file_put_contents(__DIR__.'/referrals-preview.enabled','1');
+          file_put_contents(__DIR__.'/referrals-discounts.enabled','1');
+          try {nrCheckoutSplit($db,$a,['use_bonus'=>true,'expected_bonus_kopeks'=>49000,'product_code'=>'club_month'],49000);throw new Exception('SUBSCRIPTION_BONUS_ALLOWED');}
+          catch(RuntimeException $e) {if($e->getMessage()==='SUBSCRIPTION_BONUS_ALLOWED')throw $e;}
+          try {nrCheckoutSplit($db,$a,['use_bonus'=>true,'expected_bonus_kopeks'=>49000,'product_code'=>'school_week'],49000);throw new Exception('SCHOOL_BONUS_ALLOWED');}
+          catch(RuntimeException $e) {if($e->getMessage()==='SCHOOL_BONUS_ALLOWED')throw $e;}
+          $s=nrCheckoutSplit($db,$a,['use_bonus'=>true,'expected_bonus_kopeks'=>4900,'product_code'=>'moment_question'],4900);
+          if($s['cash_kopeks']!==0||$s['bonus_kopeks']!==4900)throw new Exception('QUESTION_SPLIT');
+          $db->prepare("INSERT INTO numi_orders VALUES(?,?,'moment_question',0,'RUB','referral_bonus','paid',UTC_TIMESTAMP())")->execute([$p,$a]);
+          $db->beginTransaction();nrReserveRedemption($db,$a,$p,4900,0,4900,false);$db->commit();
+          if(nrRedemptionBalance($db,$a)!==44100)throw new Exception('QUESTION_REDEMPTION');
+          $db->prepare("UPDATE numi_orders SET status='refunded' WHERE id=?")->execute([$o]);
+          if(nrRedemptionBalance($db,$a)!==-4900)throw new Exception('REFUND_REVERSAL');
+          echo "BONUS_FIXTURE_OK\n";
+          PHP
           python3 - <<'PY'
-          import ftplib,ssl,io,os,pathlib,tarfile,hashlib,json
-          p=pathlib.Path('/tmp/bonus-source');p.mkdir()
-          names=('subscriptions.php','referral-redemptions.php','referrals.php','core.php','wallet-real.php','wallet-real-payment.php','moment-love-paid.php','fulfillment.php','store.php','wallet.php')
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+          import ftplib,ssl,io,os,pathlib,subprocess,hashlib
+          root=pathlib.Path('/tmp/club-release')
+          before={'referral-redemptions.php':'030e13e1143269807d11e7e54fdfb3ece392929a3f97fab1c28110db5cdb2b5e','subscriptions.php':'324c8385e4316a89f9d32b55a360c74600190ee2af67740f8fdabbb143eef0df','wallet-real.php':'a3cc27d8b93554bd71ec45a0621b5d9600b674bc66d951216c4d03275139b739'}
+          after={'referral-redemptions.php':'e423537cb059936d687bc27f9218fa1b6a78dad09ebd265c4a30e0a9d1109035','subscriptions.php':'dd48931e70bd3451554d728ccbd04a43952595b34b4ce3f6d5f293f7b03e30ac','wallet-real.php':'5cde15fbb4bfed95faa57d797d6b0b4692452f717969a9e89dfd5d056b6e8aab'}
+          names=list(before)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/')+'/private/numi-account-20261031/'
-              hashes={}
-              for name in names:
-                  b=io.BytesIO();f.retrbinary('RETR '+home+name,b.write)
-                  data=b.getvalue();(p/name).write_bytes(data);hashes[name]=hashlib.sha256(data).hexdigest()
-          (p/'hashes.json').write_text(json.dumps(hashes))
-          with tarfile.open('/tmp/bonus-source.tar.gz','w:gz') as t:
-              for file in p.iterdir():t.add(file,arcname=file.name)
-          print('SELECTED_FILES',len(names))
+              home=f.pwd().rstrip('/')
+              folder=home+'/private/numi-account-20261031/'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              old={n:read(folder+n) for n in names}
+              assert all(hashlib.sha256(old[n]).hexdigest()==before[n] for n in names),'LIVE_SOURCE_CHANGED_ABORT'
+              for n in names:
+                  (root/n).write_bytes(old[n])
+                  subprocess.run(['patch','--batch','-p0','-i',str(root/(n.replace('.php','.patch')))],cwd=root,check=True)
+                  data=(root/n).read_bytes()
+                  assert hashlib.sha256(data).hexdigest()==after[n],'GITHUB_TARGET_MISMATCH_'+n
+                  subprocess.run(['php','-l',str(root/n)],check=True,stdout=subprocess.DEVNULL)
+              other=read(folder+'referrals.php')
+              (root/'referrals.php').write_bytes(other)
+              subprocess.run(['php',str(root/'fixture.php')],check=True)
+              # Back up all three before replacing any; verify each uploaded file.
+              back=home+'/site-safeguard-backups'
+              try:f.mkd(back)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              back+='/club-bonus-20261212'
+              try:f.mkd(back)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              for n in names:
+                  f.storbinary('STOR '+back+'/'+n,io.BytesIO(old[n]))
+                  assert read(back+'/'+n)==old[n],'BACKUP_MISMATCH'
+              done=[]
+              try:
+                  for n in names:
+                      tmp=folder+n+'.club-bonus-stage'
+                      f.storbinary('STOR '+tmp,io.BytesIO((root/n).read_bytes()))
+                      assert read(tmp)==(root/n).read_bytes(),'UPLOAD_MISMATCH'
+                      f.rename(tmp,folder+n)
+                      done.append(n)
+                  assert all(hashlib.sha256(read(folder+n)).hexdigest()==after[n] for n in names),'POST_VERIFY_FAILED'
+              except BaseException:
+                  for n in reversed(done):
+                      f.storbinary('STOR '+folder+n,io.BytesIO(old[n]))
+                  raise
+          print('CLUB_BONUS_RELEASE_OK')
           PY
-          openssl rand -hex 32 > /tmp/bonus-pass
-          openssl pkeyutl -encrypt -pubin -inkey /tmp/bonus-public.pem -in /tmp/bonus-pass -out /tmp/bonus-key.enc
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/bonus-pass -in /tmp/bonus-source.tar.gz -out /tmp/bonus-source.enc
-          mkdir -p /tmp/bonus-encrypted
-          cp /tmp/bonus-key.enc /tmp/bonus-source.enc /tmp/bonus-encrypted/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bonus-source-encrypted
-          path: /tmp/bonus-encrypted/
-          retention-days: 1
