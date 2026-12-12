@@ -1,55 +1,163 @@
-name: Audit Club five question gift
+name: End new Club question gifts
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/club-five-gift-release.yml']
 permissions:
   contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
 jobs:
-  audit:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: gift_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
-      - name: Collect encrypted live gift source
+      - name: Verify preserved gifts and publish checked files
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/gift-public.pem <<'KEY'
-          -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx9fEIkGPhNyRzYStD3ee
-          nJfss8x0QxYWTVYcISPxqDByQMVfyFGQbKoBQ3QLnq5KmUSCXzA0qfGEnX+2FI3h
-          MxJi8oCwY+0tGOidiS8nqiZTbWv1BZStlQDv27Um6vHLM8qobxhWmGB/u5Ckclov
-          1FkgGjqZmE9dJYBqGbmwaEUVUOlFzwRTF6Hz5vCjSMDenfOCveJTFbVD5MDL6U9J
-          Qz7WHTWOPirJVyWOr6Kwi2ahmV8OMC2uLmsvfVgbA8l46scO24USoZNYlTgowieY
-          TUhu3dm65IQMeM6C02vED9kXsXCNI5ReaZd7m3G2nwlXi0a+GMss7utniLsUfqRu
-          MQIDAQAB
-          -----END PUBLIC KEY-----
-          KEY
+          mkdir -p /tmp/club-gift-release
+          cat > /tmp/club-gift-release/private-moment-love-paid.php.patch <<'PATCH'
+          --- private-moment-love-paid.php
+          +++ private-moment-love-paid.php
+          @@ -258,6 +258,9 @@
+                     AND e.product_code='club_month' AND e.resource_id='club'
+                   WHERE o.account_id=? AND o.product_code='club_month' AND o.resource_id='club'
+                     AND ((o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks>0) OR o.provider='referral_bonus') AND o.verified_at IS NOT NULL
+          +          AND (o.verified_at < '2026-12-12 14:50:52' OR EXISTS (SELECT 1 FROM numi_orders gifted
+          +              WHERE gifted.account_id=o.account_id AND gifted.provider='club_question_gift'
+          +                AND gifted.status='paid' AND gifted.verified_at IS NOT NULL))
+                   ORDER BY o.verified_at,o.created_at,o.id LIMIT 1");
+               $q->execute([$account['id']]);
+               $eligible=(int)$q->fetchColumn()===1;
+          PATCH
+          cat > /tmp/club-gift-release/web-index.html.patch <<'PATCH'
+          --- web-index.html
+          +++ web-index.html
+          @@ -956,7 +956,7 @@
+                           <tr class="numi-pricing-featured" data-product="moment_question">
+                             <th scope="row"><a href="/moment/">300 вопросов обо всём</a><small>За вопрос</small></th>
+                             <td><strong class="numi-price-amount">100&nbsp;₽</strong></td>
+          -                  <td><strong class="numi-price-amount">49&nbsp;₽</strong><small>5 вопросов в подарок при первом вступлении в Клуб</small></td>
+          +                  <td><strong class="numi-price-amount">49&nbsp;₽</strong></td>
+                           </tr>
+                           <tr><th scope="row">Календарь важных чисел</th><td class="numi-pricing-unavailable">—</td><td>Входит</td></tr>
+                           <tr><th scope="row">Денежные ритуалы</th><td class="numi-pricing-unavailable">—</td><td>Входит</td></tr>
+          PATCH
+          cat > /tmp/club-gift-release/web-prices.html.patch <<'PATCH'
+          --- web-prices.html
+          +++ web-prices.html
+          @@ -87,13 +87,13 @@
+               <div class="item featured-price" data-product="moment_question">
+                 <div class="name"><a href="/moment/">300 вопросов обо всём</a><span class="desc">Цена за один ответ</span></div>
+                 <div class="price"><span class="amount">100&nbsp;₽</span></div>
+          -      <div class="member"><span class="amount">49&nbsp;₽</span><small>5 вопросов в подарок при первом вступлении в Клуб</small></div>
+          +      <div class="member"><span class="amount">49&nbsp;₽</span></div>
+               </div>
+             </section>
+             <section class="club" aria-labelledby="club-title">
+               <h2 id="club-title">Клуб «Нумерология Онлайн»</h2>
+               <div class="club-feature"><span>Ежемесячная подписка</span><strong>490&nbsp;₽ / мес.</strong></div>
+          -    <p class="note">Клуб предоставляет специальные цены на большие разборы и отдельные вопросы, доступ к предусмотренным тарифом материалам и другим преимуществам. Подписка оформляется отдельно. При первом вступлении в Клуб предоставляются 5 бесплатных вопросов в разделе «300 вопросов обо всём». Использовать их можно до окончания первого оплаченного периода; при продлении или повторном вступлении они не начисляются. Разборы с клубной скидкой приобретаются за отдельную плату; стоимость самой подписки не включена в цену разбора.</p>
+          +    <p class="note">Клуб предоставляет специальные цены на большие разборы и отдельные вопросы, доступ к предусмотренным тарифом материалам и другим преимуществам. Подписка оформляется отдельно. Разборы с клубной скидкой приобретаются за отдельную плату; стоимость самой подписки не включена в цену разбора.</p>
+             </section>
+             <section aria-labelledby="school-title">
+               <h2 id="school-title">Самоучитель по нумерологии</h2>
+          PATCH
+          cat > /tmp/club-gift-release/web-offer.html.patch <<'PATCH'
+          --- web-offer.html
+          +++ web-offer.html
+          @@ -128,7 +128,7 @@
+           
+           <section class="offer-section" id="section-10" aria-labelledby="heading-10"><h2 id="heading-10">10. Клуб: содержание и стоимость подписки</h2><p><span class="clause-number">10.1.</span> Клуб «Нумерология Онлайн» предоставляет платный доступ к определённым преимуществам на протяжении оплаченного периода. Подписка не является обязательным условием обычного посещения сайта.</p>
+           <p><span class="clause-number">10.2.</span> Действующие на момент подготовки Оферты материалы сайта описывают месячный клубный тариф <strong>490 ₽ в месяц</strong>. При этом юридически значимые цена и период конкретной подписки определяются сведениями, показанными непосредственно перед её оплатой.</p>
+          -<p><span class="clause-number">10.3.</span> В состав клуба могут входить специальные цены на большие разборы, предусмотренные тарифом бесплатные вопросы, клубные материалы, календарь важных чисел, личные материалы месяца и тематические цифровые библиотеки. При первом оформлении оплаченной подписки Клуба пользователь получает 5 бесплатных вопросов в разделе «300 вопросов обо всём». Бесплатные вопросы доступны до окончания первого оплаченного периода подписки. При продлении или повторном вступлении в Клуб этот подарок повторно не предоставляется. После использования подарочных вопросов действуют клубные цены.</p>
+          +<p><span class="clause-number">10.3.</span> В состав клуба могут входить специальные цены на большие разборы, клубные материалы, календарь важных чисел, личные материалы месяца и тематические цифровые библиотеки. Пользователи, получившие право на подарочные вопросы до 12 декабря 2026 года, 18:50 по самарскому времени, сохраняют неиспользованные вопросы до окончания своего первого оплаченного периода подписки. За новые подписки подарочные вопросы больше не предоставляются. После использования подарочных вопросов действуют клубные цены.</p>
+           <p><span class="clause-number">10.4.</span> Только прямо перечисленные в описании тарифа преимущества включены в оплату клуба. Покупки, обозначенные как отдельные платные продукты, оплачиваются дополнительно, в том числе по доступной участнику клуба цене.</p>
+           <p><span class="clause-number">10.5.</span> Например, скидка на отдельный большой разбор не означает, что его полная стоимость уже включена в месячную плату за клуб. Пользователь самостоятельно подтверждает такую дополнительную покупку.</p>
+           <p><span class="clause-number">10.6.</span> Разовые продукты, купленные со скидкой в период активного членства, сохраняют согласованную цену. Их приобретение само по себе не увеличивает стоимость текущего клубного периода.</p>
+          PATCH
+          cat > /tmp/club-gift-release/fixture-body.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $db=new PDO('mysql:host=127.0.0.1;dbname=gift_fixture','root','test',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          $db->exec("CREATE TABLE numi_orders (id CHAR(36) PRIMARY KEY,account_id CHAR(36),product_code VARCHAR(64),resource_id VARCHAR(64),provider VARCHAR(32),amount_kopeks INT,status VARCHAR(32),verified_at DATETIME,created_at DATETIME)");
+          $db->exec("CREATE TABLE numi_entitlements (order_id CHAR(36),account_id CHAR(36),product_code VARCHAR(64),resource_id VARCHAR(64),status VARCHAR(32),expires_at DATETIME)");
+          $old='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';$new='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';$used='cccccccc-cccc-cccc-cccc-cccccccccccc';
+          $insert=$db->prepare("INSERT INTO numi_orders VALUES(?,?,'club_month','club','real_subscription',49000,'paid',?,?)");
+          $ent=$db->prepare("INSERT INTO numi_entitlements VALUES(?,?,'club_month','club','active','2027-01-01 00:00:00')");
+          foreach([[$old,'2026-12-12 14:50:51'],[$new,'2026-12-12 14:50:53'],[$used,'2026-12-12 14:50:53']] as [$a,$time]){
+            $insert->execute([$a,$a,$time,$time]);$ent->execute([$a,$a]);
+          }
+          $db->prepare("INSERT INTO numi_orders VALUES(?,?,'moment_question','moment:fixture','club_question_gift',0,'paid',UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute(['dddddddd-dddd-dddd-dddd-dddddddddddd',$used]);
+          if(momClubGiftRemaining($db,['id'=>$old])!==5)throw new Exception('OLD_BALANCE_LOST');
+          if(momClubGiftRemaining($db,['id'=>$new])!==0)throw new Exception('NEW_GIFT_STILL_ISSUED');
+          if(momClubGiftRemaining($db,['id'=>$used])!==4)throw new Exception('PRIOR_RECIPIENT_LOST');
+          echo "GIFT_FIXTURE_OK\n";
+          PHP
           python3 - <<'PY'
-          import ftplib,ssl,io,os,pathlib,tarfile,hashlib,json
-          p=pathlib.Path('/tmp/gift-source');p.mkdir()
-          targets={'private':['moment-love-paid.php','core.php','subscriptions.php'],
-                   'web':['index.html','prices.html','offer.html','wallet-client.js']}
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+          import ftplib,ssl,io,os,pathlib,subprocess,hashlib,time
+          root=pathlib.Path('/tmp/club-gift-release')
+          before={'private-moment-love-paid.php':'388408c69133d87b1a4fc49c76643c7cbeba0cd14bd1a673d65d4b8901cb38f0','web-index.html':'8ed1a26e63e6561d713242e0b166565850f56b9d43356779c39e85cadb487532','web-prices.html':'0005999eb80642013e8f0f55dc12209b067ffe939586e6a764329bce3cd8b2be','web-offer.html':'53091ad9185974bae9140454880a90d91a87d4c556a84c18e64630eaebce0b6f'}
+          after={'private-moment-love-paid.php':'83e428533e3d54e65188f6413a9bc9243c03cd85ddf824b7abdd59c7942f496c','web-index.html':'12ea3f66bcc39808dc9e9d0716844f75c32c1cad9cba338365a3dc90b0c9f972','web-prices.html':'b685c9c625f66edd29d469a226162566c04a1a279872f4fcf6ab5904b2608519','web-offer.html':'b46f10c8714fd3e8b2428836b97b929ccf437201ce9668bb042d2f333a803cf1'}
+          names=list(before)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              for area,names in targets.items():
-                  root=home+('/private/numi-account-20261031/' if area=='private' else '/www/xn--c1adkkdfjbp1a4l.online/')
+              def path(n):
+                  base='/private/numi-account-20261031/' if n.startswith('private-') else '/www/xn--c1adkkdfjbp1a4l.online/'
+                  return home+base+n.split('-',1)[1]
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              old={n:read(path(n)) for n in names}
+              assert all(hashlib.sha256(old[n]).hexdigest()==before[n] for n in names),'LIVE_SOURCE_CHANGED_ABORT'
+              for n in names:
+                  (root/n).write_bytes(old[n])
+                  subprocess.run(['patch','--batch','-p0','-i',str(root/(n+'.patch'))],cwd=root,check=True)
+                  assert hashlib.sha256((root/n).read_bytes()).hexdigest()==after[n],'GITHUB_TARGET_MISMATCH_'+n
+              subprocess.run(['php','-l',str(root/'private-moment-love-paid.php')],check=True)
+              source=(root/'private-moment-love-paid.php').read_text()
+              functions=source[source.index('function momClubGiftLimit('):source.index('function momClubGiftQuote(')]
+              fixture=(root/'fixture-body.php').read_text()
+              (root/'fixture.php').write_text('<?php\n'+functions+'\n'+fixture[5:])
+              subprocess.run(['php',str(root/'fixture.php')],check=True)
+              back=home+'/site-safeguard-backups'
+              try:f.mkd(back)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              back+='/club-gift-stop-20261212'
+              try:f.mkd(back)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              for n in names:
+                  f.storbinary('STOR '+back+'/'+n,io.BytesIO(old[n]))
+                  assert read(back+'/'+n)==old[n],'BACKUP_MISMATCH'
+              done=[]
+              try:
                   for n in names:
-                      b=io.BytesIO();f.retrbinary('RETR '+root+n,b.write)
-                      (p/(area+'-'+n)).write_bytes(b.getvalue())
-          with tarfile.open('/tmp/gift-source.tar.gz','w:gz') as t:
-              for file in p.iterdir():t.add(file,arcname=file.name)
-          print('SELECTED_FILES',sum(map(len,targets.values())))
+                      tmp=path(n)+'.gift-stop-stage'
+                      f.storbinary('STOR '+tmp,io.BytesIO((root/n).read_bytes()))
+                      assert read(tmp)==(root/n).read_bytes(),'UPLOAD_MISMATCH'
+                      f.rename(tmp,path(n));done.append(n)
+                  assert all(hashlib.sha256(read(path(n))).hexdigest()==after[n] for n in names),'POST_VERIFY_FAILED'
+              except BaseException:
+                  for n in reversed(done):
+                      f.storbinary('STOR '+path(n),io.BytesIO(old[n]))
+                  raise
+          print('GIFT_STOP_RELEASE_OK')
           PY
-          openssl rand -hex 32 > /tmp/gift-pass
-          openssl pkeyutl -encrypt -pubin -inkey /tmp/gift-public.pem -in /tmp/gift-pass -out /tmp/gift-key.enc
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/gift-pass -in /tmp/gift-source.tar.gz -out /tmp/gift-source.enc
-          mkdir -p /tmp/gift-encrypted
-          cp /tmp/gift-key.enc /tmp/gift-source.enc /tmp/gift-encrypted/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gift-source-encrypted
-          path: /tmp/gift-encrypted/
-          retention-days: 1
