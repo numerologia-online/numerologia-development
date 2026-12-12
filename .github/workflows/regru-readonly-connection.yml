@@ -1,4 +1,4 @@
-name: Audit live Club checkout source
+name: Publish Club cash-only checkout
 on:
   push:
     branches: [main]
@@ -6,50 +6,131 @@ on:
 permissions:
   contents: read
 jobs:
-  audit:
+  publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Fetch encrypted checkout source
+      - name: Patch and verify live checkout
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/club-public.pem <<'KEY'
-          -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx44SH8h11ocWyprtY8Su
-          Z7BnhQCVuPmoaK6yqvvSc8FyxVJeIyPbpd4FyLoDCgsCXqj88StkLgGlcR1ZBRDS
-          P6am8+ZbHL7bLarU/kBKxipw6WkueMgNdfrVV+3uTljP0cU000JC10O55Mrrm+u0
-          cjBny8NBbYWL0CzYxUA/qJxxHwWeOm1oSw3lLdzA8NyMfsJICV4e8XYh27MhxEch
-          346AMY9OCyzft9daeMYgFJUTNj+wWawvHBhkT1f15ABMr6FGMZ188N2Ej01VC2Yk
-          6NCb/zROOGACP2XMfoyjwRf2mZVvjVGiF7X8TIef5+G4Dv4ISERD2BYMMr19Rjx5
-          1QIDAQAB
-          -----END PUBLIC KEY-----
-          KEY
-          python3 - <<'PY'
-          import ftplib,ssl,io,os,pathlib,tarfile
-          p=pathlib.Path('/tmp/club-source');p.mkdir()
-          targets={'private':['wallet-real-payment.php','referral-redemptions.php','wallet-real.php'],
-                   'web':['club-checkout.js','wallet-client.js','account-browser.js']}
+          cat > /tmp/club.patch <<'PATCH'
+          --- web-club-checkout.js
+          +++ web-club-checkout.js
+          @@ -32,15 +32,15 @@
+             if(!integer(available))throw Error("WALLET_UNAVAILABLE");
+             if(quote.club_active===true)return {accountId,balance:available,active:true,expires,test:wallet.test};
+             if(quote.ready!==true||!integer(amount)||amount===0)throw Error("QUOTE_UNAVAILABLE");
+          -  return {accountId,balance:available,amount,bonusAvailable:quote.test===false?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0,missing:Math.max(0,amount-available),active:false,test:wallet.test};
+          +  return {accountId,balance:available,amount,bonusAvailable:0,missing:Math.max(0,amount-available),active:false,test:wallet.test};
+           }
+           export async function confirmClub(state,request=walletRequest){
+          -  if(!state||state.active||state.missing!==0||!integer(state.amount)||state.amount===0||state.balance<state.amount-(state.selectedBonus||0))throw Error("NOT_CONFIRMED");
+          +  if(!state||state.active||state.missing!==0||!integer(state.amount)||state.amount===0||state.balance<state.amount)throw Error("NOT_CONFIRMED");
+             const session=await request("session");
+             if(session.authenticated!==true||String(session.account?.id)!==state.accountId)throw Error("ACCOUNT_CHANGED");
+             const {key,value}=purchaseKey(state.accountId);
+             try{
+          -    const result=await request("wallet_buy",{item:state.selectedBonus>0?{...PRODUCT,use_bonus:true,expected_bonus_kopeks:state.selectedBonus}:PRODUCT,request_key:value,expected_price_kopeks:state.amount});
+          +    const result=await request("wallet_buy",{item:PRODUCT,request_key:value,expected_price_kopeks:state.amount});
+               if(result.test!==state.test||!result.entitlement_id)throw Error("PURCHASE_UNCONFIRMED");
+               clearKey(key);
+               return result;
+          @@ -85,21 +85,13 @@
+               button("Готово",()=>modal.close());return;
+             }
+             text(rub(state.amount)+" в месяц","ncc-price");showBalance(state.balance);
+          -  if(state.bonusAvailable>0){
+          -    const label=el("label");const check=el("input");check.type="checkbox";check.checked=Boolean(state.selectedBonus);
+          -    label.style.cssText="display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;color:#111;margin:14px 0";
+          -    check.style.cssText="width:22px;height:22px;flex-shrink:0;accent-color:#176048";
+          -    label.append(check,document.createTextNode(" Использовать "+(state.bonusAvailable/100).toLocaleString("ru-RU")+" бонусных баллов"));body.append(label);
+          -    check.addEventListener("change",()=>{state.selectedBonus=check.checked?state.bonusAvailable:0;state.missing=Math.max(0,state.amount-state.selectedBonus-state.balance);render(state);});
+          -    text("Бонусы не выводятся. Скидка действует только на эту покупку.","ncc-muted");
+          -  }
+             if(state.missing>0){
+               text("Для подключения Клуба необходимо пополнить баланс ещё на "+rub(state.missing)+".");
+               button("Пополнить баланс",()=>openTopup(state));return;
+             }
+          -  text(state.selectedBonus ? "Бонусами: "+(state.selectedBonus/100).toLocaleString("ru-RU")+" баллов. Деньгами: "+rub(state.amount-state.selectedBonus)+"." : "На балансе достаточно средств для подключения Клуба.");
+          +  text("На балансе достаточно средств для подключения Клуба.");
+             text("Оплата с баланса за один месяц. Автопродление не включается.","ncc-muted");
+          -  button("Подключить Клуб за "+rub(state.amount-(state.selectedBonus||0))+(state.selectedBonus?" с учётом бонусов":""),async()=>{
+          +  button("Подключить Клуб за "+rub(state.amount),async()=>{
+               if(busy)return;busy=true;close.disabled=true;
+               const token=version;body.replaceChildren(el("p","Подключаем Клуб…"));
+               try{
+          --- web-wallet-client.js
+          +++ web-wallet-client.js
+          @@ -175,7 +175,7 @@
+             const giftLimit=Number.isSafeInteger(quote.club_gift_limit)&&quote.club_gift_limit===10?10:5;
+             const isGift=item?.product_code==="moment_question"&&quote.test===false&&amount===0&&Number.isSafeInteger(quote.club_gift_remaining)&&quote.club_gift_remaining>0&&quote.club_gift_remaining<=giftLimit;
+             if(!Number.isSafeInteger(amount)||amount<0||(amount===0&&!isGift)){unavailable("Не удалось проверить стоимость.");return;}
+          -  const availableBonus=quote.test===false?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0;
+          +  const availableBonus=quote.test===false&&quote.kind!=="subscription"?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0;
+             let selectedBonus=0;
+             const regular=Number(quote.regular_price_kopeks);
+             const isClubDeal=quote.club_active===true&&regular>amount;
+          --- private-wallet-real.php
+          +++ private-wallet-real.php
+          @@ -427,7 +427,7 @@
+                   fn($code,$resource)=>naRealWalletHasAccess($db,$account,$code,$resource),[],
+                   $materialReady);
+               $item=$quote['items'][0];
+          -    return ['bonus_available_kopeks'=>nrAvailable($db,(string)$account['id']),
+          +    return ['bonus_available_kopeks'=>$item['kind']==='subscription'?0:nrAvailable($db,(string)$account['id']),
+                   'price_kopeks'=>$item['price_kopeks'],
+                   'regular_price_kopeks'=>naCatalogResolve($input,false)['price_kopeks'],
+                   'club_price_kopeks'=>naCatalogResolve($input,true)['price_kopeks'],
+          PATCH
+          cat > /tmp/club_deploy.py <<'PY'
+          import ftplib,ssl,io,os,pathlib,subprocess,hashlib
+          names={'web-club-checkout.js': '/www/xn--c1adkkdfjbp1a4l.online/club-checkout.js', 'web-wallet-client.js': '/www/xn--c1adkkdfjbp1a4l.online/wallet-client.js', 'private-wallet-real.php': '/private/numi-account-20261031/wallet-real.php'}
+          before={'web-club-checkout.js': '2cf636b1921c8aeff7c86ff20a779ddeaaa11df30e14f103c096cb5d5bb64cbf', 'web-wallet-client.js': 'c0320762e110cfa212a7dc0ad744851b6b4c511f5224baa114b410b95187efcb', 'private-wallet-real.php': '5cde15fbb4bfed95faa57d797d6b0b4692452f717969a9e89dfd5d056b6e8aab'}
+          after={'web-club-checkout.js': '3e207e8351203631826a1f29c46a11f42e6e71f1989535174a4521b3e5817ea5', 'web-wallet-client.js': 'aba8f89730a420a1fad6a6e8dafa95c46cd3c1b22f4a97aeb252a656daeccdf7', 'private-wallet-real.php': '18af1c5c6727ed299b71c80c1d0cd61857ba36ddbab75d02a83b1560230a4d23'}
+          root=pathlib.Path('/tmp/club-release');root.mkdir()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/')
-              for area,names in targets.items():
-                  root=home+('/private/numi-account-20261031/' if area=='private' else '/www/xn--c1adkkdfjbp1a4l.online/')
-                  for n in names:
-                      b=io.BytesIO();f.retrbinary('RETR '+root+n,b.write)
-                      (p/(area+'-'+n)).write_bytes(b.getvalue())
-          with tarfile.open('/tmp/club-source.tar.gz','w:gz') as t:
-              for file in p.iterdir():t.add(file,arcname=file.name)
-          print('SELECTED_FILES',sum(map(len,targets.values())))
+           f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+           home=f.pwd().rstrip('/')
+           for n,rel in names.items():
+            b=io.BytesIO();f.retrbinary('RETR '+home+rel,b.write)
+            if hashlib.sha256(b.getvalue()).hexdigest()!=before[n]:raise RuntimeError('Live source changed: '+n)
+            (root/n).write_bytes(b.getvalue())
+          original=pathlib.Path('/tmp/club-original');original.mkdir()
+          for n in names:(original/n).write_bytes((root/n).read_bytes())
+          subprocess.run(['patch','-d',str(root),'-p0','--batch','--forward','-i','/tmp/club.patch'],check=True)
+          for n in names:
+           if hashlib.sha256((root/n).read_bytes()).hexdigest()!=after[n]:raise RuntimeError('Patch mismatch: '+n)
+           if n.endswith('.js'):subprocess.run(['node','--check',str(root/n)],check=True)
+           else:subprocess.run(['php','-l',str(root/n)],check=True)
+          # The production checkout refuses any bonus discount for a subscription.
+          s=(root/'private-wallet-real.php').read_text();assert "nrCheckoutSplit($db,(string)$account['id'],$input,$price)" in s
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+           f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+           home=f.pwd().rstrip('/')
+           staged=[];promoted=[]
+           try:
+            for n,rel in names.items():
+             dest=home+rel;tmp=dest+'.club-cash-only-20261212.tmp'
+             f.storbinary('STOR '+tmp,io.BytesIO((root/n).read_bytes()))
+             check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
+             if hashlib.sha256(check.getvalue()).hexdigest()!=after[n]:raise RuntimeError('Staging mismatch: '+n)
+             staged.append((n,dest,tmp))
+            for n,dest,tmp in staged:
+             f.rename(tmp,dest);promoted.append((n,dest))
+            for n,dest in promoted:
+             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
+             if hashlib.sha256(check.getvalue()).hexdigest()!=after[n]:raise RuntimeError('Readback mismatch: '+n)
+            print('CLUB_CASH_ONLY_DEPLOYED',','.join(names))
+           except Exception:
+            for n,dest in reversed(promoted):
+             try:f.storbinary('STOR '+dest,io.BytesIO((pathlib.Path('/tmp/club-original')/n).read_bytes()))
+             except Exception as e:print('ROLLBACK_FAILED',n,type(e).__name__)
+            raise
+           finally:
+            for _,_,tmp in staged:
+             try:f.delete(tmp)
+             except Exception:pass
           PY
-          openssl rand -hex 32 > /tmp/club-pass
-          openssl pkeyutl -encrypt -pubin -inkey /tmp/club-public.pem -in /tmp/club-pass -out /tmp/club-key.enc
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/club-pass -in /tmp/club-source.tar.gz -out /tmp/club-source.enc
-          mkdir -p /tmp/club-encrypted
-          cp /tmp/club-key.enc /tmp/club-source.enc /tmp/club-encrypted/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: club-checkout-source-encrypted
-          path: /tmp/club-encrypted/
-          retention-days: 1
+          python3 /tmp/club_deploy.py
