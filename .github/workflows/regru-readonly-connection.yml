@@ -1,4 +1,4 @@
-name: Publish Club bonus terms
+name: Put 300 questions first
 on:
   push:
     branches: [main]
@@ -11,64 +11,50 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
-      - name: Apply exact checked copy with backup and readback
+      - name: Reorder two homepage cards with backup and readback
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,time
-          edits={
-            'index.html':(
-              '          <div class="numi-pricing-frame">',
-              '          <p class="numi-pricing-plan-note">После первой подтверждённой оплаты Клуба и каждого оплаченного продления начисляются 490 бонусов на отдельный счёт. Ими можно оплатить до 100% стоимости вопросов и больших разборов. Подписку бонусами оплатить нельзя.</p>\n          <div class="numi-pricing-frame">'
-            ),
-            'prices.html':(
-              '    <div class="club-feature"><span>Ежемесячная подписка</span><strong>490&nbsp;₽ / мес.</strong></div>',
-              '    <div class="club-feature"><span>Ежемесячная подписка</span><strong>490&nbsp;₽ / мес.</strong></div>\n    <p class="note">После первой подтверждённой оплаты и каждого оплаченного продления Клуба начисляются 490 бонусов на отдельный счёт. Ими можно оплатить до 100% стоимости вопросов и больших разборов, но нельзя оплатить подписку.</p>'
-            ),
-            'offer.html':(
-              'За новые подписки подарочные вопросы больше не предоставляются. После использования подарочных вопросов действуют клубные цены.',
-              'За новые подписки подарочные вопросы больше не предоставляются. После использования подарочных вопросов действуют клубные цены. После первой подтверждённой оплаты Клуба и каждого оплаченного продления на отдельный бонусный счёт начисляются 490 бонусов. Бонусами можно оплатить до 100% стоимости вопросов и больших разборов, но нельзя оплатить подписку полностью или частично. Бонусы не являются деньгами и не выводятся. При возврате оплаты подписки начисление за неё исключается из доступного бонусного остатка.'
-            )
-          }
+          import ftplib,ssl,io,os,hashlib
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/index.html'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              old={};new={}
-              for n,(a,b) in edits.items():
-                  data=read(web+n)
-                  assert data.count(a.encode())==1,'COPY_BASELINE_CHANGED_'+n
-                  assert b.encode() not in data,'COPY_ALREADY_CHANGED_'+n
-                  old[n]=data;new[n]=data.replace(a.encode(),b.encode(),1)
+              old=read(path)
+              text=old.decode('utf-8')
+              marker='<section class="products" aria-label="Направления расчётов">'
+              assert text.count(marker)==1,'CATALOG_BASELINE'
+              start=text.index(marker);end=text.index('</section>',start)
+              section=text[start:end]
+              lines=section.splitlines(keepends=True)
+              day=[i for i,l in enumerate(lines) if 'class="product-card day"' in l]
+              question=[i for i,l in enumerate(lines) if 'class="product-card horary"' in l]
+              assert len(day)==len(question)==1 and day[0]==1 and question[0]>day[0],'CARD_ORDER_BASELINE'
+              card=lines.pop(question[0]);lines.insert(day[0],card)
+              desired=text[:start]+''.join(lines)+text[end:]
+              assert desired.count('class="product-card horary"')==1
+              assert desired.count('class="product-card day"')==1
+              new=desired.encode('utf-8')
               back=home+'/site-safeguard-backups'
               try:f.mkd(back)
               except ftplib.error_perm as e:
                   if not str(e).startswith('550'):raise
-              back+='/club-bonus-copy-20261212'
-              try:f.mkd(back)
-              except ftplib.error_perm as e:
-                  if not str(e).startswith('550'):raise
-              for n in edits:
-                  f.storbinary('STOR '+back+'/'+n,io.BytesIO(old[n]))
-                  assert read(back+'/'+n)==old[n],'BACKUP_MISMATCH'
-              done=[]
-              try:
-                  for n in edits:
-                      assert read(web+n)==old[n],'CONCURRENT_CHANGE_'+n
-                      tmp=web+n+'.club-bonus-copy-stage'
-                      f.storbinary('STOR '+tmp,io.BytesIO(new[n]))
-                      assert read(tmp)==new[n],'STAGE_MISMATCH'
-                      f.rename(tmp,web+n);done.append(n)
-                  assert all(read(web+n)==new[n] for n in edits),'POST_VERIFY_FAILED'
-              except BaseException:
-                  for n in reversed(done):
-                      f.storbinary('STOR '+web+n,io.BytesIO(old[n]))
-                  raise
-          print('CLUB_BONUS_COPY_OK')
+              back+='/homepage-question-first-20261212.html'
+              f.storbinary('STOR '+back,io.BytesIO(old))
+              assert read(back)==old,'BACKUP_FAILED'
+              assert read(path)==old,'CONCURRENT_CHANGE'
+              tmp=path+'.questions-first-stage'
+              f.storbinary('STOR '+tmp,io.BytesIO(new))
+              assert read(tmp)==new,'STAGE_FAILED'
+              f.rename(tmp,path)
+              if read(path)!=new:
+                  f.storbinary('STOR '+path,io.BytesIO(old))
+                  raise RuntimeError('POST_VERIFY_FAILED')
+          print('HOMEPAGE_QUESTIONS_FIRST_OK')
           PY
