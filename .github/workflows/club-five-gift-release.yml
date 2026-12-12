@@ -10,27 +10,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Locate live gift grant and wording without changes
+      - name: Collect encrypted live gift source
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
+          cat > /tmp/gift-public.pem <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx9fEIkGPhNyRzYStD3ee
+          nJfss8x0QxYWTVYcISPxqDByQMVfyFGQbKoBQ3QLnq5KmUSCXzA0qfGEnX+2FI3h
+          MxJi8oCwY+0tGOidiS8nqiZTbWv1BZStlQDv27Um6vHLM8qobxhWmGB/u5Ckclov
+          1FkgGjqZmE9dJYBqGbmwaEUVUOlFzwRTF6Hz5vCjSMDenfOCveJTFbVD5MDL6U9J
+          Qz7WHTWOPirJVyWOr6Kwi2ahmV8OMC2uLmsvfVgbA8l46scO24USoZNYlTgowieY
+          TUhu3dm65IQMeM6C02vED9kXsXCNI5ReaZd7m3G2nwlXi0a+GMss7utniLsUfqRu
+          MQIDAQAB
+          -----END PUBLIC KEY-----
+          KEY
           python3 - <<'PY'
-          import ftplib,ssl,io,os,re
+          import ftplib,ssl,io,os,pathlib,tarfile,hashlib,json
+          p=pathlib.Path('/tmp/gift-source');p.mkdir()
+          targets={'private':['moment-love-paid.php','core.php','subscriptions.php'],
+                   'web':['index.html','prices.html','offer.html','wallet-client.js']}
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              roots=[home+'/private/numi-account-20261031/',home+'/www/xn--c1adkkdfjbp1a4l.online/']
-              names=[('private',n) for n,_ in f.mlsd(roots[0]) if n.endswith(('.php','.json','.js'))]
-              names += [('web',n) for n,_ in f.mlsd(roots[1]) if n.endswith(('.php','.html','.js'))]
-              for area,n in names:
-                  if len(n)>120:continue
-                  b=io.BytesIO()
-                  try:f.retrbinary('RETR '+roots[0 if area=='private' else 1]+n,b.write)
-                  except ftplib.error_perm:continue
-                  if b.tell()>1000000:continue
-                  lines=b.getvalue().decode('utf-8','replace').splitlines()
-                  hits=[(i+1,l.strip()[:160]) for i,l in enumerate(lines) if re.search(r'(5.{0,50}(?:вопрос|question)|(?:free|gift|подар|бесплат).{0,55}(?:вопрос|question)|(?:вопрос|question).{0,55}(?:free|gift|подар|бесплат))',l,re.I)]
-                  if hits:
-                      print('MATCH',area,n, 'lines',[(i,re.sub(r'[A-Za-z0-9_=-]{32,}','[redacted]',t)) for i,t in hits[:12]])
+              for area,names in targets.items():
+                  root=home+('/private/numi-account-20261031/' if area=='private' else '/www/xn--c1adkkdfjbp1a4l.online/')
+                  for n in names:
+                      b=io.BytesIO();f.retrbinary('RETR '+root+n,b.write)
+                      (p/(area+'-'+n)).write_bytes(b.getvalue())
+          with tarfile.open('/tmp/gift-source.tar.gz','w:gz') as t:
+              for file in p.iterdir():t.add(file,arcname=file.name)
+          print('SELECTED_FILES',sum(map(len,targets.values())))
           PY
+          openssl rand -hex 32 > /tmp/gift-pass
+          openssl pkeyutl -encrypt -pubin -inkey /tmp/gift-public.pem -in /tmp/gift-pass -out /tmp/gift-key.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:/tmp/gift-pass -in /tmp/gift-source.tar.gz -out /tmp/gift-source.enc
+          mkdir -p /tmp/gift-encrypted
+          cp /tmp/gift-key.enc /tmp/gift-source.enc /tmp/gift-encrypted/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gift-source-encrypted
+          path: /tmp/gift-encrypted/
+          retention-days: 1
