@@ -51,3 +51,5 @@ jobs:
               try:print('INTIMACY_CONFIG',f.size(private+'intimacy-live-config.php')>0)
               except ftplib.error_perm:print('INTIMACY_CONFIG_MISSING')
           PY
+
+# rerun after release marker check
