@@ -1,0 +1,25 @@
+name: Audit live club payment route
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-live-club-route.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read public checkout assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          curl -fsSL --max-time 25 "$BASE/club-checkout.js?v=club-terms-20261213" -o /tmp/club-checkout.js
+          curl -fsSL --max-time 25 "$BASE/account-browser.js?v=external-prepared-20261213" -o /tmp/account-browser.js
+          grep -q 'subscription_checkout' /tmp/club-checkout.js
+          grep -q 'location.assign(url.href)' /tmp/club-checkout.js
+          grep -q 'numi:club-topup-open' /tmp/club-checkout.js
+          grep -q 'window.Telegram.WebApp.openLink(preparedTopup.url)' /tmp/account-browser.js
+          printf 'CLUB_DIRECT_SUBSCRIPTION_INSIDE_TELEGRAM=YES\nCLUB_TOPUP_EXTERNAL_BROWSER=YES\n'
+          sha256sum /tmp/club-checkout.js /tmp/account-browser.js
