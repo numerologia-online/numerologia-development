@@ -40,6 +40,8 @@ jobs:
                       for term in ['function updateTopicLabels','const available=','const pending=','state.textContent=','menSaleIds','function renderQuestions','function verifySales','q.category===\'men\'','showComingSoon','moment-question-chevron']:
                           pos=s.find(term);print('ANCHOR',term,'COUNT',s.count(term),'EXCERPT',repr(s[max(0,pos-100):pos+300]) if pos>=0 else '')
                   if name=='HTML':
+                      print('MEN_STYLE_LINES',[line.strip() for line in s.splitlines() if 'men-question-' in line][:25])
+                      print('SCRIPT_LINES',[line.strip() for line in s.splitlines() if 'moment.js?v=' in line][:3])
                       print('SCRIPT',re.findall(r'src="[^"]*moment\\.js[^"]*"',s))
                   if name=='STATUS':
                       print('MEN_STATUS_PRESENT',"'men_ids'" in s)
