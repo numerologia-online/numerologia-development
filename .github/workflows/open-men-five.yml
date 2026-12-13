@@ -1,0 +1,79 @@
+name: Open first five Men questions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/open-men-five.yml']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify live gates and publish five-ID marker
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,hashlib,datetime,urllib.request
+          expected=['men-012','men-006','men-007','men-008','men-001']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              marker=private+'moment-men-sales-enabled.json'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              try:
+                  current=read(marker)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+                  current=None
+              assert current is None,'MARKER_ALREADY_EXISTS'
+              generator=read(private+'moment-men25.php')
+              assert hashlib.sha256(generator).hexdigest()=='e6b48921e6fc79d75794e20c2ef20e370f8ebcd1e655dee8985c54e36ad41342','GENERATOR_CHANGED'
+              source=generator.decode()
+              questions=json.loads(source.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+              assert len(questions)==25
+              assert [q['id'] for q in questions[:5]]==expected
+              assert [q['id'] for q in questions if q['planned_sale']]==expected
+              catalog=json.loads(read(web+'questions.json'))
+              assert [q['id'] for q in catalog['questions'] if q['category']=='men'][:5]==expected
+              js=read(web+'moment.js')
+              assert hashlib.sha256(js).hexdigest()=='9d39e1c7fca29108a942b39e4a3cffdcbd66e738669833207734571b7c1bf0e5','UI_CHANGED'
+              ui=js.decode()
+              assert "group.dataset.category==='men'?menSaleIds.size" in ui
+              assert "status.textContent='В разработке'" in ui
+              assert "q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)" in ui
+              assert "q.category==='men'&&(ownerMode||menSaleIds.has(q.id))" in ui
+              assert "'men_ids'=>(naRealWalletGate(naRealWalletConfig())?momMenSaleIds():[])" in read(web+'sales-status.php').decode()
+              gate=read(private+'moment-love-paid.php').decode()
+              assert "momMenQuestionEnabled($input['question_id'])" in gate
+              assert "momMenQuestionEnabled($p['id'])" in gate
+              assert "momMenQuestionEnabled(" in read(private+'fulfillment.php').decode()
+              assert f.size(private+'intimacy-live-config.php')>0
+              payload=(json.dumps(expected,ensure_ascii=False)+'\n').encode()
+              tmp=marker+'.release.tmp'
+              f.storbinary('STOR '+tmp,io.BytesIO(payload))
+              assert read(tmp)==payload
+              try:
+                  assert read(web+'moment.js')==js and read(marker)==current
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              else:
+                  raise AssertionError('MARKER_APPEARED')
+              f.rename(tmp,marker)
+              try:
+                  assert read(marker)==payload
+                  url='https://нумерология-онлайн.рф/moment/sales-status.php'
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache'}),timeout=30) as resp:
+                      status=json.load(resp)
+                  assert status.get('ok') is True and status.get('men_ids')==expected,('PUBLIC_STATUS',status.get('men_ids'))
+                  print('MEN_FIVE_PUBLIC_OK',expected,'OTHER_20_CLOSED')
+              except Exception:
+                  f.delete(marker)
+                  raise
+          PY
