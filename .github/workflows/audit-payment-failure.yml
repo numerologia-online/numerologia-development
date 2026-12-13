@@ -26,11 +26,10 @@ jobs:
                   print('FILE',name,'SHA',hashlib.sha256(b.getvalue()).hexdigest())
                   if name=='wallet-real.php':
                       section=s[s.find('function naRealWalletConfig()'):s.find('function naRealWalletGate(')]
-                      print('CONFIG_REFERENCES',re.findall(r"[A-Za-z0-9_-]+(?:config|credentials)[A-Za-z0-9_.-]*\\.php",section,re.I))
-                      print('CONFIG_KEYS',re.findall(r"\\['([a-z_]*(?:shop|secret|key|token)[a-z_]*)'\\]",section))
+                      print('CONFIG_LOADER_LINES',[line.strip()[:140] for line in section.splitlines() if 'require' in line or 'include' in line or 'return ' in line][:12])
                   if name=='wallet-real-payment.php':
                       section=s[s.find('function naRealPaymentTransport('):s.find('function naRealWalletCreatePayment(')]
-                      print('TRANSPORT_KEY_REFERENCES',re.findall(r"\\['([a-z_]*(?:shop|secret|key|token)[a-z_]*)'\\]",section))
+                      print('TRANSPORT_CONFIG_LINES',[line.strip()[:140] for line in section.splitlines() if 'config[' in line][:12])
                   for line in s.splitlines():
                       if re.search(r'function .*([Yy]oo|[Pp]ayment|[Cc]onfig|[Ww]allet)|api\\.yookassa\\.ru|cancellation_details|payment_method|confirmation|capture|receipt|idempotence|authorization|webhook|auto_renew|save_payment_method',line):
                           if re.search(r'(secret|password|token|key)\s*=',line,re.I):continue
