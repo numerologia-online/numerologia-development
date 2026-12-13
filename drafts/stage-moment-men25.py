@@ -86,10 +86,10 @@ def main():
     m=match_once(s,r"(?m)^([ \t]*const available=)([^;\n]+);",'CATEGORY_AVAILABLE')
     line=m.group(0)
     s=once(s,line,m.group(1)+'('+m.group(2)+")||(group.dataset.category==='men'&&menSaleIds.size>0);",'CATEGORY_FLAG')
-    a=match_once(s,r"(?m)^[ \t]*loveSales=response\.ok&&status\?\.ok===true&&status\?\.love===true;[ \t]*$",'STATUS_READ').group(0)
-    s=once(s,a,a+"\n      menSaleIds=new Set(response.ok&&status?.ok===true&&Array.isArray(status.men_ids)?status.men_ids:[]);",'STATUS_IDS')
-    a=match_once(s,r"\}catch\(_\)\{loveSales=false;[^\n}]*\}",'STATUS_ERROR').group(0)
-    s=once(s,a,a[:-1]+'menSaleIds=new Set();}','STATUS_RESET')
+    a=match_once(s,r"(?m)^[ \t]*loveSales=status\?\.ok===true&&status\?\.love===true;[ \t]*$",'STATUS_READ').group(0)
+    s=once(s,a,a+"\n      menSaleIds=new Set(status?.ok===true&&Array.isArray(status.men_ids)?status.men_ids:[]);",'STATUS_IDS')
+    a=match_once(s,r"(?m)^[ \t]*salesCheckFailed=true;[ \t]*$",'STATUS_ERROR').group(0)
+    s=once(s,a,a+"\n      menSaleIds=new Set();",'STATUS_RESET')
     # The pair entry is shared with Love. Preserve all unrelated availability logic.
     a=match_once(s,r"(?m)^[ \t]*if\(\(ownerMode\|\|loveSales\)\s*&&\s*q\.category==='love'\s*&&\s*q\.mode==='partner'\)\{",'PAIR_RENDER').group(0)
     s=once(s,a,"      if(q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)){\n        b.append(elem('span','category-state','В разработке'));\n      }\n"+a.replace("(ownerMode||loveSales) && q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))").replace("(ownerMode||loveSales)&&q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))"),'QUESTION_RENDER')
@@ -125,3 +125,4 @@ def main():
     subprocess.run(['node','--check',str(out/'moment'/'moment.js')],check=True)
     print('STAGED ONLY: owner preview 25; public sales remain off until activation JSON is installed as moment-men-sales-enabled.json.')
 if __name__=='__main__':main()
+
