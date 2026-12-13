@@ -1,0 +1,107 @@
+name: Test three revised Men calculations for owner only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-men-three-indicators.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Preserve public answers and two approved questions
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,datetime,json,subprocess,pathlib
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          revised={'men-006':['mp:личный_год','mp:личный_месяц'],'men-008':['s:притяжение','s:эмоциональное_взаимодействие','wp:личный_месяц','mp:личный_месяц'],'men-001':['m:loveHeart','s:суть_пары','mp:личный_год']}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              paths=[private+'moment-men25.php',web+'owner-ai.php']
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old={p:read(p) for p in paths}
+              gen=old[paths[0]].decode();owner=old[paths[1]].decode()
+              assert 'momMenOwnerRevisedGenerate' not in gen
+              q=json.loads(gen.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+              assert len(q)==25 and [x['id'] for x in q if x['planned_sale']]==['men-012','men-006','men-007','men-008','men-001']
+              assert 'naTestOwner($account)' in owner
+              call="($id==='men-006'?momMenOwnerMeetingGenerate($birth,$other,$asOf):momMenGenerate($birth,$other,$asOf,$id))"
+              assert owner.count(call)==1 and owner.index('naTestOwner($account)')<owner.index(call)
+              assert "momMenGenerate($p['self'],$p['other'],$p['date'],$p['id'])" in read(private+'moment-love-paid.php').decode()
+              start=gen.index('function momMenMessages(')
+              end=gen.index('\nfunction momMenGenerate(',start)
+              helper=gen[start:end].replace('function momMenMessages(','function momMenOwnerRevisedMessages(',1)
+              anchor='    $q=momMenQuestion($id);'
+              mapping=json.dumps(revised,ensure_ascii=False,separators=(',',':'))
+              helper=helper.replace(anchor,anchor+"\n    $revised=json_decode('"+mapping+"',true,32,JSON_THROW_ON_ERROR);\n    if(!isset($revised[$id]))return momMenMessages($woman,$man,$asOf,$id);\n    $q['indicators']=$revised[$id];",1)
+              a='Интерпретируй все переданные показатели по их старшинству: первый определяет основной вывод, второй раскрывает причины и детали, каждый следующий уточняет и дополняет предыдущие. Не меняй порядок важности. Вспомогательные личные периоды уточняют основной вывод, а не заменяют его.'
+              b='Интерпретируй показатели согласно полю «приоритет»: первый определяет основной вывод, второй раскрывает причины и детали, каждый следующий уточняет предыдущие. Величина числа не определяет важность показателя. Объедини значения в единый ответ на вопрос, не описывай показатели по отдельности.'
+              assert helper.count(a)==1;helper=helper.replace(a,b,1)
+              anchor='    return [[\'role\'=>\'system\',\'content\'=>$system],'
+              assert helper.count(anchor)==1
+              helper=helper.replace(anchor,"    if($id==='men-006')$system.=\"\\nОпредели причину отсутствия инициативы именно сейчас. Не считай желание встретиться установленным фактом. Объясняй просто и конкретно.\";\n"+anchor,1)
+              helper+="\nfunction momMenOwnerRevisedGenerate(string $woman,string $man,string $asOf,string $id): string {\n    return niCloudCall(momMenOwnerRevisedMessages($woman,$man,$asOf,$id),2800,'google/gemini-3-flash-preview','momLoveValidate');\n}\n"
+              gen2=gen+'\n// Owner-only revised calculations; original public functions remain intact.\n'+helper
+              replacement="(in_array($id,['men-006','men-008','men-001'],true)?momMenOwnerRevisedGenerate($birth,$other,$asOf,$id):momMenGenerate($birth,$other,$asOf,$id))"
+              owner2=owner.replace(call,replacement,1)
+              assert gen2.startswith(gen) and owner2.replace(replacement,call,1)==owner
+              for name,value in [('moment-men25.php',gen2),('owner-ai.php',owner2)]:
+                  p=pathlib.Path('/tmp')/name;p.write_text(value);subprocess.run(['php','-l',str(p)],check=True)
+              pathlib.Path('/tmp/moment-love001.php').write_text('<?php // Isolated fixture.\n')
+              test=r"""<?php
+          function momLoveMatrix($d){return array_fill_keys(['left','leftNear','right','center','loveHeart','tailFirst','tailSecond','rightNear','top','bottom'],4);}
+          function momLovePair($a,$b){return array_fill_keys(['суть_пары','притяжение','эмоциональное_взаимодействие','конфликты','эмоциональные_качели'],15);}
+          function momLovePeriod($d,$as){return ['личный_год'=>9,'личный_месяц'=>1];}
+          require '/tmp/moment-men25.php';
+          $args=['1990-01-01','1991-01-01','2026-12-13'];
+          foreach(momMenQuestions() as $q){
+              $id=$q['id'];
+              $normal=momMenMessages(...[...$args,$id]);$revised=momMenOwnerRevisedMessages(...[...$args,$id]);
+              $n=['men-006'=>2,'men-008'=>4,'men-001'=>3][$id]??0;
+              if(!$n){if($normal!==$revised)exit(1);continue;}
+              $p=json_decode($revised[1]['content'],true)['показатели'];
+              if(count($p)!==$n||array_column($p,'приоритет')!==range(1,$n))exit(2);
+              foreach($p as $row){if(in_array($row['показатель'],['день рождения','центр личности'],true))exit(3);}
+              if($id==='men-006'&&array_column($p,'число')!==[9,1])exit(4);
+          }
+          echo "THREE_REVISED_OK; OTHER_22_IDENTICAL; ORIGINAL_PUBLIC_UNCHANGED\n";
+          """
+              pathlib.Path('/tmp/test-owner-revised.php').write_text(test)
+              subprocess.run(['php','/tmp/test-owner-revised.php'],check=True)
+              new={paths[0]:gen2.encode(),paths[1]:owner2.encode()}
+              backup=home+'/site-safeguard-backups/men-three-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              promoted=[]
+              try:
+                  for p in paths:put(p+'.owner-three.tmp',new[p])
+                  for p in paths:assert read(p)==old[p]
+                  for p in paths:
+                      f.rename(p+'.owner-three.tmp',p);promoted.append(p);assert read(p)==new[p]
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  base='https://'+domain+'/moment/'
+                  try:
+                      with urlopen(Request(base+'owner-ai.php',headers={'Cache-Control':'no-cache'}),timeout=20) as r:assert json.load(r).get('owner') is not True
+                  except HTTPError as e:assert e.code in (401,403,405)
+                  with urlopen(Request(base+'sales-status.php?ownerthree=20261213',headers={'Cache-Control':'no-cache'}),timeout=20) as r:assert json.load(r).get('men_ids')==['men-012','men-006','men-007','men-008','men-001']
+                  print('THREE_OWNER_REVISED_PUBLISHED; TWO_APPROVED_UNCHANGED; PUBLIC_FIVE_UNCHANGED')
+              except Exception:
+                  for p in reversed(promoted):
+                      put(p+'.restore.tmp',old[p]);f.rename(p+'.restore.tmp',p)
+                  raise
+          PY
