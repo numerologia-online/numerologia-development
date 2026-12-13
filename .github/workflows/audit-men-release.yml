@@ -1,0 +1,48 @@
+name: Audit Men release anchors
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-men-release.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Inspect public Men gates and UI anchors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,re,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              marker=private+'moment-men-sales-enabled.json'
+              try:
+                  current=json.loads(read(marker));print('MARKER_PRESENT',current)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+                  print('MARKER_ABSENT')
+              for name,path in [('JS',web+'moment.js'),('HTML',web+'index.html'),('STATUS',web+'sales-status.php'),('GEN',private+'moment-men25.php')]:
+                  b=read(path);s=b.decode('utf-8')
+                  print(name,'SHA256',hashlib.sha256(b).hexdigest(),'BYTES',len(b))
+                  if name=='JS':
+                      for term in ['function updateTopicLabels','const available=','const pending=','state.textContent=','menSaleIds','function renderQuestions','function verifySales','q.category===\'men\'','showComingSoon','moment-question-chevron']:
+                          pos=s.find(term);print('ANCHOR',term,'COUNT',s.count(term),'EXCERPT',repr(s[max(0,pos-100):pos+300]) if pos>=0 else '')
+                  if name=='HTML':
+                      print('SCRIPT',re.findall(r'src="[^"]*moment\\.js[^"]*"',s))
+                  if name=='STATUS':
+                      print('MEN_STATUS_PRESENT',"'men_ids'" in s)
+              cat=json.loads(read(web+'questions.json'))
+              rows=[q['id'] for q in cat['questions'] if q['category']=='men']
+              print('MEN_CATALOG',rows,'TITLE',next(x['title'] for x in cat['categories'] if x['id']=='men'))
+              try:print('INTIMACY_CONFIG',f.size(private+'intimacy-live-config.php')>0)
+              except ftplib.error_perm:print('INTIMACY_CONFIG_MISSING')
+          PY
