@@ -1,0 +1,64 @@
+name: Publish pearl sage consultation design
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/situation-pearl-20261213.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate and publish only consultation CSS
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import datetime,ftplib,ssl,io,os,pathlib,subprocess,json,hashlib
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          css=json.loads("\"\\n*{box-sizing:border-box}\\n:root{color-scheme:light;--ink:#304640;--muted:#586e64;--gold:#8c6b43;--edge:#c0d0c4}\\nbody{margin:0;min-height:100vh;background:radial-gradient(ellipse at 82% 0%,#eddae3 0,transparent 44%),radial-gradient(ellipse at 0% 50%,#dbeae2 0,transparent 58%),linear-gradient(160deg,#faf5f2,#f2f6ef);color:var(--ink);font:16px/1.48 system-ui,sans-serif}\\nmain{max-width:620px;margin:auto;padding:14px 15px 32px}\\n.back,button,.help-link{display:block;width:100%;border-radius:14px;padding:12px 14px;text-align:center;font:inherit;font-weight:650;text-decoration:none;min-height:44px;transition:transform .18s,box-shadow .22s,filter .22s}\\n.back,.secondary,.help-link{color:#344f45;border:1px solid #c4d2c8;background:linear-gradient(180deg,#ffffff,#e8efe8);box-shadow:inset 0 1px 0 #ffffffd9,0 3px 8px #5474611c}\\n.back{font-size:14px;padding:10px}\\n.hero{position:relative;text-align:center;padding:15px 6px 13px;overflow:hidden}\\n.eyebrow{color:var(--gold);font-size:10px;font-weight:600;letter-spacing:.18em;margin:0 0 10px}\\n.orbit{width:63px;height:63px;position:relative;margin:0 auto 10px;border-radius:50%;background:radial-gradient(circle at 32% 24%,#ffffff 0,#e6e9d8 18%,#a8c9b9 53%,#7fa59b 79%);border:1px solid #d9b786;box-shadow:0 0 28px #a6c8b977,inset -5px -5px 13px #657f6c55,inset 2px 3px 5px #fffc}\\n.orbit:before,.orbit:after{content:\\\"\\\";position:absolute;inset:8px -11px;border:1px solid #b58c53b8;border-radius:50%;transform:rotate(-35deg);box-shadow:0 0 9px #d6b77d70}\\n.orbit:after{inset:-5px 11px;transform:rotate(38deg);border-color:#91b7a59c;box-shadow:none}\\n.orbit span{position:absolute;z-index:1;top:3px;right:-5px;color:#fffaf0;font-size:19px;text-shadow:0 0 12px #c79855;animation:twinkle 3s ease-in-out infinite}\\n@keyframes twinkle{0%,100%{opacity:.55;transform:scale(.8)}50%{opacity:1;transform:scale(1.13)}}\\nh1{font:600 clamp(28px,7vw,39px)/1.12 Georgia,serif;letter-spacing:-.025em;margin:0 0 8px;color:#36564c;text-shadow:0 2px 12px #596f6122}\\n.intro{font-size:14px;margin:0 auto;color:#536a60;max-width:420px;line-height:1.45}\\n.card,.progress{position:relative;border:1px solid #d3ded2;border-radius:21px;background:linear-gradient(145deg,#ffffff 0%,#faf8f3 45%,#edf4ed 100%);box-shadow:inset 0 1px 0 #ffffffed,0 12px 27px #596f6122,0 2px 4px #59776818}\\n.card{padding:16px}\\n.progress{margin:0 0 13px;padding:13px 15px 14px}\\n.progress-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:650;margin-bottom:12px;gap:6px}\\n#step-label{color:var(--gold);font-variant-numeric:tabular-nums}\\n.segments{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}\\n.segments i{position:relative;display:grid;place-items:center;height:20px;border-radius:7px;background:linear-gradient(#ffffff,#e5eee7);border:1px solid #bfcec4;box-shadow:inset 0 2px 4px #627d6c1a;color:#536b60;font:600 10px system-ui;transition:background .4s,box-shadow .4s,color .3s}\\n.segments i.on{background:linear-gradient(155deg,#f5e4c3,#a6c9b5 40%,#719f88);border-color:#c5a36d;color:#254b3b;box-shadow:0 0 10px #91bea97a,inset 0 1px 1px #fff8}\\n.segments i.on:not(:has(+i.on)){animation:stepglow 1.4s ease-out}\\n@keyframes stepglow{0%{box-shadow:0 0 0 #e9c98500}35%{box-shadow:0 0 18px 4px #d8b66c8c}100%{box-shadow:0 0 10px #91bea97a}}\\nlabel{display:block;font-weight:650;margin:10px 0 6px;font-size:14px;color:#344f45}\\ninput,textarea{width:100%;border:1px solid #c1d0c5;border-radius:12px;padding:11px 12px;font:inherit;color:#29453b;background:linear-gradient(150deg,#ffffff,#fbfdfb);box-shadow:inset 0 3px 9px #59776818;outline:none;transition:border-color .22s,box-shadow .22s}\\ninput::placeholder,textarea::placeholder{color:#647a70;opacity:1}\\ninput:focus,textarea:focus{border-color:#b28a52;box-shadow:0 0 0 2px #d6b57644,inset 0 2px 8px #59776818}\\ntextarea{min-height:116px;resize:vertical;display:block}\\nsmall{display:block;color:#586e64;font-size:12px;margin:6px 0 0;line-height:1.45}\\n.field-aura{position:relative;border-radius:13px;isolation:isolate;padding:1px;background:#c4d2c8}\\n.field-aura:focus-within{background:linear-gradient(100deg,#b6d2c0,#d5a862,#8ebda8,#b6d2c0);box-shadow:0 0 16px #cda85e45}\\n.field-aura:after{content:\\\"\\\";position:absolute;z-index:2;pointer-events:none;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--sweep,0deg),transparent 0deg,transparent 285deg,#b88d4b88 310deg,#fbe6ae 340deg,transparent 360deg);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0}\\n@property --sweep{syntax:\\\"<angle>\\\";initial-value:0deg;inherits:false}\\n.field-aura:focus-within:after{animation:sweep 1.4s ease-out 1}\\n@keyframes sweep{0%{--sweep:0deg;opacity:0}15%{opacity:1}85%{opacity:1}100%{--sweep:360deg;opacity:0}}\\n.field-aura textarea{border:0}\\n.dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}\\n.dates>div{min-width:0;display:grid;grid-template-rows:42px 46px;align-items:end;gap:6px}\\n.dates label{font-size:13px;line-height:1.3;margin:0;align-self:start}\\n.dates label span{display:block;color:#586e64;font-size:11px;font-weight:400}\\n.dates input{font-size:15px;height:46px;min-width:0;padding:10px 8px}\\nbutton{position:relative;overflow:hidden;isolation:isolate;border:1px solid #9dbba9;color:#ffffff;margin-top:14px;background:linear-gradient(178deg,#759d8d 0%,#507b6b 43%,#3f6859 100%);box-shadow:inset 0 1px 1px #fff6,inset 0 -3px 4px #59776818,0 5px 0 #34594d,0 8px 15px #48655438;text-shadow:0 1px 3px #29463b55}\\nbutton:not(.secondary):before{content:\\\"\\\";position:absolute;inset:0;z-index:-1;background:linear-gradient(115deg,transparent 25%,#fff2 47%,#fff0 64%);transform:translateX(-100%);transition:transform .65s}\\nbutton:not(.secondary):hover:before,button:not(.secondary):focus-visible:before{transform:translateX(100%)}\\nbutton:active,.back:active,.help-link:active{transform:translateY(3px) scale(.99);box-shadow:inset 0 2px 5px #596f6122,0 1px 0 #34594d;filter:brightness(.93)}\\nbutton:disabled{opacity:.55;transform:none}\\n:focus-visible{outline:2px solid #8c6b43;outline-offset:3px}\\n#answer,.reply{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;color:#304640}\\n.user-turn,#question{white-space:pre-wrap;overflow-wrap:anywhere;background:#e8f1eb;border:1px solid #c3d6c8;border-radius:13px;padding:12px;margin:16px 0 9px;font-weight:600;color:#34594b}\\n.reply{margin-bottom:16px}#status,#follow-status,#safety-status{color:#8b6036;font-size:13px;margin:10px 0 0}\\n#status:empty,#follow-status:empty,#safety-status:empty{display:none}\\n#result{margin-top:12px}#follow-other-wrap{margin-top:8px}#follow-other-wrap summary{font-size:13px;color:var(--muted);cursor:pointer}\\n.help-link{margin-top:8px}#safety-copy{white-space:pre-wrap;line-height:1.6}#safety-panel h2{font:600 23px Georgia,serif;margin:0 0 10px;color:#36564c}\\n#safety-panel .orbit,#safety-panel button:before{animation:none}\\n.finish{font-size:14px;text-align:center;color:var(--muted);margin:12px 0 0}\\n[hidden]{display:none!important}\\n@media(max-width:350px){main{padding:10px 11px 25px}.card{padding:12px}.dates{gap:7px}.dates label{font-size:12px}.segments{gap:3px}}\\n@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}\\n\\n/* Pearl and sage palette: retain depth while keeping every input bright. */\\n.card,.progress{border-color:#d4dcd2;box-shadow:inset 0 1px 0 #fff,0 12px 27px #6b83731e,0 2px 4px #6b837312}\\n.field-aura{background:#c1d0c5}.field-aura textarea{background:#fff}\\n.dates input{background:#fff}\\nbutton.secondary,.back,.help-link{color:#36564b;background:linear-gradient(180deg,#fff,#edf3ed);border-color:#bdcec1;text-shadow:none;box-shadow:inset 0 1px 0 #fff,0 3px 7px #627b6620}\\nbutton:not(.secondary){background:linear-gradient(180deg,#719b8b,#507e6d 45%,#3e685a);border-color:#96b9a2}\\n#safety-panel{background:#fffdf9}\\n\"")
+          def blob(data):return hashlib.sha1(("blob "+str(len(data))+"\0").encode()+data).hexdigest()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              p=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old=read(p)
+              assert blob(old)=='7f5c767f482b19282d367e5a0ffa2dae66cec257','LIVE_FILE_CHANGED'
+              start,tail=old.decode().split('<style>',1)
+              _,end=tail.split('</style>',1)
+              new=(start+'<style>'+css+'</style>'+end).encode()
+              assert blob(new)=='441bc52b64e8c20d20ebc87980de458c5f2b3c55','PATCH_MISMATCH'
+              tmp=pathlib.Path('/tmp/owner-situation.php');tmp.write_bytes(new)
+              subprocess.run(['php','-l',str(tmp)],check=True)
+              s=new.decode()
+              pathlib.Path('/tmp/situation.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])
+              subprocess.run(['node','--check','/tmp/situation.js'],check=True)
+              assert 'color-scheme:light' in css and '.dates input{background:#fff}' in css and '.field-aura textarea{background:#fff}' in css and '@keyframes sweep' in css
+              backup=home+'/site-safeguard-backups/situation-pearl-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup);put(backup+'/old.php',old);put(backup+'/new.php',new)
+              assert read(p)==old
+              f.rename(backup+'/new.php',p)
+              try:
+                  assert read(p)==new
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  for suffix,data in [('?check=1',None),('',b'{"situation":"test"}')]:
+                      req=Request(origin+'/moment/owner-situation.php'+suffix,data=data,headers={'Cache-Control':'no-cache','Origin':origin,'Content-Type':'application/json'})
+                      try:r=urlopen(req,timeout=20)
+                      except HTTPError as e:r=e
+                      with r:assert r.status==403 and json.loads(r.read()).get('error')=='OWNER_LOGIN_REQUIRED'
+                  print('PEARL_LIVE_OK; CSS_ONLY; PHP_JS_VALID; GUEST_DENIED')
+              except Exception:
+                  put(backup+'/restore.php',old);f.rename(backup+'/restore.php',p);raise
+          
+          PY
