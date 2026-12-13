@@ -12,14 +12,14 @@ jobs:
       - name: Compare live domains and redirects
         run: |
           python3 - <<'PY'
-          import urllib.request,urllib.error,hashlib
+          import urllib.request,urllib.error,urllib.parse,hashlib
           for host in ['xn----8sbhhqijddjgdebdz2c2o.xn--p1ai','xn--c1adkkdfjbp1a4l.online']:
               for path in ['/?account=1&wallet_topup=00000000-0000-0000-0000-000000000000','/moment/sales-status.php']:
                   url='https://'+host+path
                   try:
                       with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=20) as r:
                           body=r.read(100000)
-                          print('DOMAIN',host,path.split('?')[0],'HTTP',r.status,'FINAL_HOST',urllib.request.urlparse(r.url).hostname,'SHA',hashlib.sha256(body).hexdigest()[:16])
+                          print('DOMAIN',host,path.split('?')[0],'HTTP',r.status,'FINAL_HOST',urllib.parse.urlparse(r.url).hostname,'SHA',hashlib.sha256(body).hexdigest()[:16])
                   except urllib.error.HTTPError as e:print('DOMAIN',host,path.split('?')[0],'HTTP',e.code)
                   except Exception as e:print('DOMAIN',host,path.split('?')[0],'ERROR',type(e).__name__)
           PY
