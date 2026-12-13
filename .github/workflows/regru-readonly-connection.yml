@@ -1,4 +1,4 @@
-name: Refresh concise Club checkout
+name: Publish Men owner-only preview
 on:
   push:
     branches: [main]
@@ -6,50 +6,117 @@ on:
 permissions:
   contents: read
 jobs:
-  publish:
+  owner_preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
-      - name: Refresh checkout script version
+      - uses: actions/checkout@v4
+      - name: Stage live source and publish owner-only preview
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/club_cache.py <<'PY'
-          import ftplib,ssl,io,os
-          base='/www/xn--c1adkkdfjbp1a4l.online/'
-          old='club-checkout.js?v=club-autorenew-20261213'
-          new='club-checkout.js?v=club-terms-20261213'
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+          cat > /tmp/men25-owner.py <<'PY'
+          import ftplib,ssl,io,os,pathlib,subprocess,json,hashlib,datetime
+          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+          base=pathlib.Path('/tmp/men25');priv=base/'private';web=base/'moment';stage=base/'stage'
+          priv.mkdir(parents=True);web.mkdir(parents=True)
+          private_names=['moment-love-paid.php','store.php','fulfillment.php']
+          web_names=['questions.json','owner-ai.php','sales-status.php','moment.js','owner-save.php','paid-save.php','index.html']
+          ctx=ssl.create_default_context()
+          def connect():
+           f=ftplib.FTP_TLS(context=ctx,timeout=40)
            f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           home=f.pwd().rstrip('/')+base;originals={};files={}
-           for name,count in (('wallet-client.js',2),('index.html',1)):
-            b=io.BytesIO();f.retrbinary('RETR '+home+name,b.write);originals[name]=b.getvalue()
-            s=b.getvalue().decode('utf-8')
-            if s.count(old)!=count:raise RuntimeError('Version changed '+name)
-            files[name]=s.replace(old,new).encode('utf-8')
+           return f
+          with connect() as f:
+           home=f.pwd().rstrip('/')
+           roots={'private':home+'/private/numi-account-20261031/','moment':home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'}
+           marker=roots['private']+'moment-men-sales-enabled.json'
+           try:
+            f.size(marker)
+           except ftplib.error_perm as e:
+            if not str(e).startswith('550'):raise
+           else:raise RuntimeError('Sales marker already exists; owner-only release aborted')
+           for area,names,folder in [('private',private_names,priv),('moment',web_names,web)]:
+            for name in names:
+             b=io.BytesIO();f.retrbinary('RETR '+roots[area]+name,b.write)
+             (folder/name).write_bytes(b.getvalue())
+          print('LIVE_SOURCE_DOWNLOADED',len(private_names)+len(web_names))
+          subprocess.run(['python3',str(repo/'drafts/stage-moment-men25.py'),str(priv),str(web),str(stage)],check=True)
+          original=json.loads((web/'questions.json').read_text())
+          result=json.loads((stage/'moment/questions.json').read_text())
+          draft=(repo/'drafts/moment-men25.php').read_text()
+          q=json.loads(draft.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+          ids=[x['id'] for x in q]
+          assert len(ids)==25 and len(set(ids))==25
+          assert [x['id'] for x in result['questions'] if x['category']=='men']==ids
+          assert len(original['questions'])==len(result['questions'])
+          assert [(x['id'],x['title']) for x in original['questions'] if x['category']!='men']==[(x['id'],x['title']) for x in result['questions'] if x['category']!='men']
+          assert (stage/'private/moment-men25.php').read_bytes()==(repo/'drafts/moment-men25.php').read_bytes()
+          assert [x['id'] for x in q if x['planned_sale']]==['men-012','men-006','men-007','men-008','men-001']
+          assert not (stage/'private/moment-men-sales-enabled.json').exists()
+          assert 'momMenQuestionEnabled(' in (stage/'private/moment-love-paid.php').read_text()
+          assert 'naTestOwner($account)' in (stage/'moment/owner-ai.php').read_text()
+          assert 'renderMomentAnswer(' in (stage/'moment/moment.js').read_text()
+          assert 'addMomentAnswerActions(' in (stage/'moment/moment.js').read_text()
+          assert 'momMenGenerate(' in (stage/'moment/owner-ai.php').read_text()
+          print('MEN25_OWNER_PREVIEW_VALIDATED')
+          changes=[]
+          for area,folder,source in [('private',priv,stage/'private'),('moment',web,stage/'moment')]:
+           for file in sorted(source.iterdir()):
+            if file.name=='moment-men25.php' or file.read_bytes()!=(folder/file.name).read_bytes():
+             changes.append((area,file.name,file.read_bytes(),(folder/file.name).read_bytes() if (folder/file.name).exists() else None))
+          assert len(changes)>0
+          tag='moment-men25-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+          with connect() as f:
+           home=f.pwd().rstrip('/')
+           roots={'private':home+'/private/numi-account-20261031/','moment':home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'}
+           backup=home+'/site-safeguard-backups/'+tag
+           f.mkd(backup)
+           for area in ('private','moment'):f.mkd(backup+'/'+area)
+           for area,name,new,old in changes:
+            dest=roots[area]+name
+            if old is not None:
+             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
+             if check.getvalue()!=old:raise RuntimeError('Live source changed before release: '+name)
+             f.storbinary('STOR '+backup+'/'+area+'/'+name,io.BytesIO(old))
+            else:
+             try:f.size(dest)
+             except ftplib.error_perm as e:
+              if not str(e).startswith('550'):raise
+             else:raise RuntimeError('Generator appeared before release')
+           print('BACKUP_CREATED',tag,len(changes))
            staged=[];promoted=[]
            try:
-            for name,data in files.items():
-             dest=home+name;tmp=dest+'.club-terms-cache-20261213.tmp'
-             f.storbinary('STOR '+tmp,io.BytesIO(data))
+            for area,name,new,old in changes:
+             dest=roots[area]+name;tmp=dest+'.men25-owner.tmp'
+             f.storbinary('STOR '+tmp,io.BytesIO(new))
              check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
-             if check.getvalue()!=data:raise RuntimeError('Stage mismatch')
-             staged.append((name,dest,tmp))
-            for name,dest,tmp in staged:
-             f.rename(tmp,dest);promoted.append((name,dest))
-            for name,dest in promoted:
+             if check.getvalue()!=new:raise RuntimeError('Stage mismatch: '+name)
+             staged.append((area,name,dest,tmp,new,old))
+            # Generator first, then private gates, then web. The activation marker stays absent.
+            staged.sort(key=lambda x:(0 if x[1]=='moment-men25.php' else 1 if x[0]=='private' else 2,x[1]))
+            for item in staged:
+             area,name,dest,tmp,new,old=item
+             f.rename(tmp,dest);promoted.append(item)
+            for area,name,dest,tmp,new,old in promoted:
              check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
-             if check.getvalue()!=files[name]:raise RuntimeError('Readback mismatch')
-            print('CLUB_TERMS_CACHE_REFRESHED')
+             if check.getvalue()!=new:raise RuntimeError('Readback mismatch: '+name)
+            try:f.size(roots['private']+'moment-men-sales-enabled.json')
+            except ftplib.error_perm as e:
+             if not str(e).startswith('550'):raise
+            else:raise RuntimeError('Sales marker unexpectedly present')
+            print('OWNER_ONLY_DEPLOYED',tag,','.join(name for _,name,*_ in promoted),'SALES_MARKER_ABSENT')
            except Exception:
-            for name,dest in reversed(promoted):
-             try:f.storbinary('STOR '+dest,io.BytesIO(originals[name]))
+            for area,name,dest,tmp,new,old in reversed(promoted):
+             try:
+              if old is None:f.delete(dest)
+              else:f.storbinary('STOR '+dest,io.BytesIO(old))
              except Exception as e:print('ROLLBACK_FAILED',name,type(e).__name__)
             raise
            finally:
-            for _,_,tmp in staged:
+            for area,name,dest,tmp,new,old in staged:
              try:f.delete(tmp)
              except Exception:pass
           PY
-          python3 /tmp/club_cache.py
+          python3 /tmp/men25-owner.py
