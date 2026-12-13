@@ -1,4 +1,4 @@
-name: Publish Club cash-only checkout
+name: Publish Club button in account
 on:
   push:
     branches: [main]
@@ -10,127 +10,61 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - name: Patch and verify live checkout
+      - name: Update account button and script version
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/club.patch <<'PATCH'
-          --- web-club-checkout.js
-          +++ web-club-checkout.js
-          @@ -32,15 +32,15 @@
-             if(!integer(available))throw Error("WALLET_UNAVAILABLE");
-             if(quote.club_active===true)return {accountId,balance:available,active:true,expires,test:wallet.test};
-             if(quote.ready!==true||!integer(amount)||amount===0)throw Error("QUOTE_UNAVAILABLE");
-          -  return {accountId,balance:available,amount,bonusAvailable:quote.test===false?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0,missing:Math.max(0,amount-available),active:false,test:wallet.test};
-          +  return {accountId,balance:available,amount,bonusAvailable:0,missing:Math.max(0,amount-available),active:false,test:wallet.test};
-           }
-           export async function confirmClub(state,request=walletRequest){
-          -  if(!state||state.active||state.missing!==0||!integer(state.amount)||state.amount===0||state.balance<state.amount-(state.selectedBonus||0))throw Error("NOT_CONFIRMED");
-          +  if(!state||state.active||state.missing!==0||!integer(state.amount)||state.amount===0||state.balance<state.amount)throw Error("NOT_CONFIRMED");
-             const session=await request("session");
-             if(session.authenticated!==true||String(session.account?.id)!==state.accountId)throw Error("ACCOUNT_CHANGED");
-             const {key,value}=purchaseKey(state.accountId);
-             try{
-          -    const result=await request("wallet_buy",{item:state.selectedBonus>0?{...PRODUCT,use_bonus:true,expected_bonus_kopeks:state.selectedBonus}:PRODUCT,request_key:value,expected_price_kopeks:state.amount});
-          +    const result=await request("wallet_buy",{item:PRODUCT,request_key:value,expected_price_kopeks:state.amount});
-               if(result.test!==state.test||!result.entitlement_id)throw Error("PURCHASE_UNCONFIRMED");
-               clearKey(key);
-               return result;
-          @@ -85,21 +85,13 @@
-               button("Готово",()=>modal.close());return;
-             }
-             text(rub(state.amount)+" в месяц","ncc-price");showBalance(state.balance);
-          -  if(state.bonusAvailable>0){
-          -    const label=el("label");const check=el("input");check.type="checkbox";check.checked=Boolean(state.selectedBonus);
-          -    label.style.cssText="display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;color:#111;margin:14px 0";
-          -    check.style.cssText="width:22px;height:22px;flex-shrink:0;accent-color:#176048";
-          -    label.append(check,document.createTextNode(" Использовать "+(state.bonusAvailable/100).toLocaleString("ru-RU")+" бонусных баллов"));body.append(label);
-          -    check.addEventListener("change",()=>{state.selectedBonus=check.checked?state.bonusAvailable:0;state.missing=Math.max(0,state.amount-state.selectedBonus-state.balance);render(state);});
-          -    text("Бонусы не выводятся. Скидка действует только на эту покупку.","ncc-muted");
-          -  }
-             if(state.missing>0){
-               text("Для подключения Клуба необходимо пополнить баланс ещё на "+rub(state.missing)+".");
-               button("Пополнить баланс",()=>openTopup(state));return;
-             }
-          -  text(state.selectedBonus ? "Бонусами: "+(state.selectedBonus/100).toLocaleString("ru-RU")+" баллов. Деньгами: "+rub(state.amount-state.selectedBonus)+"." : "На балансе достаточно средств для подключения Клуба.");
-          +  text("На балансе достаточно средств для подключения Клуба.");
-             text("Оплата с баланса за один месяц. Автопродление не включается.","ncc-muted");
-          -  button("Подключить Клуб за "+rub(state.amount-(state.selectedBonus||0))+(state.selectedBonus?" с учётом бонусов":""),async()=>{
-          +  button("Подключить Клуб за "+rub(state.amount),async()=>{
-               if(busy)return;busy=true;close.disabled=true;
-               const token=version;body.replaceChildren(el("p","Подключаем Клуб…"));
-               try{
-          --- web-wallet-client.js
-          +++ web-wallet-client.js
-          @@ -175,7 +175,7 @@
-             const giftLimit=Number.isSafeInteger(quote.club_gift_limit)&&quote.club_gift_limit===10?10:5;
-             const isGift=item?.product_code==="moment_question"&&quote.test===false&&amount===0&&Number.isSafeInteger(quote.club_gift_remaining)&&quote.club_gift_remaining>0&&quote.club_gift_remaining<=giftLimit;
-             if(!Number.isSafeInteger(amount)||amount<0||(amount===0&&!isGift)){unavailable("Не удалось проверить стоимость.");return;}
-          -  const availableBonus=quote.test===false?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0;
-          +  const availableBonus=quote.test===false&&quote.kind!=="subscription"?Math.min(amount,Math.max(0,Number(quote.bonus_available_kopeks)||0)):0;
-             let selectedBonus=0;
-             const regular=Number(quote.regular_price_kopeks);
-             const isClubDeal=quote.club_active===true&&regular>amount;
-          --- private-wallet-real.php
-          +++ private-wallet-real.php
-          @@ -427,7 +427,7 @@
-                   fn($code,$resource)=>naRealWalletHasAccess($db,$account,$code,$resource),[],
-                   $materialReady);
-               $item=$quote['items'][0];
-          -    return ['bonus_available_kopeks'=>nrAvailable($db,(string)$account['id']),
-          +    return ['bonus_available_kopeks'=>$item['kind']==='subscription'?0:nrAvailable($db,(string)$account['id']),
-                   'price_kopeks'=>$item['price_kopeks'],
-                   'regular_price_kopeks'=>naCatalogResolve($input,false)['price_kopeks'],
-                   'club_price_kopeks'=>naCatalogResolve($input,true)['price_kopeks'],
-          PATCH
-          cat > /tmp/club_deploy.py <<'PY'
-          import ftplib,ssl,io,os,pathlib,subprocess,hashlib
-          names={'web-club-checkout.js': '/www/xn--c1adkkdfjbp1a4l.online/club-checkout.js', 'web-wallet-client.js': '/www/xn--c1adkkdfjbp1a4l.online/wallet-client.js', 'private-wallet-real.php': '/private/numi-account-20261031/wallet-real.php'}
-          before={'web-club-checkout.js': '2cf636b1921c8aeff7c86ff20a779ddeaaa11df30e14f103c096cb5d5bb64cbf', 'web-wallet-client.js': 'c0320762e110cfa212a7dc0ad744851b6b4c511f5224baa114b410b95187efcb', 'private-wallet-real.php': '5cde15fbb4bfed95faa57d797d6b0b4692452f717969a9e89dfd5d056b6e8aab'}
-          after={'web-club-checkout.js': '3e207e8351203631826a1f29c46a11f42e6e71f1989535174a4521b3e5817ea5', 'web-wallet-client.js': 'aba8f89730a420a1fad6a6e8dafa95c46cd3c1b22f4a97aeb252a656daeccdf7', 'private-wallet-real.php': '18af1c5c6727ed299b71c80c1d0cd61857ba36ddbab75d02a83b1560230a4d23'}
-          root=pathlib.Path('/tmp/club-release');root.mkdir()
+          cat > /tmp/club-button.py <<'PY'
+          import ftplib,ssl,io,os,hashlib
+          home_path='/www/xn--c1adkkdfjbp1a4l.online/'
+          old_js='f538daff99bea8cd78cc6322147a2d42dbe3c57c2e85394cd29767c5062c24cb'
+          new_js='ffd89105b50d115a460384314995335c22958e928331d8fb64158cd60f722692'
+          old_style='"#numi-wallet-account-badge .numi-club-status > .numi-wallet-small{align-self:center;text-align:center}",'
+          new_style='"#numi-wallet-account-badge .numi-club-status > button.numi-club-join{display:block;width:100%;min-height:48px;margin-top:8px;padding:12px 16px;border:0;border-radius:12px;background:#176048;color:#fff;text-decoration:none;text-align:center;font:700 16px/1.3 system-ui;cursor:pointer}",'
+          old_button='clubJoin.className="numi-wallet-small";clubJoin.textContent="Узнать преимущества клуба";clubJoin.hidden=true;'
+          new_button='clubJoin.className="numi-club-join";clubJoin.textContent="Вступить в Клуб";clubJoin.hidden=true;'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
            f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           home=f.pwd().rstrip('/')
-           for n,rel in names.items():
-            b=io.BytesIO();f.retrbinary('RETR '+home+rel,b.write)
-            if hashlib.sha256(b.getvalue()).hexdigest()!=before[n]:raise RuntimeError('Live source changed: '+n)
-            (root/n).write_bytes(b.getvalue())
-          original=pathlib.Path('/tmp/club-original');original.mkdir()
-          for n in names:(original/n).write_bytes((root/n).read_bytes())
-          subprocess.run(['patch','-d',str(root),'-p0','--batch','--forward','-i','/tmp/club.patch'],check=True)
-          for n in names:
-           if hashlib.sha256((root/n).read_bytes()).hexdigest()!=after[n]:raise RuntimeError('Patch mismatch: '+n)
-           if n.endswith('.js'):subprocess.run(['node','--check',str(root/n)],check=True)
-           else:subprocess.run(['php','-l',str(root/n)],check=True)
-          # The production checkout refuses any bonus discount for a subscription.
-          s=(root/'private-wallet-real.php').read_text();assert "nrCheckoutSplit($db,(string)$account['id'],$input,$price)" in s
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
-           f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           home=f.pwd().rstrip('/')
+           base=f.pwd().rstrip('/')+home_path
+           originals={}
+           for name in ('account-browser.js','index.html'):
+            b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write);originals[name]=b.getvalue()
+           js=originals['account-browser.js']
+           if hashlib.sha256(js).hexdigest()!=old_js:raise RuntimeError('Live JS changed; no deployment')
+           s=js.decode('utf-8')
+           for old,new in ((old_style,new_style),(old_button,new_button)):
+            if s.count(old)!=1:raise RuntimeError('Expected JS text missing')
+            s=s.replace(old,new)
+           revised_js=s.encode('utf-8')
+           if hashlib.sha256(revised_js).hexdigest()!=new_js:raise RuntimeError('JS patch mismatch')
+           html=originals['index.html'].decode('utf-8')
+           needle='account-browser.js?v=repeat-purchase-20261206'
+           if html.count(needle)!=1:raise RuntimeError('Live script version changed; no deployment')
+           revised_html=html.replace(needle,'account-browser.js?v=club-button-20261213').encode('utf-8')
+           files={'account-browser.js':revised_js,'index.html':revised_html}
            staged=[];promoted=[]
            try:
-            for n,rel in names.items():
-             dest=home+rel;tmp=dest+'.club-cash-only-20261212.tmp'
-             f.storbinary('STOR '+tmp,io.BytesIO((root/n).read_bytes()))
+            for name,data in files.items():
+             dest=base+name;tmp=dest+'.club-button-20261213.tmp'
+             f.storbinary('STOR '+tmp,io.BytesIO(data))
              check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
-             if hashlib.sha256(check.getvalue()).hexdigest()!=after[n]:raise RuntimeError('Staging mismatch: '+n)
-             staged.append((n,dest,tmp))
-            for n,dest,tmp in staged:
-             f.rename(tmp,dest);promoted.append((n,dest))
-            for n,dest in promoted:
+             if check.getvalue()!=data:raise RuntimeError('Staging mismatch '+name)
+             staged.append((name,dest,tmp))
+            for name,dest,tmp in staged:
+             f.rename(tmp,dest);promoted.append((name,dest))
+            for name,dest in promoted:
              check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
-             if hashlib.sha256(check.getvalue()).hexdigest()!=after[n]:raise RuntimeError('Readback mismatch: '+n)
-            print('CLUB_CASH_ONLY_DEPLOYED',','.join(names))
+             if check.getvalue()!=files[name]:raise RuntimeError('Readback mismatch '+name)
+            print('CLUB_BUTTON_DEPLOYED',','.join(files))
            except Exception:
-            for n,dest in reversed(promoted):
-             try:f.storbinary('STOR '+dest,io.BytesIO((pathlib.Path('/tmp/club-original')/n).read_bytes()))
-             except Exception as e:print('ROLLBACK_FAILED',n,type(e).__name__)
+            for name,dest in reversed(promoted):
+             try:f.storbinary('STOR '+dest,io.BytesIO(originals[name]))
+             except Exception as e:print('ROLLBACK_FAILED',name,type(e).__name__)
             raise
            finally:
             for _,_,tmp in staged:
              try:f.delete(tmp)
              except Exception:pass
           PY
-          python3 /tmp/club_deploy.py
+          python3 /tmp/club-button.py
