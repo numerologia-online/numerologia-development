@@ -43,7 +43,7 @@ jobs:
               js=once(js,'clubText.textContent="Клуб активен"+until+" · скидка 50% на разборы";\n        clubJoin.hidden=true;','clubText.textContent="Клуб активен"+until+" · скидка 50% на разборы";\n        clubJoin.hidden=false;')
               assert js.count('clubJoin.hidden=false;')>=2
               assert 'if(pricesTile){pricesTile.click();return;}' in js
-              matches=list(re.finditer(r'account-browser\\.js\\?v=[a-zA-Z0-9-]+',html))
+              matches=list(re.finditer(r'account-browser\.js\?v=[a-zA-Z0-9-]+',html))
               assert len(matches)==1,('SCRIPT_REFERENCE',len(matches))
               html=html[:matches[0].start()]+'account-browser.js?v=club-details-20261213'+html[matches[0].end():]
               assert html.count('account-browser.js?v=club-details-20261213')==1
