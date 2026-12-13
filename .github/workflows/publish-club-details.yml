@@ -1,0 +1,71 @@
+name: Publish account club details button
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-details.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-club-details
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Patch fresh REG.RU files and verify
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,datetime,subprocess,pathlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data,'FTP_READBACK'
+              paths=[web+'account-browser.js',web+'index.html']
+              old={p:read(p) for p in paths}
+              js=old[paths[0]].decode('utf-8')
+              html=old[paths[1]].decode('utf-8')
+              def once(s,a,b):
+                  assert s.count(a)==1,('ANCHOR_MISMATCH',a[:90],s.count(a))
+                  return s.replace(a,b,1)
+              js=once(js,'min-height:48px;margin-top:8px;padding:12px 16px','min-height:56px;margin-top:12px;padding:14px 18px')
+              js=once(js,'clubJoin.textContent="Вступить в Клуб"','clubJoin.textContent="Подробности клуба"')
+              js=once(js,'walletBadge.append(walletMain,walletLinks,clubLine,ledger,walletFeedback)','walletBadge.append(walletMain,clubLine,walletLinks,ledger,walletFeedback)')
+              js=once(js,'clubText.textContent="Клуб активен"+until+" · скидка 50% на разборы";\n        clubJoin.hidden=true;','clubText.textContent="Клуб активен"+until+" · скидка 50% на разборы";\n        clubJoin.hidden=false;')
+              assert js.count('clubJoin.hidden=false;')>=2
+              assert 'if(pricesTile){pricesTile.click();return;}' in js
+              matches=list(re.finditer(r'account-browser\\.js\\?v=[a-zA-Z0-9-]+',html))
+              assert len(matches)==1,('SCRIPT_REFERENCE',len(matches))
+              html=html[:matches[0].start()]+'account-browser.js?v=club-details-20261213'+html[matches[0].end():]
+              assert html.count('account-browser.js?v=club-details-20261213')==1
+              check=pathlib.Path('/tmp/account-browser-club.js');check.write_text(js)
+              subprocess.run(['node','--check',str(check)],check=True)
+              new={paths[0]:js.encode('utf-8'),paths[1]:html.encode('utf-8')}
+              tag='club-details-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              backup=home+'/site-safeguard-backups/'+tag;f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              promoted=[]
+              try:
+                  for p in paths:
+                      tmp=p+'.club-details.tmp'
+                      put(tmp,new[p])
+                      assert read(p)==old[p]
+                      f.rename(tmp,p)
+                      promoted.append(p)
+                      assert read(p)==new[p],('PROMOTION_READBACK',p)
+              except Exception:
+                  for p in reversed(promoted):
+                      tmp=p+'.club-details.restore.tmp'
+                      put(tmp,old[p]);f.rename(tmp,p)
+                  raise
+              print('CLUB_DETAILS_PUBLISHED',tag,'JS_SYNTAX_OK','FTP_READBACK_OK','FILES',len(paths))
+          PY
