@@ -1,0 +1,84 @@
+name: Publish refined vision board introduction to owner preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vision-board-editorial-header.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-owner-vision-board
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check responsive layout and return link
+        run: |
+          npm install --prefix /tmp/vision-header-test playwright --no-audit --no-fund
+          python3 -m http.server 8765 --directory vision-board >/tmp/vision-http.log 2>&1 &
+          cat > /tmp/vision-header-test/check.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+            try{
+              for(const width of [320,390,768,1280]){
+                const p=await browser.newPage({viewport:{width,height:844}});
+                await p.route('**/photos/*.jpg',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#dbc9ac"/></svg>'}));
+                await p.goto('http://127.0.0.1:8765/');
+                const result=await p.evaluate(()=>{
+                  const a=document.querySelector('.back-home'),h=document.querySelector('h1'),r=a.getBoundingClientRect(),hr=h.getBoundingClientRect();
+                  return {href:a.getAttribute('href'),height:r.height,above:r.bottom<hr.top,center:getComputedStyle(h).textAlign,description:getComputedStyle(document.querySelector('.hero p')).textAlign,overflow:document.documentElement.scrollWidth>innerWidth+1,canvas:!!document.querySelector('#board'),title:h.textContent};
+                });
+                assert.equal(result.href,'/');assert(result.height>=52);assert(result.above);assert.equal(result.center,'center');assert.equal(result.description,'center');assert(!result.overflow);assert(result.canvas);
+                console.log('HEADER_LAYOUT_OK',width,result.height);await p.close();
+              }
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/vision-header-test/check.cjs
+      - name: Publish only existing gated vision board PHP
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib,datetime,subprocess
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          source=pathlib.Path('vision-board/index.html').read_bytes()
+          assert source.startswith(b'<!doctype html>') and b'<?' not in source
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              folder=home+'/www/xn--c1adkkdfjbp1a4l.online/vision-board/'
+              p=folder+'index.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old=read(p)
+              gate,sep,previous=old.partition(b'<!doctype html>')
+              assert sep and b'naTestOwner($account)' in gate and b'http_response_code(403)' in gate
+              assert b'?>' in gate
+              assert old.split(b'<script>',1)[1]==source.split(b'<script>',1)[1],'LIVE_EDITOR_CHANGED_ABORT'
+              new=gate+source
+              tmp=pathlib.Path('/tmp/vision-board-header.php');tmp.write_bytes(new)
+              subprocess.run(['php','-l',str(tmp)],check=True)
+              backup=home+'/site-safeguard-backups/vision-header-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup);put(backup+'/index.php',old)
+              put(p+'.header.tmp',new);assert read(p)==old
+              f.rename(p+'.header.tmp',p)
+              try:
+                  assert read(p)==new
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  try:
+                      with urlopen(Request('https://'+domain+'/vision-board/index.php?headercheck=20261213',headers={'Cache-Control':'no-cache'}),timeout=20) as r:raise RuntimeError('ANONYMOUS_ROUTE_NOT_DENIED')
+                  except HTTPError as e:assert e.code==403
+                  print('VISION_HEADER_PUBLISHED; EDITOR_SCRIPT_UNCHANGED; OWNER_GATE_UNCHANGED; ANONYMOUS_403')
+              except Exception:
+                  put(p+'.restore.tmp',old);f.rename(p+'.restore.tmp',p);raise
+          PY
