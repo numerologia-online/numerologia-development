@@ -1,0 +1,103 @@
+name: Apply agreed Men indicators to public purchases
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-men-three-indicators.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Change only three calculation lists and verify all prompts are identical
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,datetime,json,subprocess,pathlib
+          from urllib.request import urlopen,Request
+          revised={'men-006':['mp:личный_год','mp:личный_месяц'],'men-008':['s:притяжение','s:эмоциональное_взаимодействие','wp:личный_месяц','mp:личный_месяц'],'men-001':['m:loveHeart','s:суть_пары','mp:личный_год']}
+          expected={'men-006':['m:left','m:leftNear','m:center','s:притяжение','mp:личный_год','mp:личный_месяц'],'men-008':['s:притяжение','m:left','w:left','s:эмоциональное_взаимодействие','mp:личный_месяц','wp:личный_месяц'],'men-001':['m:center','m:right','m:loveHeart','s:суть_пары']}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              private=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              p=private+'moment-men25.php'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              def put(path,data):
+                  f.storbinary('STOR '+path,io.BytesIO(data));assert read(path)==data
+              old=read(p);s=old.decode()
+              head,sep,rest=s.partition("<<<'JSON'\n");assert sep
+              catalog,sep2,tail=rest.partition('\nJSON;');assert sep2
+              questions=json.loads(catalog)
+              assert len(questions)==25
+              ids=['men-012','men-006','men-007','men-008','men-001']
+              assert [q['id'] for q in questions if q['planned_sale']]==ids
+              original=json.loads(catalog)
+              for q in questions:
+                  if q['id'] in revised:
+                      assert q['indicators']==expected[q['id']],q['id']
+                      q['indicators']=revised[q['id']]
+              # Replace only the three indicator arrays; retain all other bytes.
+              newcat=catalog
+              for id,points in revised.items():
+                  pat=r'("id"\s*:\s*"'+id+r'"[\s\S]*?"indicators"\s*:\s*)\[[^\]]*\]'
+                  matches=list(re.finditer(pat,newcat))
+                  assert len(matches)==1
+                  m=matches[0]
+                  newlist='[\n'+',\n'.join('      '+json.dumps(x,ensure_ascii=False) for x in points)+'\n    ]'
+                  newcat=newcat[:m.start()]+m.group(1)+newlist+newcat[m.end():]
+              assert json.loads(newcat)==questions
+              for a,b in zip(original,questions):
+                  assert a['id']==b['id']
+                  if a['id'] not in revised:assert a==b
+                  else:assert {k:v for k,v in a.items() if k!='indicators'}=={k:v for k,v in b.items() if k!='indicators'}
+              new=head+sep+newcat+sep2+tail
+              assert new.split('\nJSON;',1)[1]==s.split('\nJSON;',1)[1]
+              assert 'momMenOwnerRevisedGenerate' in tail
+              assert "momMenGenerate($p['self'],$p['other'],$p['date'],$p['id'])" in read(private+'moment-love-paid.php').decode()
+              assert json.loads(read(private+'moment-men-sales-enabled.json'))==ids
+              # Isolated fixture: no provider calls, payments or generation usage.
+              pathlib.Path('/tmp/moment-men25.php').write_text(new)
+              pathlib.Path('/tmp/moment-love001.php').write_text('<?php // Isolated fixture.\n')
+              subprocess.run(['php','-l','/tmp/moment-men25.php'],check=True)
+              test=r"""<?php
+          function momLoveMatrix($d){return array_fill_keys(['left','leftNear','right','center','loveHeart','tailFirst','tailSecond','rightNear','top','bottom'],4);}
+          function momLovePair($a,$b){return array_fill_keys(['суть_пары','притяжение','эмоциональное_взаимодействие','конфликты','эмоциональные_качели'],15);}
+          function momLovePeriod($d,$as){return ['личный_год'=>9,'личный_месяц'=>1];}
+          require '/tmp/moment-men25.php';
+          $args=['1990-01-01','1991-01-01','2026-12-13'];
+          foreach(momMenQuestions() as $q){
+              $id=$q['id'];$m=momMenMessages(...[...$args,$id]);
+              $n=['men-006'=>2,'men-008'=>4,'men-001'=>3][$id]??0;
+              if(!$n)continue;
+              $p=json_decode($m[1]['content'],true)['показатели'];
+              if(count($p)!==$n||array_column($p,'приоритет')!==range(1,$n))exit(2);
+              foreach($p as $row){if(in_array($row['показатель'],['день рождения','центр личности'],true))exit(3);}
+              if($id==='men-006'&&array_column($p,'число')!==[9,1])exit(4);
+          }
+          echo "PUBLIC_POINTS_TEST_OK\n";
+          """
+              pathlib.Path('/tmp/test-public-men.php').write_text(test)
+              subprocess.run(['php','/tmp/test-public-men.php'],check=True)
+              data=new.encode();backup=home+'/site-safeguard-backups/men-public-points-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup);put(backup+'/moment-men25.php',old)
+              put(p+'.public-points.tmp',data);assert read(p)==old
+              f.rename(p+'.public-points.tmp',p)
+              try:
+                  assert read(p)==data
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  with urlopen(Request('https://'+domain+'/moment/sales-status.php?publicpoints=20261213',headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      assert json.load(r).get('men_ids')==ids
+                  print('PUBLIC_THREE_POINTS_PUBLISHED; PROMPTS_BYTE_IDENTICAL; OTHER_22_UNCHANGED; FIVE_SALES_UNCHANGED')
+              except Exception:
+                  put(p+'.restore.tmp',old);f.rename(p+'.restore.tmp',p);raise
+          PY
