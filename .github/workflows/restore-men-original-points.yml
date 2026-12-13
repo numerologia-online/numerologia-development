@@ -1,0 +1,89 @@
+name: Restore original Men calculation points
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/restore-men-original-points.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Restore original points and owner routing without changing prompt text
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,datetime,json,subprocess,pathlib
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          revised={'men-006':['mp:личный_год','mp:личный_месяц'],'men-008':['s:притяжение','s:эмоциональное_взаимодействие','wp:личный_месяц','mp:личный_месяц'],'men-001':['m:loveHeart','s:суть_пары','mp:личный_год']}
+          restored={'men-006':['m:left','m:leftNear','m:center','s:притяжение','mp:личный_год','mp:личный_месяц'],'men-008':['s:притяжение','m:left','w:left','s:эмоциональное_взаимодействие','mp:личный_месяц','wp:личный_месяц'],'men-001':['m:center','m:right','m:loveHeart','s:суть_пары']}
+          ids=['men-012','men-006','men-007','men-008','men-001']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              private=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              paths=[private+'moment-men25.php',web+'owner-ai.php']
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old={p:read(p) for p in paths}
+              s=old[paths[0]].decode();owner=old[paths[1]].decode()
+              head,sep,rest=s.partition("<<<'JSON'\n");assert sep
+              catalog,sep2,tail=rest.partition('\nJSON;');assert sep2
+              questions=json.loads(catalog);original=json.loads(catalog)
+              assert len(questions)==25 and [q['id'] for q in questions if q['planned_sale']]==ids
+              for q in questions:
+                  if q['id'] in restored:
+                      assert q['indicators']==revised[q['id']]
+                      q['indicators']=restored[q['id']]
+              newcat=catalog
+              for id,points in restored.items():
+                  pat=r'("id"\s*:\s*"'+id+r'"[\s\S]*?"indicators"\s*:\s*)\[[^\]]*\]'
+                  matches=list(re.finditer(pat,newcat));assert len(matches)==1
+                  m=matches[0]
+                  newlist='[\n'+',\n'.join('      '+json.dumps(x,ensure_ascii=False) for x in points)+'\n    ]'
+                  newcat=newcat[:m.start()]+m.group(1)+newlist+newcat[m.end():]
+              assert json.loads(newcat)==questions
+              for a,b in zip(original,questions):
+                  assert {k:v for k,v in a.items() if k!='indicators'}=={k:v for k,v in b.items() if k!='indicators'}
+                  if a['id'] not in restored:assert a==b
+              gen=head+sep+newcat+sep2+tail
+              assert gen.split('\nJSON;',1)[1]==s.split('\nJSON;',1)[1]
+              oldcall="(in_array($id,['men-006','men-008','men-001'],true)?momMenOwnerRevisedGenerate($birth,$other,$asOf,$id):momMenGenerate($birth,$other,$asOf,$id))"
+              assert owner.count(oldcall)==1 and 'naTestOwner($account)' in owner
+              owner2=owner.replace(oldcall,'momMenGenerate($birth,$other,$asOf,$id)',1)
+              assert "momMenGenerate($p['self'],$p['other'],$p['date'],$p['id'])" in read(private+'moment-love-paid.php').decode()
+              assert json.loads(read(private+'moment-men-sales-enabled.json'))==ids
+              new={paths[0]:gen.encode(),paths[1]:owner2.encode()}
+              for p,data in new.items():
+                  tmp=pathlib.Path('/tmp')/p.rsplit('/',1)[1];tmp.write_bytes(data)
+                  subprocess.run(['php','-l',str(tmp)],check=True)
+              print('RESTORED_COUNTS',[(q['id'],len(q['indicators'])) for q in questions if q['planned_sale']])
+              backup=home+'/site-safeguard-backups/men-original-restore-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              promoted=[]
+              try:
+                  for p in paths:put(p+'.original-restore.tmp',new[p])
+                  for p in paths:assert read(p)==old[p]
+                  for p in paths:
+                      f.rename(p+'.original-restore.tmp',p);promoted.append(p);assert read(p)==new[p]
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  base='https://'+domain+'/moment/'
+                  with urlopen(Request(base+'sales-status.php?restore=20261213',headers={'Cache-Control':'no-cache'}),timeout=20) as r:assert json.load(r).get('men_ids')==ids
+                  print('ORIGINAL_POINTS_RESTORED_PUBLIC_AND_OWNER; PROMPT_TEXT_UNCHANGED; OTHER_22_UNCHANGED; FIVE_SALES_UNCHANGED')
+              except Exception:
+                  for p in reversed(promoted):
+                      put(p+'.restore.tmp',old[p]);f.rename(p+'.restore.tmp',p)
+                  raise
+          PY
