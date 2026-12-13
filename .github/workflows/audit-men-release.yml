@@ -34,6 +34,9 @@ jobs:
                   b=read(path);s=b.decode('utf-8')
                   print(name,'SHA256',hashlib.sha256(b).hexdigest(),'BYTES',len(b))
                   if name=='JS':
+                      for marker in ['function updateTopicLabels(){','function renderQuestions(){','async function verifySales(){']:
+                          a=s.index(marker);z=s.find('  function ',a+10)
+                          print('SECTION',marker,repr(s[a:min(a+1800,len(s))]))
                       for term in ['function updateTopicLabels','const available=','const pending=','state.textContent=','menSaleIds','function renderQuestions','function verifySales','q.category===\'men\'','showComingSoon','moment-question-chevron']:
                           pos=s.find(term);print('ANCHOR',term,'COUNT',s.count(term),'EXCERPT',repr(s[max(0,pos-100):pos+300]) if pos>=0 else '')
                   if name=='HTML':
