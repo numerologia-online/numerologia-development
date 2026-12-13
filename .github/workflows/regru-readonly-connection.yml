@@ -95,7 +95,7 @@ jobs:
              if(state.missing>0){
                text("Для подключения Клуба необходимо пополнить баланс ещё на "+rub(state.missing)+".");
                button("Пополнить баланс",()=>openTopup(state));return;
-                    PATCH
+          PATCH
           cat > /tmp/club_deploy.py <<'PY'
           import ftplib,ssl,io,os,pathlib,subprocess,hashlib
           base='/www/xn--c1adkkdfjbp1a4l.online/'
