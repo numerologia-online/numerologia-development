@@ -26,7 +26,7 @@ jobs:
                   print('FILE',name,'SHA',hashlib.sha256(b.getvalue()).hexdigest())
                   if name=='wallet-real.php':
                       section=s[s.find('function naRealWalletConfig()'):s.find('function naRealWalletGate(')]
-                      print('CONFIG_LOADER_LINES',[line.strip()[:140] for line in section.splitlines() if 'require' in line or 'include' in line or 'return ' in line][:12])
+                      print('CONFIG_LOADER_LINES',[line.strip()[:140] for line in section.splitlines() if '$path=' in line or 'require' in line or 'include' in line or 'return ' in line][:12])
                   if name=='wallet-real-payment.php':
                       section=s[s.find('function naRealPaymentTransport('):s.find('function naRealWalletCreatePayment(')]
                       print('TRANSPORT_CONFIG_LINES',[line.strip()[:140] for line in section.splitlines() if 'config[' in line][:12])
