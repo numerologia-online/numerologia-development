@@ -91,8 +91,8 @@ def main():
     a=match_once(s,r"(?m)^[ \t]*salesCheckFailed=true;[ \t]*$",'STATUS_ERROR').group(0)
     s=once(s,a,a+"\n      menSaleIds=new Set();",'STATUS_RESET')
     # The pair entry is shared with Love. Preserve all unrelated availability logic.
-    a=match_once(s,r"(?m)^[ \t]*if\(\(ownerMode\|\|loveSales\)\s*&&\s*q\.category==='love'\s*&&\s*q\.mode==='partner'\)\{",'PAIR_RENDER').group(0)
-    s=once(s,a,"      if(q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)){\n        b.append(elem('span','category-state','В разработке'));\n      }\n"+a.replace("(ownerMode||loveSales) && q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))").replace("(ownerMode||loveSales)&&q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))"),'QUESTION_RENDER')
+    a=match_once(s,r"(?m)^[ \t]*\}else if\(\(ownerMode\|\|loveSales\)\s*&&\s*q\.category==='love'\s*&&\s*q\.mode==='partner'\)\{",'PAIR_RENDER').group(0)
+    s=once(s,a,"      }else if(q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)){\n        b.addEventListener('click',()=>showComingSoon(q.title));\n        list.append(b);\n"+a.replace("(ownerMode||loveSales) && q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))").replace("(ownerMode||loveSales)&&q.category==='love'","((q.category==='love'&&(ownerMode||loveSales))||(q.category==='men'&&(ownerMode||menSaleIds.has(q.id))))"),'QUESTION_RENDER')
     need("q.category==='men'&&(ownerMode||menSaleIds.has(q.id))" in s,'PAIR_RENDER_REPLACEMENT')
     # showPairEntry has a partner-mode check; if the live variant is category-specific extend it explicitly.
     start=s.index('function showPairEntry('); end=s.index('\n  }',start)
