@@ -1,4 +1,4 @@
-name: Polish Men question status on mobile
+name: Clarify available Men questions visually
 on:
   push:
     branches: [main]
@@ -13,53 +13,66 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Adjust only closed-question label styling
+      - name: Apply scoped Men question contrast and check sale status
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,re,datetime,json
+          import ftplib,ssl,io,os,re,datetime,json,subprocess,pathlib
           from urllib.request import urlopen,Request
+          ids=['men-012','men-006','men-007','men-008','men-001']
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
               web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
-              p=web+'index.html'
+              paths=[web+'moment.js',web+'index.html']
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               def put(p,data):
                   f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
-              old=read(p);s=old.decode()
-              js=read(web+'moment.js').decode()
-              assert "status.classList.add('men-question-development')" in js
-              # Override later page styles and the existing arrow sizing, including mobile rules.
+              old={p:read(p) for p in paths}
+              js=old[paths[0]].decode();s=old[paths[1]].decode()
+              anchor="      if(q.category==='men'&&!menSaleIds.has(q.id)){"
+              assert js.count(anchor)==1
+              js=js.replace(anchor,"      if(q.category==='men'){b.classList.add(menSaleIds.has(q.id)?'men-question-ready':'men-question-closed');}\n"+anchor,1)
+              assert "q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)" in js
               css="""<style id="men-five-development">
-          button:has(>.men-question-development){display:grid!important;grid-template-columns:24px minmax(0,1fr)!important;grid-template-rows:auto auto!important;column-gap:9px!important;row-gap:3px!important;align-items:center!important;text-align:left!important}
-          button:has(>.men-question-development)>.question-name{grid-column:2!important;grid-row:1!important;min-width:0!important;width:auto!important;overflow-wrap:break-word!important}
-          button:has(>.men-question-development)>:first-child{grid-column:1!important;grid-row:1 / 3!important;align-self:center!important}
-          button>.moment-question-chevron.men-question-development{grid-column:2!important;grid-row:2!important;position:static!important;inset:auto!important;transform:none!important;display:block!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important;font:500 11px/1.35 system-ui,-apple-system,sans-serif!important;color:#827b70!important;text-align:left!important;white-space:nowrap!important;letter-spacing:0!important;align-self:start!important;justify-self:start!important}
+          button.men-question-ready,button.men-question-ready:hover,button.men-question-ready:active,button.men-question-ready:focus{background:#234b3c!important;border-color:#234b3c!important;color:#fff!important}
+          button.men-question-ready>.question-name{color:#fff!important}
+          button.men-question-ready>:first-child,button.men-question-ready>.moment-question-chevron{color:#ead3a0!important}
+          button.men-question-closed,button.men-question-closed:hover,button.men-question-closed:active,button.men-question-closed:focus{background:#f0f1ed!important;border-color:#dfe3da!important;color:#626c63!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent}
+          button.men-question-closed:focus-visible,button.men-question-ready:focus-visible{outline:2px solid #aa9566!important;outline-offset:2px}
+          button.men-question-closed>.question-name{color:#626c63!important}
+          button.men-question-closed>:first-child{color:#8e9388!important}
+          button.men-question-closed{display:grid!important;grid-template-columns:24px minmax(0,1fr)!important;grid-template-rows:auto auto!important;column-gap:9px!important;row-gap:5px!important;align-items:center!important;text-align:left!important}
+          button.men-question-closed>.question-name{grid-column:2!important;grid-row:1!important;min-width:0!important;width:auto!important;overflow-wrap:break-word!important}
+          button.men-question-closed>:first-child{grid-column:1!important;grid-row:1 / 3!important;align-self:center!important}
+          button>.moment-question-chevron.men-question-development{grid-column:2!important;grid-row:2!important;position:static!important;inset:auto!important;transform:none!important;display:block!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important;font:600 12px/1.35 system-ui,-apple-system,sans-serif!important;color:#696f62!important;text-align:left!important;white-space:nowrap!important;letter-spacing:0!important;align-self:start!important;justify-self:start!important}
           </style>"""
-              s,n=re.subn(r'<style id="men-five-development">[\s\S]*?</style>',lambda _:css,s)
-              assert n==1
-              # Move to end of body so it follows all the existing style blocks.
-              s=s.replace(css,'',1);assert s.count('</body>')==1
-              s=s.replace('</body>',css+'\n</body>',1)
-              new=s.encode()
-              backup=home+'/site-safeguard-backups/men-label-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-              f.mkd(backup);put(backup+'/index.html',old)
-              put(p+'.label.tmp',new);assert read(p)==old
-              f.rename(p+'.label.tmp',p)
+              s,n=re.subn(r'<style id="men-five-development">[\s\S]*?</style>',lambda _:css,s);assert n==1
+              s,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>men-contrast-20261213\2',s);assert n==1
+              check=pathlib.Path('/tmp/men-contrast.js');check.write_text(js);subprocess.run(['node','--check',str(check)],check=True)
+              new={paths[0]:js.encode(),paths[1]:s.encode()}
+              backup=home+'/site-safeguard-backups/men-contrast-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              promoted=[]
               try:
-                  assert read(p)==new
+                  for p in paths:put(p+'.contrast.tmp',new[p])
+                  for p in paths:assert read(p)==old[p]
+                  for p in paths:
+                      f.rename(p+'.contrast.tmp',p);promoted.append(p);assert read(p)==new[p]
                   domain='нумерология-онлайн.рф'.encode('idna').decode()
                   def get(path):
                       with urlopen(Request('https://'+domain+'/moment/'+path,headers={'Cache-Control':'no-cache'}),timeout=20) as r:return r.read()
-                  assert 'grid-template-rows:auto auto!important' in get('index.html?label=20261213').decode()
-                  status=json.loads(get('sales-status.php?label=20261213'))
-                  assert status.get('men_ids')==['men-012','men-006','men-007','men-008','men-001']
-                  print('MEN_LABEL_POLISH_PUBLISHED; FIVE_SALES_UNCHANGED')
+                  assert 'men-contrast-20261213' in get('index.html?contrast=20261213').decode()
+                  assert 'men-question-ready' in get('moment.js?v=men-contrast-20261213').decode()
+                  assert json.loads(get('sales-status.php?contrast=20261213')).get('men_ids')==ids
+                  print('MEN_CONTRAST_PUBLISHED; FIVE_SALES_UNCHANGED')
               except Exception:
-                  put(p+'.restore.tmp',old);f.rename(p+'.restore.tmp',p);raise
+                  for p in reversed(promoted):
+                      put(p+'.restore.tmp',old[p]);f.rename(p+'.restore.tmp',p)
+                  raise
           PY
