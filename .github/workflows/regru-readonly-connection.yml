@@ -1,4 +1,4 @@
-name: Publish Club button in account
+name: Audit live subscription renewal flags
 on:
   push:
     branches: [main]
@@ -6,65 +6,30 @@ on:
 permissions:
   contents: read
 jobs:
-  publish:
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Update account button and script version
+      - name: Read sanitized renewal setup
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/club-button.py <<'PY'
-          import ftplib,ssl,io,os,hashlib
-          home_path='/www/xn--c1adkkdfjbp1a4l.online/'
-          old_js='f538daff99bea8cd78cc6322147a2d42dbe3c57c2e85394cd29767c5062c24cb'
-          new_js='ffd89105b50d115a460384314995335c22958e928331d8fb64158cd60f722692'
-          old_style='"#numi-wallet-account-badge .numi-club-status > .numi-wallet-small{align-self:center;text-align:center}",'
-          new_style='"#numi-wallet-account-badge .numi-club-status > button.numi-club-join{display:block;width:100%;min-height:48px;margin-top:8px;padding:12px 16px;border:0;border-radius:12px;background:#176048;color:#fff;text-decoration:none;text-align:center;font:700 16px/1.3 system-ui;cursor:pointer}",'
-          old_button='clubJoin.className="numi-wallet-small";clubJoin.textContent="Узнать преимущества клуба";clubJoin.hidden=true;'
-          new_button='clubJoin.className="numi-club-join";clubJoin.textContent="Вступить в Клуб";clubJoin.hidden=true;'
+          cat > /tmp/recurring-audit.py <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          root=pathlib.Path('/tmp/recurring-audit');root.mkdir()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
            f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           base=f.pwd().rstrip('/')+home_path
-           originals={}
-           for name in ('account-browser.js','index.html'):
-            b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write);originals[name]=b.getvalue()
-           js=originals['account-browser.js']
-           if hashlib.sha256(js).hexdigest()!=old_js:raise RuntimeError('Live JS changed; no deployment')
-           s=js.decode('utf-8')
-           for old,new in ((old_style,new_style),(old_button,new_button)):
-            if s.count(old)!=1:raise RuntimeError('Expected JS text missing')
-            s=s.replace(old,new)
-           revised_js=s.encode('utf-8')
-           if hashlib.sha256(revised_js).hexdigest()!=new_js:raise RuntimeError('JS patch mismatch')
-           html=originals['index.html'].decode('utf-8')
-           needle='account-browser.js?v=repeat-purchase-20261206'
-           if html.count(needle)!=1:raise RuntimeError('Live script version changed; no deployment')
-           revised_html=html.replace(needle,'account-browser.js?v=club-button-20261213').encode('utf-8')
-           files={'account-browser.js':revised_js,'index.html':revised_html}
-           staged=[];promoted=[]
-           try:
-            for name,data in files.items():
-             dest=base+name;tmp=dest+'.club-button-20261213.tmp'
-             f.storbinary('STOR '+tmp,io.BytesIO(data))
-             check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
-             if check.getvalue()!=data:raise RuntimeError('Staging mismatch '+name)
-             staged.append((name,dest,tmp))
-            for name,dest,tmp in staged:
-             f.rename(tmp,dest);promoted.append((name,dest))
-            for name,dest in promoted:
-             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
-             if check.getvalue()!=files[name]:raise RuntimeError('Readback mismatch '+name)
-            print('CLUB_BUTTON_DEPLOYED',','.join(files))
-           except Exception:
-            for name,dest in reversed(promoted):
-             try:f.storbinary('STOR '+dest,io.BytesIO(originals[name]))
-             except Exception as e:print('ROLLBACK_FAILED',name,type(e).__name__)
-            raise
-           finally:
-            for _,_,tmp in staged:
-             try:f.delete(tmp)
-             except Exception:pass
+           home=f.pwd().rstrip('/')
+           path=home+'/private/numi-wallet-live/config.local.php'
+           b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+           (root/'config.local.php').write_bytes(b.getvalue())
+           for rel in ('/private/numi-account-20261031/','/private/numi-wallet-live/'):
+            try:
+             names=f.nlst(home+rel)
+             print('FILES',rel,','.join(pathlib.PurePosixPath(n).name for n in names if any(t in n.lower() for t in ('cron','worker','subscription','tick'))))
+            except Exception as e:print('LIST_UNAVAILABLE',rel,type(e).__name__)
+          
           PY
-          python3 /tmp/club-button.py
+          python3 /tmp/recurring-audit.py
+          php -r '$c=require "/tmp/recurring-audit/config.local.php"; foreach (["wallet_mode","recurring_merchant_approved","subscription_receipts_verified","live_recurring_enabled","offset_receipt_reviewed","offset_receipt_vat_code"] as $k) { $v=$c[$k]??null; echo $k,":",($k==="wallet_mode"?($v==="live"?"live":"other"):($k==="offset_receipt_vat_code"?(is_int($v)&&$v>=1&&$v<=12?"valid":"invalid"):($v===true?"true":"false"))),"\n"; }'
