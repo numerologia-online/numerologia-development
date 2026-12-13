@@ -1,4 +1,5 @@
 name: Publish Men owner-only preview
+# Retry after matching current live catalogue branch
 on:
   push:
     branches: [main]
