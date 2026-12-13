@@ -347,6 +347,25 @@ JSON;
     return json_decode($data,true,32,JSON_THROW_ON_ERROR);
 }
 
+// Explicit public sale allowlist. Absent marker = no public sales.
+// Keep owner preview independent from this gate.
+function momMenQuestionId(mixed $id): bool {
+    return is_string($id)&&preg_match('/^men-(?:00[1-9]|01[0-9]|02[0-5])$/D',$id)===1;
+}
+function momMenSaleIds(): array {
+    $file=__DIR__.'/moment-men-sales-enabled.json';
+    if(!is_file($file)||is_link($file)||filesize($file)>4096)return [];
+    $raw=file_get_contents($file);
+    if(!is_string($raw))return [];
+    $ids=json_decode($raw,true);
+    if(!is_array($ids)||!array_is_list($ids)||count($ids)>25||count(array_unique(array_filter($ids,'is_string')))!==count($ids))return [];
+    foreach($ids as $id)if(!momMenQuestionId($id))return [];
+    return $ids;
+}
+function momMenQuestionEnabled(string $id): bool {
+    return momMenQuestionId($id)&&in_array($id,momMenSaleIds(),true)&&is_file(__DIR__.'/intimacy-live-config.php');
+}
+
 function momMenQuestion(string $id): array {
     foreach(momMenQuestions() as $q) if($q['id']===$id) return $q;
     throw new InvalidArgumentException('MOMENT_MEN_QUESTION');
@@ -382,7 +401,7 @@ function momMenMessages(string $woman,string $man,string $asOf,string $id): arra
 Ты опытный нумеролог с глубоким пониманием человеческих отношений. Твоя задача — помочь женщине разобраться в её ситуации. Честно рассказывай о благоприятных и сложных моментах, которые следуют из сочетания переданных чисел. Объясняй смысл расчёта живым, понятным языком, обращаясь к женщине на «ты». Начинай сразу с ответа на заданный вопрос.
 Сервер уже рассчитал показатели матриц и совместимости по 22 арканам (8 Справедливость, 11 Сила, 22 Шут) и, где необходимо, личных периодов по системе 1–9. Не пересчитывай их. Учитывай назначение каждой точки и значение её числа. Интерпретируй все переданные показатели по их старшинству: первый определяет основной вывод, второй раскрывает причины и детали, каждый следующий уточняет и дополняет предыдущие. Не меняй порядок важности. Вспомогательные личные периоды уточняют основной вывод, а не заменяют его.
 Свободно интерпретируй сочетания чисел в контексте вопроса. Дай содержательный ответ именно на заданный вопрос. Раскрывай только те особенности отношений, причины поведения и возможные сценарии, которые непосредственно помогают на него ответить. Не превращай ответ в общий психологический портрет мужчины, женщины, пары или описание их жизни. Не придумывай факты о чувствах, поступках или будущем.
-Два содержательных абзаца, ориентир 1000–1500 знаков. Без приветствий, заголовков, списков, длинных тире, двоеточий, упоминаний ИИ, энергий, арканов, названий точек и личных периодов. Верни только готовый клиентский ответ.
+Два содержательных абзаца, ориентир 1000–1500 знаков. Без приветствий, заголовков, списков, длинных тире, двоеточий, упоминаний ИИ, чисел расчёта, энергий, арканов, названий точек и личных периодов. Верни только готовый клиентский ответ.
 PROMPT;
     return [['role'=>'system','content'=>$system],
         ['role'=>'user','content'=>json_encode(['вопрос'=>$q['title'],'показатели'=>$indicators],
