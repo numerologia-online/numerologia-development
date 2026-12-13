@@ -1,4 +1,4 @@
-name: Publish concise Club terms
+name: Refresh concise Club checkout
 on:
   push:
     branches: [main]
@@ -10,38 +10,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Shorten renewal disclosure
+      - name: Refresh checkout script version
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/club_terms.py <<'PY'
-          import ftplib,ssl,io,os,hashlib
-          name='club-checkout.js'
-          old_hash='961fe195fde79e74179be14826531362f371db6263ccc798905fe0b6885dae3e'
-          old="При оплате карта сохраняется в ЮKassa. Следующие 490 ₽ списываются раз в месяц до отмены. Отменить автопродление и отвязать карту можно в личном кабинете. Оплаченный срок сохранится."
-          new="490 ₽ списываются каждый месяц до отмены. Карта сохраняется в ЮKassa. Отключить можно в личном кабинете."
+          cat > /tmp/club_cache.py <<'PY'
+          import ftplib,ssl,io,os
+          base='/www/xn--c1adkkdfjbp1a4l.online/'
+          old='club-checkout.js?v=club-autorenew-20261213'
+          new='club-checkout.js?v=club-terms-20261213'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
            f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           path=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'+name
-           b=io.BytesIO();f.retrbinary('RETR '+path,b.write);original=b.getvalue()
-           if hashlib.sha256(original).hexdigest()!=old_hash:raise RuntimeError('Live source changed')
-           s=original.decode('utf-8')
-           if s.count(old)!=1:raise RuntimeError('Terms missing')
-           revised=s.replace(old,new).encode('utf-8')
-           temp=path+'.compact-terms-20261213.tmp'
-           f.storbinary('STOR '+temp,io.BytesIO(revised))
+           home=f.pwd().rstrip('/')+base;originals={};files={}
+           for name,count in (('wallet-client.js',2),('index.html',1)):
+            b=io.BytesIO();f.retrbinary('RETR '+home+name,b.write);originals[name]=b.getvalue()
+            s=b.getvalue().decode('utf-8')
+            if s.count(old)!=count:raise RuntimeError('Version changed '+name)
+            files[name]=s.replace(old,new).encode('utf-8')
+           staged=[];promoted=[]
            try:
-            check=io.BytesIO();f.retrbinary('RETR '+temp,check.write)
-            if check.getvalue()!=revised:raise RuntimeError('Stage mismatch')
-            f.rename(temp,path)
-            check=io.BytesIO();f.retrbinary('RETR '+path,check.write)
-            if check.getvalue()!=revised:
-             f.storbinary('STOR '+path,io.BytesIO(original))
-             raise RuntimeError('Readback mismatch; restored')
-            print('CLUB_TERMS_COMPACT_DEPLOYED',hashlib.sha256(revised).hexdigest())
+            for name,data in files.items():
+             dest=home+name;tmp=dest+'.club-terms-cache-20261213.tmp'
+             f.storbinary('STOR '+tmp,io.BytesIO(data))
+             check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
+             if check.getvalue()!=data:raise RuntimeError('Stage mismatch')
+             staged.append((name,dest,tmp))
+            for name,dest,tmp in staged:
+             f.rename(tmp,dest);promoted.append((name,dest))
+            for name,dest in promoted:
+             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
+             if check.getvalue()!=files[name]:raise RuntimeError('Readback mismatch')
+            print('CLUB_TERMS_CACHE_REFRESHED')
+           except Exception:
+            for name,dest in reversed(promoted):
+             try:f.storbinary('STOR '+dest,io.BytesIO(originals[name]))
+             except Exception as e:print('ROLLBACK_FAILED',name,type(e).__name__)
+            raise
            finally:
-            try:f.delete(temp)
-            except Exception:pass
+            for _,_,tmp in staged:
+             try:f.delete(tmp)
+             except Exception:pass
           PY
-          python3 /tmp/club_terms.py
+          python3 /tmp/club_cache.py
