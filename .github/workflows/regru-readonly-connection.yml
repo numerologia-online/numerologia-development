@@ -100,7 +100,7 @@ jobs:
           import ftplib,ssl,io,os,pathlib,subprocess,hashlib
           base='/www/xn--c1adkkdfjbp1a4l.online/'
           old_js='3e207e8351203631826a1f29c46a11f42e6e71f1989535174a4521b3e5817ea5'
-          new_js='2ba343e7fc9d085a3c909360e2a7493b75e6ce0c90e48784b9c0f3071fc54b86'
+          new_js='961fe195fde79e74179be14826531362f371db6263ccc798905fe0b6885dae3e'
           old='club-checkout.js?v=reports-bonus-20261130'
           new='club-checkout.js?v=club-autorenew-20261213'
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
