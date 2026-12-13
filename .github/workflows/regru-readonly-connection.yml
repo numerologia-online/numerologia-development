@@ -1,125 +1,116 @@
-name: Publish Men owner-only preview
-# Retry after matching current live catalogue branch
+name: Publish vision board owner preview
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/regru-readonly-connection.yml']
 permissions:
   contents: read
+concurrency:
+  group: regru-owner-vision-board
+  cancel-in-progress: false
 jobs:
-  owner_preview:
+  preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
-      - name: Stage live source and publish owner-only preview
+      - name: Publish only owner-gated editor and homepage card
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
-          cat > /tmp/men25-owner.py <<'PY'
-          import ftplib,ssl,io,os,pathlib,subprocess,json,hashlib,datetime
-          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])
-          base=pathlib.Path('/tmp/men25');priv=base/'private';web=base/'moment';stage=base/'stage'
-          priv.mkdir(parents=True);web.mkdir(parents=True)
-          private_names=['moment-love-paid.php','store.php','fulfillment.php']
-          web_names=['questions.json','owner-ai.php','sales-status.php','moment.js','owner-save.php','paid-save.php','index.html']
-          ctx=ssl.create_default_context()
-          def connect():
-           f=ftplib.FTP_TLS(context=ctx,timeout=40)
-           f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-           return f
-          with connect() as f:
-           home=f.pwd().rstrip('/')
-           roots={'private':home+'/private/numi-account-20261031/','moment':home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'}
-           marker=roots['private']+'moment-men-sales-enabled.json'
-           try:
-            f.size(marker)
-           except ftplib.error_perm as e:
-            if not str(e).startswith('550'):raise
-           else:raise RuntimeError('Sales marker already exists; owner-only release aborted')
-           for area,names,folder in [('private',private_names,priv),('moment',web_names,web)]:
-            for name in names:
-             b=io.BytesIO();f.retrbinary('RETR '+roots[area]+name,b.write)
-             (folder/name).write_bytes(b.getvalue())
-          print('LIVE_SOURCE_DOWNLOADED',len(private_names)+len(web_names))
-          subprocess.run(['python3',str(repo/'drafts/stage-moment-men25.py'),str(priv),str(web),str(stage)],check=True)
-          original=json.loads((web/'questions.json').read_text())
-          result=json.loads((stage/'moment/questions.json').read_text())
-          draft=(repo/'drafts/moment-men25.php').read_text()
-          q=json.loads(draft.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
-          ids=[x['id'] for x in q]
-          assert len(ids)==25 and len(set(ids))==25
-          assert [x['id'] for x in result['questions'] if x['category']=='men']==ids
-          assert len(original['questions'])==len(result['questions'])
-          assert [(x['id'],x['title']) for x in original['questions'] if x['category']!='men']==[(x['id'],x['title']) for x in result['questions'] if x['category']!='men']
-          assert (stage/'private/moment-men25.php').read_bytes()==(repo/'drafts/moment-men25.php').read_bytes()
-          assert [x['id'] for x in q if x['planned_sale']]==['men-012','men-006','men-007','men-008','men-001']
-          assert not (stage/'private/moment-men-sales-enabled.json').exists()
-          assert 'momMenQuestionEnabled(' in (stage/'private/moment-love-paid.php').read_text()
-          assert 'naTestOwner($account)' in (stage/'moment/owner-ai.php').read_text()
-          assert 'renderMomentAnswer(' in (stage/'moment/moment.js').read_text()
-          assert 'addMomentAnswerActions(' in (stage/'moment/moment.js').read_text()
-          assert 'momMenGenerate(' in (stage/'moment/owner-ai.php').read_text()
-          print('MEN25_OWNER_PREVIEW_VALIDATED')
-          changes=[]
-          for area,folder,source in [('private',priv,stage/'private'),('moment',web,stage/'moment')]:
-           for file in sorted(source.iterdir()):
-            old=(folder/file.name).read_bytes() if (folder/file.name).exists() else None
-            if old is None or file.read_bytes()!=old:
-             changes.append((area,file.name,file.read_bytes(),old))
-          assert len(changes)>0
-          tag='moment-men25-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-          with connect() as f:
-           home=f.pwd().rstrip('/')
-           roots={'private':home+'/private/numi-account-20261031/','moment':home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'}
-           backup=home+'/site-safeguard-backups/'+tag
-           f.mkd(backup)
-           for area in ('private','moment'):f.mkd(backup+'/'+area)
-           for area,name,new,old in changes:
-            dest=roots[area]+name
-            if old is not None:
-             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
-             if check.getvalue()!=old:raise RuntimeError('Live source changed before release: '+name)
-             f.storbinary('STOR '+backup+'/'+area+'/'+name,io.BytesIO(old))
-            else:
-             try:f.size(dest)
-             except ftplib.error_perm as e:
-              if not str(e).startswith('550'):raise
-             else:raise RuntimeError('Generator appeared before release')
-           print('BACKUP_CREATED',tag,len(changes))
-           staged=[];promoted=[]
-           try:
-            for area,name,new,old in changes:
-             dest=roots[area]+name;tmp=dest+'.men25-owner.tmp'
-             f.storbinary('STOR '+tmp,io.BytesIO(new))
-             check=io.BytesIO();f.retrbinary('RETR '+tmp,check.write)
-             if check.getvalue()!=new:raise RuntimeError('Stage mismatch: '+name)
-             staged.append((area,name,dest,tmp,new,old))
-            # Generator first, then private gates, then web. The activation marker stays absent.
-            staged.sort(key=lambda x:(0 if x[1]=='moment-men25.php' else 1 if x[0]=='private' else 2,x[1]))
-            for item in staged:
-             area,name,dest,tmp,new,old=item
-             f.rename(tmp,dest);promoted.append(item)
-            for area,name,dest,tmp,new,old in promoted:
-             check=io.BytesIO();f.retrbinary('RETR '+dest,check.write)
-             if check.getvalue()!=new:raise RuntimeError('Readback mismatch: '+name)
-            try:f.size(roots['private']+'moment-men-sales-enabled.json')
-            except ftplib.error_perm as e:
-             if not str(e).startswith('550'):raise
-            else:raise RuntimeError('Sales marker unexpectedly present')
-            print('OWNER_ONLY_DEPLOYED',tag,','.join(name for _,name,*_ in promoted),'SALES_MARKER_ABSENT')
-           except Exception:
-            for area,name,dest,tmp,new,old in reversed(promoted):
-             try:
-              if old is None:f.delete(dest)
-              else:f.storbinary('STOR '+dest,io.BytesIO(old))
-             except Exception as e:print('ROLLBACK_FAILED',name,type(e).__name__)
-            raise
-           finally:
-            for area,name,dest,tmp,new,old in staged:
-             try:f.delete(tmp)
-             except Exception:pass
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib,re,datetime,subprocess
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          source=pathlib.Path('vision-board/index.html').read_text()
+          assert source.startswith('<!doctype html>') and '<canvas' in source and 'canvas.toBlob' in source
+          assert '<?' not in source
+          card="""<script id="vision-board-owner-card">
+          (async function(){
+            try {
+              const r=await fetch('/moment/owner-ai.php',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+              if(!r.ok)return;
+              const v=await r.json();if(v.ok!==true||v.owner!==true)return;
+              const day=document.querySelector('.products [data-open-personal-day]');
+              if(!day||document.getElementById('vision-board-card'))return;
+              const a=document.createElement('a');a.id='vision-board-card';a.className='product-card';a.href='/vision-board/index.php';
+              a.style.background='linear-gradient(125deg,#d9e3ce,#f3e7d2)';a.style.color='#263e34';
+              a.innerHTML='<span class="product-title">Карта желаний 2027</span><span class="product-subtitle">Создай свою карту · предпросмотр владельца</span><span class="product-arrow" aria-hidden="true">→</span>';
+              day.after(a);
+            } catch (_) {}
+          })();
+          </script>"""
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def exists(p):
+                  try: read(p);return True
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return False
+                      raise
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data,'FTP_READBACK'
+              old=read(web+'index.html')
+              page=old.decode()
+              assert page.count('data-open-personal-day data-artwork=')==1,'DAY_CARD_BASELINE'
+              assert page.count('</body>')==1 and 'vision-board-owner-card' not in page,'HOME_BASELINE'
+              owner=read(web+'moment/owner-ai.php').decode()
+              assert 'naTestOwner($account)' in owner and 'naCurrent($db)' in owner
+              match=re.search(r"^require dirname\(__DIR__,3\)\s*\.\s*'(/private/numi-account-[0-9]+/core\.php)';\s*$",owner,re.M)
+              assert match,'EXISTING_AUTH_BASELINE'
+              gate="""<?php
+          declare(strict_types=1);
+          require dirname(__DIR__,3).'%s';
+          naHeaders();
+          header('Cache-Control: no-store, private, max-age=0');
+          header('X-Robots-Tag: noindex, nofollow');
+          try {
+              $account=naCurrent(naDB());
+              if(!naTestOwner($account)){http_response_code(403);exit('Доступ закрыт.');}
+          } catch (Throwable $e) {http_response_code(403);exit('Доступ закрыт.');}
+          header('Content-Type: text/html; charset=utf-8');
+          ?>
+          """ % match.group(1)
+              editor=(gate+source).encode()
+              new=page.replace('</body>',card+'\n</body>',1).encode()
+              tmp=pathlib.Path('/tmp/vision-board-owner.php');tmp.write_bytes(editor)
+              subprocess.run(['php','-l',str(tmp)],check=True)
+              try: f.mkd(web+'vision-board')
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              for name in ['index.html','index.php','index.php.owner.tmp']:
+                  assert not exists(web+'vision-board/'+name),'EDITOR_ALREADY_EXISTS'
+              tag='vision-board-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              backup=home+'/site-safeguard-backups/'+tag
+              f.mkd(backup);put(backup+'/index.html',old)
+              put(web+'vision-board/index.php.owner.tmp',editor)
+              put(web+'index.html.vision-owner.tmp',new)
+              assert read(web+'index.html')==old,'HOME_CHANGED'
+              f.rename(web+'vision-board/index.php.owner.tmp',web+'vision-board/index.php')
+              promoted=False
+              try:
+                  f.rename(web+'index.html.vision-owner.tmp',web+'index.html')
+                  promoted=True
+                  assert read(web+'index.html')==new
+                  assert read(web+'vision-board/index.php')==editor
+                  assert not exists(web+'vision-board/index.html')
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  try:
+                      with urlopen(Request('https://'+domain+'/vision-board/index.php?owner_check=1',headers={'Cache-Control':'no-cache'}),timeout=20) as response:
+                          raise RuntimeError('ANONYMOUS_ROUTE_NOT_DENIED')
+                  except HTTPError as e:
+                      assert e.code==403,'ANONYMOUS_EXPECTED_403'
+                  print('OWNER_PREVIEW_PUBLISHED; ANONYMOUS_403; FTP_READBACK_OK')
+              except Exception:
+                  if promoted:
+                      put(web+'index.html.vision-restore.tmp',old)
+                      f.rename(web+'index.html.vision-restore.tmp',web+'index.html')
+                  f.delete(web+'vision-board/index.php')
+                  raise
           PY
-          python3 /tmp/men25-owner.py
-
