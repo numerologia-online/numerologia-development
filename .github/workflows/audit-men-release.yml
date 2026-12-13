@@ -15,7 +15,7 @@ jobs:
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,json,re,hashlib
+          import ftplib,ssl,io,os,json,re,hashlib,urllib.request
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
@@ -48,6 +48,10 @@ jobs:
               cat=json.loads(read(web+'questions.json'))
               rows=[q['id'] for q in cat['questions'] if q['category']=='men']
               print('MEN_CATALOG',rows,'TITLE',next(x['title'] for x in cat['categories'] if x['id']=='men'))
+              print('MEN_UI_LABELS',[line.strip() for line in read(web+'moment.js').decode().splitlines() if 'menSaleIds' in line or 'men-question-' in line][-16:])
+              try:
+                  with urllib.request.urlopen('https://нумерология-онлайн.рф/moment/sales-status.php',timeout=20) as resp: print('PUBLIC_STATUS',json.load(resp))
+              except Exception as e: print('PUBLIC_STATUS_ERROR',type(e).__name__)
               try:print('INTIMACY_CONFIG',f.size(private+'intimacy-live-config.php')>0)
               except ftplib.error_perm:print('INTIMACY_CONFIG_MISSING')
           PY
