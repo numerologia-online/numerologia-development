@@ -74,6 +74,7 @@ jobs:
               for name,value in [('moment-men25.php',gen2),('owner-ai.php',owner2)]:
                   p=pathlib.Path('/tmp')/name;p.write_text(value);subprocess.run(['php','-l',str(p)],check=True)
               # Check assembled messages without calling a model or charging a user.
+              pathlib.Path('/tmp/moment-love001.php').write_text('<?php // Empty dependency for isolated stub test.\n')
               test=r"""<?php
           function momLoveMatrix($d){return ['left'=>3,'leftNear'=>7,'center'=>11];}
           function momLovePair($a,$b){return ['притяжение'=>6];}
