@@ -1,0 +1,49 @@
+name: Diagnose recent YooKassa cancellations
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-yookassa-cancellations.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Read cancellation codes for recent payments
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib,tempfile,subprocess,json,urllib.request,urllib.parse,base64,urllib.error,collections
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              b=io.BytesIO();f.retrbinary('RETR '+home+'/private/numi-wallet-live/config.local.php',b.write)
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)/'config.local.php';p.write_bytes(b.getvalue())
+              code='$c=require $argv[1]; echo json_encode([$c["shop_id"]??null,$c["secret_key"]??null]);'
+              proc=subprocess.run(['php','-r',code,str(p)],capture_output=True,check=True)
+              shop,secret=json.loads(proc.stdout)
+              assert isinstance(shop,str) and isinstance(secret,str) and shop and secret,'NO_SHOP_CONFIG'
+              auth=base64.b64encode((shop+':'+secret).encode()).decode()
+              url='https://api.yookassa.ru/v3/payments?'+urllib.parse.urlencode({'created_at.gte':'2026-12-12T00:00:00Z','limit':100})
+              rows=[];pages=0
+              while url:
+                  pages+=1;assert pages<=10,'PAGE_LIMIT'
+                  req=urllib.request.Request(url,headers={'Authorization':'Basic '+auth,'Accept':'application/json'})
+                  try:
+                      with urllib.request.urlopen(req,timeout=30) as resp:data=json.load(resp)
+                  except urllib.error.HTTPError as e:
+                      print('PROVIDER_HTTP_ERROR',e.code);raise SystemExit(1)
+                  rows+=data.get('items',[])
+                  cursor=data.get('next_cursor')
+                  url='https://api.yookassa.ru/v3/payments?'+urllib.parse.urlencode({'created_at.gte':'2026-12-12T00:00:00Z','limit':100,'cursor':cursor}) if cursor else None
+              print('RECENT_PAYMENT_COUNT',len(rows),'STATUS_COUNTS',dict(collections.Counter(p.get('status') for p in rows)))
+              for p in sorted(rows,key=lambda x:x.get('created_at','')):
+                  if p.get('amount',{}).get('value') not in ('500.00','490.00','1.00'):continue
+                  detail=p.get('cancellation_details') or {}
+                  print('PAYMENT',str(p.get('id',''))[:8],p.get('created_at'),p.get('amount',{}).get('value'),p.get('status'),(p.get('payment_method') or {}).get('type'),detail.get('party'),detail.get('reason'),p.get('receipt_registration'))
+          PY
