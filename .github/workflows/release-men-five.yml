@@ -1,0 +1,117 @@
+name: Release five Men relationship questions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-men-five.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate existing gates and publish precisely five questions
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,re,datetime,subprocess,pathlib,time
+          from urllib.request import urlopen,Request
+          ids=['men-012','men-006','men-007','men-008','men-001']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              marker=private+'moment-men-sales-enabled.json'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              def exists(p):
+                  try:read(p);return True
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return False
+                      raise
+              assert not exists(marker),'ALREADY_ACTIVATED'
+              cat=json.loads(read(web+'questions.json'))
+              rows=[q for q in cat['questions'] if q['category']=='men']
+              assert len(rows)==25 and [q['id'] for q in rows[:5]]==ids
+              assert all(q['mode']=='partner' for q in rows[:5])
+              assert next(c['title'] for c in cat['categories'] if c['id']=='men')=='Мужчины и отношения'
+              gen=read(private+'moment-men25.php').decode()
+              config=private+'intimacy-live-config.php'
+              assert f.size(config)>0
+              gq=json.loads(gen.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+              assert [q['id'] for q in gq if q['planned_sale']]==ids
+              assert 'moment-men-sales-enabled.json' in gen and 'in_array($id,momMenSaleIds(),true)' in gen
+              paid=read(private+'moment-love-paid.php').decode()
+              assert 'momMenQuestionEnabled(' in paid and 'momMenGenerate(' in paid and 'momMenQuestionId(' in paid
+              for name in ['store.php','fulfillment.php']:
+                  assert 'moment:men-' in read(private+name).decode(),name
+              assert 'momMenSaleIds()' in read(web+'sales-status.php').decode()
+              assert 'momPaidParse(' in read(web+'paid-save.php').decode()
+              paths=[web+'moment.js',web+'index.html'];old={p:read(p) for p in paths}
+              js=old[paths[0]].decode();html=old[paths[1]].decode()
+              def once(s,a,b):
+                  assert s.count(a)==1,('ANCHOR',a[:100],s.count(a))
+                  return s.replace(a,b,1)
+              js=once(js,"group.dataset.category==='money'?(money25Sales?25:moneySales?1:0):available?25:0","group.dataset.category==='money'?(money25Sales?25:moneySales?1:0):group.dataset.category==='men'?menSaleIds.size:available?25:0")
+              # Keep owner access to all 25; label only the twenty not available for public purchase.
+              anchor="      if((ownerMode||future25Sales)&&q.category==='future'){"
+              insert="""      if(q.category==='men'&&!menSaleIds.has(q.id)){
+                  const status=b.querySelector('.moment-question-chevron');
+                  if(status){status.textContent='В разработке';status.classList.add('men-question-development');}
+                }
+          """
+              js=once(js,anchor,insert+anchor)
+              assert "q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)" in js
+              assert "q.category==='men'&&(ownerMode||menSaleIds.has(q.id))" in js
+              # Men uses the same dark-green available class as the other categories.
+              assert "group.classList.toggle('is-available',available)" in js
+              assert "group.dataset.category==='men'&&menSaleIds.size>0" in js
+              assert "state.textContent=openCount?'Доступно '+openCount" in js
+              js=once(js,"['love','money','self','future'].includes(group.dataset.category)&&!salesChecked","['love','money','self','future','men'].includes(group.dataset.category)&&!salesChecked")
+              # Refresh the active Men panel if status resolves after navigation.
+              # The existing status handler is otherwise unchanged.
+              assert 'menSaleIds=new Set(status?.ok===true&&Array.isArray(status.men_ids)?status.men_ids:[])' in js
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>men-five-20261213\2',html)
+              assert n==1,'CACHE_BUST'
+              assert html.count('</head>')==1
+              css='<style id="men-five-development">.moment-question-chevron.men-question-development{font-size:11px;font-weight:600;line-height:1.2;color:#746e64;white-space:normal;max-width:90px;text-align:right;flex-shrink:0;letter-spacing:0}</style>'
+              html=html.replace('</head>',css+'\n</head>',1)
+              check=pathlib.Path('/tmp/men-five.js');check.write_text(js);subprocess.run(['node','--check',str(check)],check=True)
+              new={paths[0]:js.encode(),paths[1]:html.encode()}
+              tag='men-five-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              backup=home+'/site-safeguard-backups/'+tag;f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              activation=(json.dumps(ids)+'\n').encode()
+              promoted=[];activated=False
+              try:
+                  for p in paths:put(p+'.men-five.tmp',new[p])
+                  put(marker+'.tmp',activation)
+                  for p in paths:assert read(p)==old[p]
+                  assert not exists(marker)
+                  for p in paths:
+                      f.rename(p+'.men-five.tmp',p);promoted.append(p);assert read(p)==new[p]
+                  f.rename(marker+'.tmp',marker);activated=True;assert read(marker)==activation
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  def http(path):
+                      with urlopen(Request('https://'+domain+'/moment/'+path,headers={'Cache-Control':'no-cache','Accept':'*/*'}),timeout=25) as r:return r.read()
+                  status=json.loads(http('sales-status.php?release=men-five-20261213'))
+                  assert status.get('ok') is True and status.get('men_ids')==ids,('PUBLIC_STATUS',status.get('men_ids'))
+                  assert 'men-five-20261213' in http('index.html?release=men-five-20261213').decode()
+                  served=http('moment.js?v=men-five-20261213').decode()
+                  assert "group.dataset.category==='men'?menSaleIds.size" in served and 'men-question-development' in served
+                  print('MEN_FIVE_PUBLIC_OK',ids,'CLOSED_20','UI_COUNT_5','SERVER_READBACK_OK')
+              except Exception:
+                  if activated:f.delete(marker)
+                  for p in reversed(promoted):
+                      put(p+'.restore.tmp',old[p]);f.rename(p+'.restore.tmp',p)
+                  raise
+          PY
