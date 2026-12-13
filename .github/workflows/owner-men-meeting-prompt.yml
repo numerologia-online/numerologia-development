@@ -1,0 +1,115 @@
+name: Test independent Men meeting prompt for owner only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-men-meeting-prompt.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate owner-only route and publish isolated prompt
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re,datetime,json,subprocess,pathlib
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              private=home+'/private/numi-account-20261031/'
+              paths=[private+'moment-men25.php',web+'owner-ai.php']
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old={p:read(p) for p in paths}
+              gen=old[paths[0]].decode();owner=old[paths[1]].decode()
+              assert 'momMenOwnerMeetingGenerate' not in gen
+              assert not gen.rstrip().endswith('?>')
+              q=json.loads(gen.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+              target=next(x for x in q if x['id']=='men-006')
+              assert target['indicators']==['m:left','m:leftNear','m:center','s:притяжение','mp:личный_год','mp:личный_месяц']
+              assert "'приоритет'=>$i+1" in gen
+              assert 'naTestOwner($account)' in owner
+              call='momMenGenerate($birth,$other,$asOf,$id)'
+              assert owner.count(call)==1 and owner.index('naTestOwner($account)')<owner.index(call)
+              assert "momMenGenerate($p['self'],$p['other'],$p['date'],$p['id'])" in read(private+'moment-love-paid.php').decode()
+              helper=r"""
+          
+          // Isolated owner experiment. Public purchases retain momMenGenerate unchanged.
+          function momMenOwnerMeetingMessages(string $woman,string $man,string $asOf): array {
+              $messages=momMenMessages($woman,$man,$asOf,'men-006');
+              $messages[0]['content']=<<<'OWNER_MEETING_PROMPT'
+          Ты опытный нумеролог с глубоким пониманием человеческих отношений. Твоя задача — помочь женщине разобраться, почему мужчина не предлагает ей встретиться. Учитывай его характер, совместимость с женщиной, текущий жизненный период, задачи, интересы и приоритеты.
+          
+          Сервер уже рассчитал показатели матриц и совместимости по 22 арканам (8 Справедливость, 11 Сила, 22 Шут) и личных периодов по системе 1–9. Не пересчитывай их. Учитывай назначение каждой точки и значение её числа. Интерпретируй показатели в порядке их передачи, согласно полю «приоритет». Показатель с приоритетом 1 определяет основной вывод, показатель с приоритетом 2 раскрывает причины и детали, каждый следующий уточняет и дополняет предыдущие. Величина самого числа не определяет важность показателя. Рассматривай все показатели в сочетании друг с другом. Личные периоды уточняют основной вывод с учётом текущего этапа жизни мужчины.
+          
+          Причины отсутствия инициативы могут быть совершенно разными: отсутствие желания встретиться, занятость работой и финансовыми вопросами, интерес к другой женщине, нежелание возвращаться к прошлому, стремление начать новую жизнь, сомнения в совместимости, страх отказа, гордость, ожидание инициативы от женщины, эмоциональная неготовность, потребность в свободе и уединении, отсутствие определённости в своих желаниях, потеря интереса, обида, нежелание брать на себя обязательства, удовлетворённость общением на расстоянии, другие жизненные приоритеты и обстоятельства. Самостоятельно определи причину по сочетанию переданных показателей. Не перечисляй причины ради полноты ответа. Не придумывай факты о чувствах, поступках или обстоятельствах жизни мужчины и не выдавай интерпретацию за достоверное знание его намерений.
+          
+          Объясняй простым, живым и понятным языком, обращаясь к женщине на «ты». Не усложняй то, что можно объяснить просто. Дай содержательный ответ именно на заданный вопрос, а не общий психологический портрет мужчины или отношений.
+          
+          Два содержательных абзаца, ориентир 1000–1500 знаков. Начинай сразу с ответа на вопрос. Без приветствий, заголовков, списков, длинных тире, двоеточий, упоминаний ИИ, чисел расчёта, энергий, арканов, названий точек и личных периодов. Верни только готовый клиентский ответ.
+          OWNER_MEETING_PROMPT;
+              return $messages;
+          }
+          function momMenOwnerMeetingGenerate(string $woman,string $man,string $asOf): string {
+              return niCloudCall(momMenOwnerMeetingMessages($woman,$man,$asOf),2800,'google/gemini-3-flash-preview','momLoveValidate');
+          }
+          """
+              gen2=gen+helper
+              owner2=owner.replace(call,"($id==='men-006'?momMenOwnerMeetingGenerate($birth,$other,$asOf):"+call+")",1)
+              assert gen2.startswith(gen) and owner2.count('momMenOwnerMeetingGenerate(')==1
+              assert owner2.replace("($id==='men-006'?momMenOwnerMeetingGenerate($birth,$other,$asOf):"+call+")",call,1)==owner
+              for name,value in [('moment-men25.php',gen2),('owner-ai.php',owner2)]:
+                  p=pathlib.Path('/tmp')/name;p.write_text(value);subprocess.run(['php','-l',str(p)],check=True)
+              # Check assembled messages without calling a model or charging a user.
+              test=r"""<?php
+          function momLoveMatrix($d){return ['left'=>3,'leftNear'=>7,'center'=>11];}
+          function momLovePair($a,$b){return ['притяжение'=>6];}
+          function momLovePeriod($d,$as){return ['личный_год'=>9,'личный_месяц'=>1];}
+          require '/tmp/moment-men25.php';
+          $normal=momMenMessages('1990-01-01','1991-01-01','2026-12-13','men-006');
+          $test=momMenOwnerMeetingMessages('1990-01-01','1991-01-01','2026-12-13');
+          if($normal[1]!==$test[1]||$normal[0]===$test[0])exit(1);
+          $data=json_decode($test[1]['content'],true);
+          if(array_column($data['показатели'],'приоритет')!==[1,2,3,4,5,6])exit(2);
+          if(!str_contains($test[0]['content'],'Величина самого числа не определяет важность показателя'))exit(3);
+          echo "OWNER_PROMPT_TEST_OK; SAME_CALCULATIONS; PUBLIC_PROMPT_UNCHANGED\n";
+          """
+              pathlib.Path('/tmp/test-owner-prompt.php').write_text(test);subprocess.run(['php','/tmp/test-owner-prompt.php'],check=True)
+              new={paths[0]:gen2.encode(),paths[1]:owner2.encode()}
+              backup=home+'/site-safeguard-backups/men-owner-prompt-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],old[p])
+              promoted=[]
+              try:
+                  for p in paths:put(p+'.owner-prompt.tmp',new[p])
+                  for p in paths:assert read(p)==old[p]
+                  for p in paths:
+                      f.rename(p+'.owner-prompt.tmp',p);promoted.append(p);assert read(p)==new[p]
+                  domain='нумерология-онлайн.рф'.encode('idna').decode()
+                  base='https://'+domain+'/moment/'
+                  try:
+                      with urlopen(Request(base+'owner-ai.php',headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                          data=json.loads(r.read())
+                          assert data.get('owner') is not True
+                  except HTTPError as e:assert e.code in (401,403,405)
+                  with urlopen(Request(base+'sales-status.php?ownerprompt=20261213',headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      assert json.load(r).get('men_ids')==['men-012','men-006','men-007','men-008','men-001']
+                  print('OWNER_MEETING_PROMPT_PUBLISHED; PUBLIC_FIVE_UNCHANGED; FTP_READBACK_OK')
+              except Exception:
+                  for p in reversed(promoted):
+                      put(p+'.restore.tmp',old[p]);f.rename(p+'.restore.tmp',p)
+                  raise
+          PY
