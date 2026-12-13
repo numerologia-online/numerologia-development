@@ -1,4 +1,4 @@
-name: Publish vision board owner preview
+name: Publish improved vision board owner preview
 on:
   push:
     branches: [main]
@@ -11,10 +11,76 @@ concurrency:
 jobs:
   preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Publish only owner-gated editor and homepage card
+      - name: Fetch curated photo library
+        run: |
+          python3 - <<'PY'
+          import pathlib,re,json,urllib.request,concurrent.futures
+          p=pathlib.Path('vision-board'); d=p/'photos';d.mkdir(exist_ok=True)
+          rows=json.loads(re.search(r'const photos=(.*);', (p/'index.html').read_text()).group(1))
+          ids=[str(i) for row in rows for i,label in row];assert len(ids)==len(set(ids))==27
+          def get(i):
+              url=f'https://images.pexels.com/photos/{i}/pexels-photo-{i}.jpeg?auto=compress&cs=tinysrgb&w=850'
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
+              with urllib.request.urlopen(req,timeout=30) as r: b=r.read(3_000_000)
+              assert b[:2]==b'\xff\xd8' and len(b)>5000 and len(b)<3_000_000,i
+              (d/(i+'.jpg')).write_bytes(b)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:list(pool.map(get,ids))
+          print('PHOTO_LIBRARY_OK',len(ids))
+          PY
+      - name: Check mobile collage, uploads, draft, PNG and square export in Chromium
+        run: |
+          npm install --prefix /tmp/vision-test playwright --no-audit --no-fund
+          python3 -m http.server 8765 --directory vision-board >/tmp/vision-http.log 2>&1 &
+          cat > /tmp/vision-test/test.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+            try{
+              const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,acceptDownloads:true});
+              const errors=[];p.on('pageerror',e=>errors.push(String(e)));
+              await p.goto('http://127.0.0.1:8765/');
+              await p.locator('#heading').filter({hasText:'Я и здоровье'}).waitFor();
+              await p.waitForFunction(()=>[...document.querySelectorAll('#gallery img')].every(i=>i.complete&&i.naturalWidth>0));
+              await p.locator('#gallery button').nth(0).click();
+              await p.waitForFunction(()=>document.querySelectorAll('#selected button').length===1);
+              await p.locator('#gallery button').nth(1).click();
+              await p.waitForFunction(()=>document.querySelectorAll('#selected button').length===2);
+              await p.locator('#upload').setInputFiles('vision-board/photos/32832428.jpg');
+              await p.waitForFunction(()=>document.querySelectorAll('#selected button').length===3);
+              await p.locator('#zoom').fill('1.5');
+              await p.locator('#wish').fill('Моя цель на год');
+              await p.locator('#next').click();
+              await p.locator('#heading').filter({hasText:'Богатство'}).waitFor();
+              await p.locator('#code').fill('1234');
+              await p.locator('#gallery button').first().click();
+              await p.waitForFunction(()=>document.querySelectorAll('#selected button').length===1);
+              await p.waitForFunction(()=>{const a=JSON.parse(localStorage.getItem('numi-vision-2027-v2')||'{}');return a.moneyCode==='1234'&&a.state[0].pics.length===1});
+              await p.reload();
+              await p.locator('#heading').filter({hasText:'Богатство'}).waitFor();
+              assert.equal(await p.locator('#code').inputValue(),'1234');
+              assert.equal(await p.locator('#selected button').count(),1);
+              await p.locator('#grid button').nth(4).click();
+              assert.equal(await p.locator('#selected button').count(),3);
+              assert.equal(await p.locator('#wish').inputValue(),'Моя цель на год');
+              await p.locator('#save').click();
+              await p.waitForFunction(()=>document.getElementById('output').naturalWidth===1080&&document.getElementById('output').naturalHeight===1920);
+              const dl=p.waitForEvent('download');await p.locator('#download').click();const downloaded=await dl;assert.equal(downloaded.suggestedFilename(),'karta-zhelaniy-2027.png');assert.equal(await downloaded.failure(),null);
+              await p.locator('#square').click();
+              await p.locator('#save').click();
+              await p.waitForFunction(()=>document.getElementById('output').naturalWidth===1080&&document.getElementById('output').naturalHeight===1080);
+              await p.locator('#remove').click();assert.equal(await p.locator('#selected button').count(),2);
+              assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+              assert.deepEqual(errors,[]);
+              console.log('COLLAGE_UPLOAD_DRAFT_EXPORT_MOBILE_OK');
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node /tmp/vision-test/test.cjs
+      - name: Publish only existing owner-gated editor and curated photographs
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -23,94 +89,49 @@ jobs:
           import ftplib,ssl,io,os,pathlib,re,datetime,subprocess
           from urllib.request import urlopen,Request
           from urllib.error import HTTPError
-          source=pathlib.Path('vision-board/index.html').read_text()
-          assert source.startswith('<!doctype html>') and '<canvas' in source and 'canvas.toBlob' in source
-          assert '<?' not in source
-          card="""<script id="vision-board-owner-card">
-          (async function(){
-            try {
-              const r=await fetch('/moment/owner-ai.php',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-              if(!r.ok)return;
-              const v=await r.json();if(v.ok!==true||v.owner!==true)return;
-              const day=document.querySelector('.products [data-open-personal-day]');
-              if(!day||document.getElementById('vision-board-card'))return;
-              const a=document.createElement('a');a.id='vision-board-card';a.className='product-card';a.href='/vision-board/index.php';
-              a.style.background='linear-gradient(125deg,#d9e3ce,#f3e7d2)';a.style.color='#263e34';
-              a.innerHTML='<span class="product-title">Карта желаний 2027</span><span class="product-subtitle">Создай свою карту · предпросмотр владельца</span><span class="product-arrow" aria-hidden="true">→</span>';
-              day.after(a);
-            } catch (_) {}
-          })();
-          </script>"""
+          base=pathlib.Path('vision-board');source=(base/'index.html').read_text()
+          assert source.startswith('<!doctype html>') and '<?' not in source
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
               web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              folder=web+'vision-board/'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              def exists(p):
-                  try: read(p);return True
-                  except ftplib.error_perm as e:
-                      if str(e).startswith('550'):return False
-                      raise
               def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data))
-                  assert read(p)==data,'FTP_READBACK'
-              old=read(web+'index.html')
-              page=old.decode()
-              assert page.count('data-open-personal-day data-artwork=')==1,'DAY_CARD_BASELINE'
-              assert page.count('</body>')==1 and 'vision-board-owner-card' not in page,'HOME_BASELINE'
-              owner=read(web+'moment/owner-ai.php').decode()
-              assert 'naTestOwner($account)' in owner and 'naCurrent($db)' in owner
-              match=re.search(r"^require dirname\(__DIR__,3\)\s*\.\s*'(/private/numi-account-[0-9]+/core\.php)';\s*$",owner,re.M)
-              assert match,'EXISTING_AUTH_BASELINE'
-              gate="""<?php
-          declare(strict_types=1);
-          require dirname(__DIR__,3).'%s';
-          naHeaders();
-          header('Cache-Control: no-store, private, max-age=0');
-          header('X-Robots-Tag: noindex, nofollow');
-          try {
-              $account=naCurrent(naDB());
-              if(!naTestOwner($account)){http_response_code(403);exit('Доступ закрыт.');}
-          } catch (Throwable $e) {http_response_code(403);exit('Доступ закрыт.');}
-          header('Content-Type: text/html; charset=utf-8');
-          ?>
-          """ % match.group(1)
-              editor=(gate+source).encode()
-              new=page.replace('</body>',card+'\n</body>',1).encode()
-              tmp=pathlib.Path('/tmp/vision-board-owner.php');tmp.write_bytes(editor)
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              old=read(folder+'index.php')
+              gate,sep,previous=old.partition(b'<!doctype html>')
+              assert sep and b'naTestOwner($account)' in gate and b'http_response_code(403)' in gate
+              assert b'vision-board-owner-card' in read(web+'index.html')
+              assert b'?>' in gate
+              new=gate+source.encode()
+              tmp=pathlib.Path('/tmp/vision-board-owner-v2.php');tmp.write_bytes(new)
               subprocess.run(['php','-l',str(tmp)],check=True)
-              try: f.mkd(web+'vision-board')
+              tag='vision-board-v2-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              backup=home+'/site-safeguard-backups/'+tag;f.mkd(backup);put(backup+'/index.php',old)
+              try:f.mkd(folder+'photos')
               except ftplib.error_perm as e:
                   if not str(e).startswith('550'):raise
-              for name in ['index.html','index.php','index.php.owner.tmp']:
-                  assert not exists(web+'vision-board/'+name),'EDITOR_ALREADY_EXISTS'
-              tag='vision-board-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-              backup=home+'/site-safeguard-backups/'+tag
-              f.mkd(backup);put(backup+'/index.html',old)
-              put(web+'vision-board/index.php.owner.tmp',editor)
-              put(web+'index.html.vision-owner.tmp',new)
-              assert read(web+'index.html')==old,'HOME_CHANGED'
-              f.rename(web+'vision-board/index.php.owner.tmp',web+'vision-board/index.php')
+              for path in sorted((base/'photos').glob('*.jpg')):
+                  dest=folder+'photos/'+path.name
+                  put(dest+'.tmp',path.read_bytes());f.rename(dest+'.tmp',dest)
+              put(folder+'index.php.v2.tmp',new)
+              assert read(folder+'index.php')==old
               promoted=False
               try:
-                  f.rename(web+'index.html.vision-owner.tmp',web+'index.html')
-                  promoted=True
-                  assert read(web+'index.html')==new
-                  assert read(web+'vision-board/index.php')==editor
-                  assert not exists(web+'vision-board/index.html')
+                  f.rename(folder+'index.php.v2.tmp',folder+'index.php');promoted=True
+                  assert read(folder+'index.php')==new
                   domain='нумерология-онлайн.рф'.encode('idna').decode()
                   try:
-                      with urlopen(Request('https://'+domain+'/vision-board/index.php?owner_check=1',headers={'Cache-Control':'no-cache'}),timeout=20) as response:
-                          raise RuntimeError('ANONYMOUS_ROUTE_NOT_DENIED')
-                  except HTTPError as e:
-                      assert e.code==403,'ANONYMOUS_EXPECTED_403'
-                  print('OWNER_PREVIEW_PUBLISHED; ANONYMOUS_403; FTP_READBACK_OK')
+                      with urlopen(Request('https://'+domain+'/vision-board/index.php?owner_check=2',headers={'Cache-Control':'no-cache'}),timeout=20) as r:raise RuntimeError('ANONYMOUS_ROUTE_NOT_DENIED')
+                  except HTTPError as e:assert e.code==403,'ANONYMOUS_EXPECTED_403'
+                  with urlopen('https://'+domain+'/vision-board/photos/28586202.jpg',timeout=20) as r:
+                      assert r.read(2)==b'\xff\xd8'
+                  print('VISION_V2_PUBLISHED; ANONYMOUS_403; PHOTO_HTTP_OK; FTP_READBACK_OK')
               except Exception:
                   if promoted:
-                      put(web+'index.html.vision-restore.tmp',old)
-                      f.rename(web+'index.html.vision-restore.tmp',web+'index.html')
-                  f.delete(web+'vision-board/index.php')
+                      put(folder+'index.php.restore.tmp',old);f.rename(folder+'index.php.restore.tmp',folder+'index.php')
                   raise
           PY
