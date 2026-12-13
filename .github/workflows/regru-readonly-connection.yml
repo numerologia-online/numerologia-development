@@ -64,8 +64,9 @@ jobs:
           changes=[]
           for area,folder,source in [('private',priv,stage/'private'),('moment',web,stage/'moment')]:
            for file in sorted(source.iterdir()):
-            if file.name=='moment-men25.php' or file.read_bytes()!=(folder/file.name).read_bytes():
-             changes.append((area,file.name,file.read_bytes(),(folder/file.name).read_bytes() if (folder/file.name).exists() else None))
+            old=(folder/file.name).read_bytes() if (folder/file.name).exists() else None
+            if old is None or file.read_bytes()!=old:
+             changes.append((area,file.name,file.read_bytes(),old))
           assert len(changes)>0
           tag='moment-men25-owner-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
           with connect() as f:
@@ -120,3 +121,4 @@ jobs:
              except Exception:pass
           PY
           python3 /tmp/men25-owner.py
+
