@@ -1,0 +1,66 @@
+name: Publish compact Club checkout
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-button-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch Club UI with backup and readback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request,json
+          patches=json.loads(r'''{"checkout":[["button(\"Оформить Клуб за \"+rub(state.amount)+\" с автопродлением\",async()=>{","button(\"Продолжить Клуб\",async()=>{"],["    option.style.cssText=\"display:flex;align-items:flex-start;gap:10px;margin:12px 0;font-weight:650\";\n    check.style.cssText=\"width:22px;height:22px;flex-shrink:0;accent-color:#176048\";\n    option.append(check,document.createTextNode(\" Автопродление Клуба: 490 ₽ каждый месяц\"));body.append(option);","    option.style.cssText=\"display:flex;align-items:flex-start;gap:7px;margin:8px 0 12px;color:#526f60;font:400 12px/1.35 system-ui\";\n    check.style.cssText=\"width:17px;height:17px;flex-shrink:0;accent-color:#176048\";\n    option.append(check,document.createTextNode(\" Автопродление: 490 ₽ в месяц.\"));"],["      email.addEventListener(\"input\",()=>{state.receiptEmail=email.value;});body.append(email);\n      button(\"Продолжить Клуб\",async()=>{","      email.addEventListener(\"input\",()=>{state.receiptEmail=email.value;});body.append(email);\n      body.append(option);\n      button(\"Продолжить Клуб\",async()=>{"],["      return;\n    }\n  }\n  showBalance(state.balance);","      return;\n    }\n    body.append(option);\n  }\n  showBalance(state.balance);"]],"index":[["club-errors-20261214","club-button-20261214"]]}''')
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          site=home+'/www/xn--c1adkkdfjbp1a4l.online'
+          paths={'checkout':site+'/club-checkout.js','index':site+'/index.html'}
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          originals={k:get(v) for k,v in paths.items()}
+          if b'Код ошибки: ' not in originals['checkout']:raise RuntimeError('diagnostics release absent')
+          updated={}
+          for key in paths:
+              data=originals[key]
+              for old,new in patches[key]:
+                  old=old.encode('utf-8');new=new.encode('utf-8')
+                  if data.count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
+                  data=data.replace(old,new,1)
+              updated[key]=data
+          with tempfile.NamedTemporaryFile(suffix='.mjs') as tmp:
+              tmp.write(updated['checkout']);tmp.flush()
+              subprocess.run(['node','--check',tmp.name],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/club-button-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+          f.mkd(backup)
+          for key in paths:put(backup+'/'+key+'.bak',originals[key])
+          attempted=[]
+          try:
+              for key in ['checkout','index']:
+                  attempted.append(key);put(paths[key],updated[key])
+              url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+              for path,marker in [('/club-checkout.js?v=club-button-20261214','button("Продолжить Клуб"'.encode('utf-8')),('/',b'club-button-20261214')]:
+                  request=urllib.request.Request(url+path,headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(request,timeout=35) as response:
+                      data=response.read(2000000)
+                      if response.status!=200 or marker not in data:raise RuntimeError('live readback failed')
+              print('CLUB_BUTTON_LIVE_OK',flush=True)
+          except BaseException:
+              for key in reversed(attempted):put(paths[key],originals[key])
+              print('CLUB_BUTTON_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
