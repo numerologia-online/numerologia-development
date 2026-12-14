@@ -1,0 +1,117 @@
+name: Publish safe Club checkout diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-diagnostics-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch guarded live files with rollback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request
+          host='server172.hosting.reg.ru'
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect(host,21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          site=home+'/www/xn--c1adkkdfjbp1a4l.online'
+          private=home+'/private/numi-account-20261031'
+          paths={'core':private+'/core.php','provider':private+'/wallet-real-payment.php','checkout':site+'/club-checkout.js','index':site+'/index.html'}
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          originals={k:get(v) for k,v in paths.items()}
+          edits={}
+          a=b"""    } catch (Throwable $e) {
+                  error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));
+                  naReply(503,['ok'=>false,'error'=>'ACCOUNT_TEMPORARILY_UNAVAILABLE']);
+              }"""
+          b=b"""    } catch (Throwable $e) {
+                  if ($action==='subscription_checkout') {
+                      $reason=$e->getMessage();
+                      $safe=preg_match('/^[A-Z][A-Z0-9_]{2,100}$/D',$reason)===1
+                          ? $reason : 'SUBSCRIPTION_SERVER_ERROR';
+                      if ($e instanceof PDOException) $safe='SUBSCRIPTION_DATABASE_ERROR';
+                      error_log('NUMI_SUBSCRIPTION_CHECKOUT:'.$safe.' '.get_class($e));
+                      naReply(503,['ok'=>false,'error'=>$safe]);
+                  }
+                  error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));
+                  naReply(503,['ok'=>false,'error'=>'ACCOUNT_TEMPORARILY_UNAVAILABLE']);
+              }"""
+          # Indentation in deployed PHP is checked against the exact anchor.
+          edits['core']=(a,b)
+          a=b"""    // 500/timeout are ambiguous. Retry only with the SAME key within 23h.
+              if (!is_string($raw)||!in_array($status,[200,201],true))
+                  throw new RuntimeException('REAL_PROVIDER_CREATION_UNCERTAIN');"""
+          b=b"""    // A definitive 4xx response cannot create a payment. Keep only a safe
+              // provider code and parameter; never log customer details or credentials.
+              if (is_string($raw) && in_array($status,[400,401,403,404,429],true)) {
+                  $failure=json_decode($raw,true);
+                  $code=is_array($failure)?($failure['code']??'unknown'):'unknown';
+                  $code=is_string($code)&&preg_match('/^[a-z_]{1,48}$/D',$code)===1?$code:'unknown';
+                  $parameter=is_array($failure)?($failure['parameter']??''):'';
+                  $parameter=is_string($parameter)&&preg_match('/^[A-Za-z0-9_.-]{1,80}$/D',$parameter)===1
+                      ?$parameter:'none';
+                  error_log('NUMI_PROVIDER_REJECTED '.$status.' '.$code.' '.$parameter);
+                  throw new RuntimeException('REAL_PROVIDER_REJECTED_'.$status.'_'.strtoupper($code));
+              }
+              // 500/timeout are ambiguous. Retry only with the SAME key within 23h.
+              if (!is_string($raw)||!in_array($status,[200,201],true))
+                  throw new RuntimeException('REAL_PROVIDER_CREATION_UNCERTAIN');"""
+          edits['provider']=(a,b)
+          a=b"""          if(token===version&&modal.open){body.replaceChildren(el("p",e.message==="PAYMENT_PENDING"?"Платёж ещё проверяется ЮKassa. Повторного списания не создаём.":"Не удалось открыть оплату. Списания не подтверждены."));button("Проверить и повторить",()=>load(token));}"""
+          b=b"""          if(token===version&&modal.open){
+                      const code=typeof e?.message==="string"&&/^[A-Z][A-Z0-9_]{2,100}$/.test(e.message)?e.message:"SERVICE_UNAVAILABLE";
+                      body.replaceChildren(el("p",code==="PAYMENT_PENDING"
+                        ?"Платёж ещё проверяется ЮKassa. Повторный платёж не создаётся."
+                        :"Не удалось создать ссылку на оплату. Код ошибки: "+code+". Покажите его поддержке."));
+                      button("Проверить оплату",()=>load(token));
+                    }"""
+          edits['checkout']=(a,b)
+          edits['index']=(b'/club-checkout.js?v=club-terms-20261213',
+                          b'/club-checkout.js?v=club-errors-20261214')
+          updated={}
+          for key,(old,new) in edits.items():
+              if originals[key].count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
+              updated[key]=originals[key].replace(old,new,1)
+          if hashlib.sha256(originals['checkout']).hexdigest()!='312366d310b1d0041b7b1876ad6e532cfaff2e3045668bf94a42c694d7d5da50':
+              raise RuntimeError('checkout changed since audit; no publication')
+          for key in ['core','provider']:
+              with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+                  tmp.write(updated[key]);tmp.flush()
+                  subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+          with tempfile.NamedTemporaryFile(suffix='.mjs') as tmp:
+              tmp.write(updated['checkout']);tmp.flush()
+              subprocess.run(['node','--check',tmp.name],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/club-diagnostics-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+          f.mkd(backup)
+          for key in paths:put(backup+'/'+key+'.bak',originals[key])
+          attempted=[]
+          try:
+              for key in ['core','provider','checkout','index']:
+                  attempted.append(key);put(paths[key],updated[key])
+              url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+              for path,marker in [('/club-checkout.js?v=club-errors-20261214',b'Код ошибки: '),('/',b'club-errors-20261214')]:
+                  request=urllib.request.Request(url+path,headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(request,timeout=35) as response:
+                      data=response.read(2000000)
+                      if response.status!=200 or marker not in data:raise RuntimeError('live readback failed')
+              print('CLUB_DIAGNOSTICS_LIVE_OK',flush=True)
+          except BaseException:
+              for key in reversed(attempted):put(paths[key],originals[key])
+              print('CLUB_DIAGNOSTICS_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
