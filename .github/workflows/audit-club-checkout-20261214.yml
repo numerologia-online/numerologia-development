@@ -1,0 +1,47 @@
+name: Audit club checkout failure 20261214
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-club-checkout-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect server error classes and deployed route
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,collections,hashlib
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+          f.connect('server172.hosting.reg.ru',21)
+          f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          domain='xn--c1adkkdfjbp1a4l.online'
+          for path in [home+'/www/'+domain+'/club-checkout.js',home+'/private/numi-account-20261031/subscriptions.php',home+'/private/numi-account-20261031/wallet-real-payment.php']:
+              try:
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+                  data=b.getvalue()
+                  print('ROUTE',path.rsplit('/',1)[1],len(data),hashlib.sha256(data).hexdigest(),
+                        'subscription_checkout' in data.decode('utf-8','replace'),
+                        'receipt_email' in data.decode('utf-8','replace'))
+              except ftplib.all_errors as e: print('ROUTE_UNAVAILABLE',path.rsplit('/',1)[1],type(e).__name__)
+          for folder in [home,home+'/www',home+'/www/'+domain,home+'/private/numi-account-20261031']:
+              try: names=f.nlst(folder)
+              except ftplib.all_errors: continue
+              logs=[n for n in names if n.rsplit('/',1)[-1] in ('error_log','php_errors.log','error.log')]
+              print('LOG_FILES',folder.rsplit('/',1)[-1],len(logs))
+              for path in logs[:2]:
+                  try:
+                      b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+                      lines=b.getvalue()[-200000:].decode('utf-8','replace').splitlines()
+                      matched=[line for line in lines if 'NUMI_ACCOUNT_SERVER:' in line]
+                      counts=collections.Counter(line.split('NUMI_ACCOUNT_SERVER:',1)[1].split()[0][:45] for line in matched)
+                      print('ERROR_CLASSES',folder.rsplit('/',1)[-1],dict(counts))
+                  except ftplib.all_errors as e: print('LOG_UNAVAILABLE',type(e).__name__)
+          f.quit()
+          PY
