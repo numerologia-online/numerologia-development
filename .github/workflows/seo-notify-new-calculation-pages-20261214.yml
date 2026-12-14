@@ -1,0 +1,47 @@
+name: Notify search of changed pages and verify legacy addresses
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-notify-new-calculation-pages-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Validate published pages and submit only changed URLs
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,json,urllib.request as U,urllib.error as E
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          base='https://'+h
+          urls=[base+p for p in ['/','/raschet-lichnogo-dnya/','/raschet-sovmestimosti/','/red-flag/','/kod-bogatstva/']]
+          for u in urls:
+              with U.urlopen(u,timeout=12) as r:assert r.status==200 and r.geturl()==u
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              f.cwd(f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online')
+              candidates=[n[:-4] for n,d in f.mlsd() if re.fullmatch('[a-f0-9]{48}\\.txt',n)]
+          keys=[]
+          for k in candidates:
+              try:
+                  with U.urlopen(base+'/'+k+'.txt',timeout=10) as r:
+                      if r.status==200 and r.read().decode().strip()==k:keys.append(k)
+              except Exception:pass
+          if len(keys)==1:
+              k=keys[0]
+              req=U.Request('https://yandex.com/indexnow',data=json.dumps({'host':h,'key':k,'keyLocation':base+'/'+k+'.txt','urlList':urls}).encode(),headers={'Content-Type':'application/json; charset=utf-8'},method='POST')
+              try:
+                  with U.urlopen(req,timeout=20) as r:print('INDEXNOW YANDEX',r.status,'submitted',len(urls),flush=True)
+              except E.HTTPError as e:print('INDEXNOW YANDEX ERROR',e.code,flush=True)
+          else:print('INDEXNOW SKIPPED: verified key count',len(keys),flush=True)
+          for u in ['https://numerologia-online.github.io/numerologia-online/','https://xn--c1adkkdfjbp1a4l.online/','https://xn--c1adkkdfjbp1a4l.online/guide/']:
+              try:
+                  with U.urlopen(u,timeout=15) as r:print('LEGACY',u,r.status,r.geturl(),flush=True)
+              except E.HTTPError as e:print('LEGACY',u,e.code,flush=True)
+              except Exception as e:print('LEGACY',u,type(e).__name__,flush=True)
+          PY
