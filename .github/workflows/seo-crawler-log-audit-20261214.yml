@@ -1,0 +1,76 @@
+name: Audit real search crawler activity on hosting
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-crawler-log-audit-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Aggregate search crawler access logs without exposing visitor data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,gzip,collections,socket,concurrent.futures
+          from urllib.parse import urlparse
+          new='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          domains=[new,old,'нумерология-онлайн.рф','нумерология.online']
+          records=[]; count=0
+          pat=re.compile(r'^([^ ]+) .*?\[([^]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)"')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              try: f.cwd(home+'/logs')
+              except ftplib.error_perm:
+                  print('LOG DIRECTORY NOT AVAILABLE');raise SystemExit(0)
+              files=[]
+              for name,info in f.mlsd():
+                  if info.get('type')=='file' and any(d in name for d in domains) and ('access' in name.lower() or '.log' in name.lower()) and 'error' not in name.lower():
+                      size=int(info.get('size','0'))
+                      if 0<size<=25000000: files.append((info.get('modify',''),name))
+              print('MATCHING LOG FILES',len(files),flush=True)
+              for _,name in sorted(files,reverse=True)[:12]:
+                  b=io.BytesIO()
+                  try: f.retrbinary('RETR '+name,b.write)
+                  except ftplib.error_perm: continue
+                  data=b.getvalue()
+                  if name.endswith('.gz'):
+                      try: data=gzip.decompress(data)
+                      except Exception: continue
+                  count+=1
+                  site='new' if new in name or domains[2] in name else 'old_or_shared'
+                  for line in data.decode('utf-8','replace').splitlines():
+                      m=pat.match(line)
+                      if not m: continue
+                      ip,dt,req,status,ref,ua=m.groups()
+                      if re.search(r'YandexBot|Googlebot|YandexWebmaster|YandexMobileBot|bingbot',ua,re.I):
+                          agent='yandex' if 'yandex' in ua.lower() else 'google' if 'google' in ua.lower() else 'bing'
+                          records.append((site,agent,ip,dt.split(':')[0],status,req.split(' ')[1].split('?')[0] if len(req.split(' '))>1 else ''))
+          print('LOG FILES READ',count,'CRAWLER UA REQUESTS',len(records))
+          ips=list(dict.fromkeys((a,i) for _,a,i,_,_,_ in records))[:50]
+          def verify(pair):
+              a,i=pair
+              try:
+                  host=socket.gethostbyaddr(i)[0].lower().rstrip('.')
+                  suffixes={'yandex':('.yandex.ru','.yandex.net','.yandex.com'),'google':('.googlebot.com','.google.com'),'bing':('.search.msn.com',)}[a]
+                  ok=host.endswith(suffixes) and i in {x[4][0] for x in socket.getaddrinfo(host,None)}
+                  return pair,ok
+              except Exception: return pair,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex: verified=dict(ex.map(verify,ips))
+          agg=collections.Counter(); days=collections.defaultdict(set); pages=collections.defaultdict(set)
+          for site,agent,ip,day,status,path in records:
+              if verified.get((agent,ip),False):
+                  agg[(site,agent,status)]+=1
+                  days[(site,agent)].add(day)
+                  if status=='200' and (path=='/' or path.startswith('/guide/')): pages[(site,agent)].add(path)
+          for k,v in sorted(agg.items()): print('VERIFIED BOT',*k,v)
+          for k,v in days.items(): print('BOT VISIT DAYS',*k,sorted(v))
+          for k,v in pages.items(): print('BOT DISTINCT PUBLIC PAGES',*k,len(v))
+          print('Only aggregate data; no visitor IPs, requests, or identifiers emitted.')
+          PY
