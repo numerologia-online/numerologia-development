@@ -1,0 +1,42 @@
+name: Nationwide and international website reachability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-russia-network-audit-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Check authoritative DNS and regional internet networks
+        run: |
+          python3 -u - <<'PY'
+          import urllib.request as U, urllib.error as E, json, time, subprocess, concurrent.futures
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          for ns in ['ns1.hosting.reg.ru','ns2.hosting.reg.ru','1.1.1.1','8.8.8.8','77.88.8.8']:
+              for name in [h,'www.'+h,old,'www.'+old]:
+                  for typ in ['A','AAAA']:
+                      p=subprocess.run(['dig','@'+ns,name,typ,'+noall','+answer','+comments','+time=2','+tries=1'],capture_output=True,text=True)
+                      print('DNS',ns,name,typ,' '.join(x.strip() for x in p.stdout.splitlines() if 'status:' in x or (x and not x.startswith(';'))),flush=True)
+          def check(item):
+              area,ver,limit,path,target=item
+              data={'type':'http','target':target,'locations':[{'magic':area}],'limit':limit,'measurementOptions':{'ipVersion':ver,'protocol':'HTTPS','request':{'path':path,'method':'GET'}}}
+              try:
+                  req=U.Request('https://api.globalping.io/v1/measurements',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','User-Agent':'Numerologia SEO diagnostic'},method='POST')
+                  with U.urlopen(req,timeout=12) as r: ident=json.load(r)['id']
+                  for _ in range(20):
+                      with U.urlopen('https://api.globalping.io/v1/measurements/'+ident,timeout=12) as r: result=json.load(r)
+                      if result.get('status')=='finished': break
+                      time.sleep(2)
+                  print('MEASUREMENT',area,ver,path,target,ident,result.get('status'),flush=True)
+                  for x in result.get('results',[]):
+                      p=x.get('probe',{}); v=x.get('result',{})
+                      print('PROBE',area,ver,path,target,p.get('city'),p.get('country'),p.get('asn'),p.get('network'),v.get('status'),v.get('statusCode'),v.get('rawOutput','').splitlines()[0][:150] if v.get('rawOutput') else '',flush=True)
+              except E.HTTPError as e: print('API ERROR',area,ver,path,target,e.code,e.read(500).decode(errors='replace').replace('\n',' '),flush=True)
+              except Exception as e: print('API ERROR',area,ver,path,target,str(e)[:250],flush=True)
+          tasks=[('Russia',4,15,'/',h),('Russia',6,15,'/',h),('Europe',4,10,'/',h),('Europe',6,10,'/',h),('Asia',4,5,'/',h),('North America',4,5,'/',h),('Russia',4,10,'/robots.txt',h),('Russia',6,10,'/robots.txt',h)]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex: list(ex.map(check,tasks))
+          PY
