@@ -1,0 +1,32 @@
+name: Verify DNS after IPv6 removal
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-post-dns-change-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify authoritative records and live redirects
+        run: |
+          python3 -u - <<'PY'
+          import subprocess, concurrent.futures
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          def dns(t):
+              ns,name,typ=t
+              p=subprocess.run(['dig','@'+ns,name,typ,'+noall','+answer','+comments','+time=3','+tries=1'],capture_output=True,text=True)
+              print('DNS',ns,name,typ,' '.join(x.strip() for x in p.stdout.splitlines() if 'status:' in x or (x and not x.startswith(';'))),flush=True)
+          tasks=[(ns,name,typ) for ns in ['ns1.hosting.reg.ru','ns2.hosting.reg.ru','77.88.8.8','1.1.1.1','8.8.8.8'] for name in [h,'www.'+h,old,'www.'+old] for typ in ['A','AAAA']]
+          tasks += [(ns,'ftp.'+h,typ) for ns in ['ns1.hosting.reg.ru','ns2.hosting.reg.ru'] for typ in ['A','AAAA']]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex: list(ex.map(dns,tasks))
+          def http(t):
+              host,path=t
+              u='https://'+host+path
+              p=subprocess.run(['curl','-4','-sS','--connect-timeout','8','--max-time','15','-o','/dev/null','-w','%{http_code} %{redirect_url} %{remote_ip}',u],capture_output=True,text=True)
+              print('HTTP',u,p.returncode,p.stdout,p.stderr[:120],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex: list(ex.map(http,[(host,path) for host in [h,'www.'+h,old,'www.'+old] for path in ['/','/robots.txt','/sitemap.xml']]))
+          PY
