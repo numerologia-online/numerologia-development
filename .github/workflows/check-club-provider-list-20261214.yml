@@ -1,0 +1,48 @@
+name: Verify YooKassa list access for Club reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-club-provider-list-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read-only provider API check
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,tempfile,subprocess,pathlib
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+          home=f.pwd().rstrip('/')
+          b=io.BytesIO()
+          f.retrbinary('RETR '+home+'/private/numi-wallet-live/config.local.php',b.write)
+          f.quit()
+          with tempfile.TemporaryDirectory() as td:
+              path=pathlib.Path(td)
+              (path/'config.php').write_bytes(b.getvalue())
+              (path/'check.php').write_text("""<?php
+              $c=require __DIR__.'/config.php';
+              if(!is_array($c)||empty($c['shop_id'])||empty($c['secret_key']))throw new Exception('NO_CONFIG');
+              $url='https://api.yookassa.ru/v3/payments?limit=1';
+              $ch=curl_init($url);
+              curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,
+                  CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,
+                  CURLOPT_USERPWD=>$c['shop_id'].':'.$c['secret_key']]);
+              $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
+              $data=is_string($raw)?json_decode($raw,true):null;
+              if($status!==200||!is_array($data)||($data['type']??null)!=='list'||!isset($data['items']))
+                  throw new Exception('PROVIDER_LIST_UNAVAILABLE_'.$status);
+              echo "CLUB_PROVIDER_LIST_OK\\n";
+              """)
+              result=subprocess.run(['php',str(path/'check.php')],capture_output=True,text=True,timeout=30)
+              if result.returncode:
+                  print('CLUB_PROVIDER_LIST_CHECK_FAILED',flush=True)
+                  raise SystemExit(1)
+              print(result.stdout.strip(),flush=True)
+          PY
