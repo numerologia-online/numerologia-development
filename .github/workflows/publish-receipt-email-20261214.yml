@@ -29,6 +29,7 @@ jobs:
               f.storbinary('STOR '+path,io.BytesIO(data))
               if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
           originals={k:get(v) for k,v in paths.items()}
+          print('LIVE_INDEX_SCRIPTS', [line.strip()[:160] for line in originals['index'].decode('utf-8').splitlines() if 'club-checkout.js' in line or 'account-browser.js' in line],flush=True)
           updated={}
           for key in paths:
               data=originals[key]
