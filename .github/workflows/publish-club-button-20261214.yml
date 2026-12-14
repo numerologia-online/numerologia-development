@@ -29,7 +29,7 @@ jobs:
               f.storbinary('STOR '+path,io.BytesIO(data))
               if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
           originals={k:get(v) for k,v in paths.items()}
-          if b'Код ошибки: ' not in originals['checkout']:raise RuntimeError('diagnostics release absent')
+          if 'Код ошибки: '.encode('utf-8') not in originals['checkout']:raise RuntimeError('diagnostics release absent')
           updated={}
           for key in paths:
               data=originals[key]
