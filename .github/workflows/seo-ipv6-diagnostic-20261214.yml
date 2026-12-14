@@ -1,0 +1,42 @@
+name: IPv6 and IPv4 external connectivity diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-ipv6-diagnostic-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Test DNS, local network controls and independent IPv6 probes
+        run: |
+          python3 -u - <<'PY'
+          import urllib.request as U, urllib.error as E, json, time, subprocess, concurrent.futures
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          for x in [h,'www.'+h]:
+              for typ in ['A','AAAA','NS']:
+                  p=subprocess.run(['dig','@1.1.1.1',x,typ,'+short','+time=3','+tries=1'],capture_output=True,text=True)
+                  print('DNS',x,typ,p.stdout.strip())
+          for fam,url in [('-6','https://ipv6.google.com/'),('-6','https://one.one.one.one/'),('-6','https://'+h+'/'),('-4','https://'+h+'/')]:
+              p=subprocess.run(['curl',fam,'-sS','--connect-timeout','5','--max-time','10','-o','/dev/null','-w','%{http_code} %{remote_ip}','--',url],capture_output=True,text=True)
+              print('DIRECT',fam,url,p.returncode,p.stdout,p.stderr.strip()[:160])
+          def check(item):
+              fam,path=item
+              data={'type':'http','target':h,'locations':[{'magic':'Europe'},{'magic':'Russia'}],'limit':5,'measurementOptions':{'ipVersion':fam,'protocol':'HTTPS','request':{'path':path,'method':'GET'}}}
+              try:
+                  req=U.Request('https://api.globalping.io/v1/measurements',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','User-Agent':'Numerologia SEO diagnostic'},method='POST')
+                  with U.urlopen(req,timeout=15) as r: ident=json.load(r)['id']
+                  for _ in range(15):
+                      with U.urlopen('https://api.globalping.io/v1/measurements/'+ident,timeout=15) as r: result=json.load(r)
+                      if result.get('status')=='finished': break
+                      time.sleep(2)
+                  print('MEASUREMENT',fam,path,ident,result.get('status'),flush=True)
+                  for x in result.get('results',[]):
+                      p=x.get('probe',{}); v=x.get('result',{})
+                      print('PROBE',fam,path,p.get('country'),p.get('city'),v.get('status'),v.get('resolvedAddress'),v.get('statusCode'),v.get('rawOutput','')[:500],flush=True)
+              except E.HTTPError as e: print('API ERROR',fam,path,e.code,e.read(500).decode(errors='replace'),flush=True)
+              except Exception as e: print('API ERROR',fam,path,str(e)[:250],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex: list(ex.map(check,[(6,'/'),(4,'/'),(6,'/robots.txt'),(6,'/sitemap.xml')]))
+          PY
