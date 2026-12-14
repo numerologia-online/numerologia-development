@@ -1,0 +1,50 @@
+name: Publish journal domain branding
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-journal-brand-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Update journal branding only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json
+          from urllib.request import urlopen
+          pairs=[["<title>Журнал о нумерологии: дети, любовь, деньги и личные перемены</title>","<title>Журнал о нумерологии — Нумерология-онлайн.рф</title>"],["<meta name=\"description\" content=\"Авторский журнал Татьяны: нумерология в отношениях, воспитании детей, деньгах и личных переменах. Статьи, объяснения и примеры.\">","<meta name=\"description\" content=\"Нумерология-онлайн.рф — авторский журнал Татьяны: нумерология в отношениях, воспитании детей, деньгах и личных переменах. Статьи, объяснения и примеры.\">"],["<p>Нумерология онлайн · Авторский журнал</p>","<p><a href=\"https://нумерология-онлайн.рф/\">Нумерология-онлайн.рф</a> · Авторский журнал</p>"]]
+          path='guide/index.html'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              f.cwd(home+'/www/xn--c1adkkdfjbp1a4l.online')
+              def read():
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              original=read()
+              updated=original
+              for a,b in pairs:
+                  a,b=a.encode(),b.encode()
+                  if b in updated: continue
+                  assert updated.count(a)==1,'Unexpected live content; refusing overwrite'
+                  updated=updated.replace(a,b)
+              if updated!=original:
+                  f.storbinary('STOR '+home+'/private/seo-journal-brand-backup-20261214.html',io.BytesIO(original))
+                  try:
+                      f.storbinary('STOR '+path,io.BytesIO(updated))
+                      assert read()==updated
+                  except Exception:
+                      f.storbinary('STOR '+path,io.BytesIO(original));raise
+              with urlopen('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/guide/',timeout=20) as r:
+                  body=r.read()
+                  assert r.status==200 and all(b.encode() in body for a,b in pairs)
+              print('JOURNAL BRAND LIVE VERIFIED')
+          PY
