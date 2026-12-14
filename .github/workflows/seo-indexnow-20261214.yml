@@ -1,0 +1,81 @@
+name: Submit verified public pages via IndexNow
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-indexnow-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  submit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate pages, publish verification key and notify search engines
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,secrets,json,re,time,concurrent.futures,collections
+          import urllib.request as U, urllib.error as E
+          import xml.etree.ElementTree as ET
+          from urllib.parse import urlparse
+          host='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          base='https://'+host
+          with U.urlopen(base+'/sitemap.xml',timeout=15) as r:
+              root=ET.fromstring(r.read())
+          urls=list(dict.fromkeys(x.text for x in root.iter() if x.tag.endswith('}loc')))
+          assert base+'/' in urls and all(urlparse(x).netloc==host and urlparse(x).scheme=='https' for x in urls)
+          class NoRedirect(U.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          def check(url):
+              try:
+                  op=U.build_opener(NoRedirect())
+                  with op.open(U.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=7) as r:
+                      body=r.read(1000000).decode('utf-8','replace')
+                      tags=re.findall(r'<meta\b[^>]*>',body,re.I)
+                      if 'noindex' in (r.headers.get('X-Robots-Tag') or '').lower() or any('robots' in t.lower() and 'noindex' in t.lower() for t in tags): return url,'noindex'
+                      canonical=re.findall(r'<link\b[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)',body,re.I)
+                      if canonical and canonical[0]!=url: return url,'noncanonical'
+                      if 'text/html' not in r.headers.get('Content-Type',''): return url,'not-html'
+                      return url,'ok'
+              except E.HTTPError as e: return url,str(e.code)
+              except Exception: return url,'network-error'
+          # Only check a modest number of pages at a time, keeping concurrency low.
+          valid=[]; counts=collections.Counter()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+              for i in range(0,len(urls),10):
+                  for url,status in ex.map(check,urls[i:i+10]):
+                      counts[status]+=1
+                      if status=='ok': valid.append(url)
+                      else: print('EXCLUDED',status,url,flush=True)
+                  time.sleep(0.5)
+          print('SITEMAP AUDIT',dict(counts),flush=True)
+          assert base+'/' in valid
+          key=secrets.token_hex(24)
+          name=key+'.txt'; data=key.encode('ascii')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              f.cwd(home+'/www/xn--c1adkkdfjbp1a4l.online')
+              assert name not in f.nlst()
+              f.storbinary('STOR '+name,io.BytesIO(data))
+              out=io.BytesIO();f.retrbinary('RETR '+name,out.write)
+              assert out.getvalue()==data
+          with U.urlopen(base+'/'+name,timeout=15) as r:
+              assert r.status==200 and r.read()==data
+          print('INDEXNOW KEY verified over public HTTPS; no existing files changed',flush=True)
+          payload=json.dumps({'host':host,'key':key,'keyLocation':base+'/'+name,'urlList':valid}).encode()
+          for endpoint in ['https://yandex.com/indexnow','https://api.indexnow.org/indexnow']:
+              try:
+                  with U.urlopen(U.Request(endpoint,data=payload,headers={'Content-Type':'application/json; charset=utf-8','User-Agent':'Mozilla/5.0'},method='POST'),timeout=25) as r:
+                      response=r.read(2000).decode('utf-8','replace').replace(key,'[redacted]')
+                      print('INDEXNOW RESPONSE',endpoint,r.status,'submitted',len(valid),'body',response,flush=True)
+              except E.HTTPError as e:
+                  print('INDEXNOW RESPONSE',endpoint,e.code,'body',e.read(2000).decode('utf-8','replace').replace(key,'[redacted]'),flush=True)
+              except Exception as e:
+                  print('INDEXNOW NETWORK ERROR',endpoint,type(e).__name__,flush=True)
+          PY
