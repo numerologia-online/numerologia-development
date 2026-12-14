@@ -1,0 +1,47 @@
+name: Live public SEO diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-live-audit-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Audit HTTP, DNS, redirects and sitemap without changing site
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, ssl, socket, re, concurrent.futures, xml.etree.ElementTree as ET
+          from urllib.parse import urlparse
+          new='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          agents={'normal':'Mozilla/5.0','yandex':'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)','google':'Googlebot/2.1 (+http://www.google.com/bot.html)'}
+          def probe(item):
+              url,agent=item
+              try:
+                  try: r=opener.open(urllib.request.Request(url,headers={'User-Agent':agents[agent]}),timeout=10)
+                  except urllib.error.HTTPError as e: r=e
+                  body=r.read(1500000).decode('utf-8','replace')
+                  h=r.headers
+                  meta=re.findall(r'<(?:meta|link)\b[^>]*(?:robots|canonical)[^>]*>',body,re.I)
+                  print('HTTP',agent,url,r.code,'redirect=',h.get('Location'),'type=',h.get('Content-Type'),'xrobots=',h.get('X-Robots-Tag'),'bytes=',len(body),'meta=',str(meta)[:800],flush=True)
+                  if url.endswith('/robots.txt'): print('ROBOTS',agent,repr(body[:600]),flush=True)
+                  if url.endswith('/sitemap.xml') and r.code==200:
+                      try:
+                          root=ET.fromstring(body)
+                          loc=[x.text for x in root.iter() if x.tag.endswith('}loc')]
+                          print('SITEMAP',agent,'root=',root.tag,'count=',len(loc),'hosts=',sorted(set(urlparse(x).netloc for x in loc)),flush=True)
+                      except Exception as e: print('SITEMAP INVALID',str(e),flush=True)
+              except Exception as e: print('HTTP ERROR',agent,url,str(e),flush=True)
+          for host in [new,old,'www.'+new]:
+              try: print('DNS',host,sorted(set(x[4][0] for x in socket.getaddrinfo(host,443))),flush=True)
+              except Exception as e: print('DNS ERROR',host,str(e),flush=True)
+          pairs=[('https://'+new+p,a) for p in ['/','/robots.txt','/sitemap.xml','/guide/matrica-sudby/','/guide/','/day.html'] for a in agents]
+          pairs += [(scheme+'://'+h+p,'normal') for h in [old,'www.'+new,new] for scheme in ['http','https'] for p in ['/','/guide/matrica-sudby/'] if h!=new or scheme!='https']
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex: list(ex.map(probe,pairs))
+          PY
