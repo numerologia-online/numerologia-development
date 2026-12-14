@@ -1,0 +1,44 @@
+name: Invalidate Club PHP opcode cache
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/invalidate-club-opcache-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Invalidate changed private module and delete one-time probe
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,uuid,urllib.request
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+          home=f.pwd().rstrip('/')
+          root=home+'/www/xn--c1adkkdfjbp1a4l.online'
+          name='cache-reset-'+uuid.uuid4().hex+'.php'
+          path=root+'/'+name
+          code="""<?php
+          header('Content-Type: text/plain');
+          $file=dirname(__DIR__,2).'/private/numi-account-20261031/subscriptions.php';
+          if(!str_contains(file_get_contents($file),'naLiveSubscriptionRecoverUnlinked')){
+              http_response_code(409);echo 'SOURCE_NOT_READY';exit;
+          }
+          echo opcache_invalidate($file,true)?'CLUB_CACHE_INVALIDATED':'CACHE_INVALIDATION_FAILED';
+          """
+          try:
+              f.storbinary('STOR '+path,io.BytesIO(code.encode()))
+              request=urllib.request.Request('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'+name,headers={'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(request,timeout=30) as response:
+                  data=response.read(1000).decode()
+                  if response.status!=200 or data!='CLUB_CACHE_INVALIDATED':raise RuntimeError('cache invalidation failed')
+                  print(data,flush=True)
+          finally:
+              try:f.delete(path)
+              finally:f.quit()
+          PY
