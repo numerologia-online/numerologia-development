@@ -402,10 +402,15 @@ function momWorkAudit(): void {
 
 function momWorkPeriods(string $birth,string $asOf): array {
     $p=momLovePeriod($birth,$asOf);
-    [,, $d]=momLoveDate($asOf);
-    // Conventional 1–9 personal day: personal month + calendar day.
-    // Confirm against the site's personal-day implementation before production.
-    return ['year'=>$p['личный_год'],'month'=>$p['личный_месяц'],'day'=>momLoveR9($p['личный_месяц']+$d)];
+    [,$bm,$bd]=momLoveDate($birth);
+    [$y,$m,$d]=momLoveDate($asOf);
+    // Existing 300 questions year/month use the birthday-based cycle.
+    // The existing personal-day-feature.js uses a calendar-year base for its 1–9 day.
+    // Reproduce that intermediate personalDayNumber; do not confuse it with the
+    // separate published 22-arcana energy or the 31-value personalNumber.
+    $calendarYear=momLoveR9($bd+$bm+array_sum(array_map('intval',str_split((string)$y))));
+    $calendarMonth=momLoveR9($calendarYear+$m);
+    return ['year'=>$p['личный_год'],'month'=>$p['личный_месяц'],'day'=>momLoveR9($calendarMonth+$d)];
 }
 
 function momWorkMessages(string $id,string $birth,string $asOf): array {
