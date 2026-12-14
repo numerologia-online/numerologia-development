@@ -1,0 +1,60 @@
+name: Publish Club Premium labels and bonus explanation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/club-premium-copy-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate targeted text changes and publish
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import datetime,ftplib,ssl,io,os,pathlib,subprocess,tempfile
+          changes={"club-plans.js":[["max:'Клуб Максимум'","max:'Клуб Премиум'"],["Предложение временное и может завершиться в любой момент. Уже начисленные бонусы сохраняются.","Предложение временное и может завершиться в любой момент. Даже если тариф станет недоступен, начисленные бонусы сохранятся."],["trust.append(el('strong','За 1 ₽ — никаких скрытых платежей и автоподписок. '),document.createTextNode('Мы не сохраняем карту для будущих списаний. Доступ закончится через 24 часа.'))","trust.append(el('strong','1 бонус = 1 ₽. '),document.createTextNode('Бонусами можно оплатить до 100% стоимости вопросов и разборов на сайте. Подписку бонусами оплатить нельзя.'))"]],"account-browser.js":[["Клуб Максимум — 990 ₽ в месяц","Клуб Премиум — 990 ₽ в месяц"],["/club-plans.js?v=20261214-8","/club-plans.js?v=20261215-bonus"]],"index.html":[["account-browser.js?v=club-bonus-label-20261214","account-browser.js?v=club-premium-bonus-20261215"]]}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              old={};new={}
+              for name,pairs in changes.items():
+                  old[name]=read(root+name);s=old[name].decode('utf-8')
+                  for a,b in pairs:
+                      assert s.count(a)==1,'LIVE_ANCHOR_CHANGED '+name
+                      s=s.replace(a,b,1)
+                  new[name]=s.encode('utf-8')
+              with tempfile.TemporaryDirectory() as td:
+                  for name,data in new.items():
+                      if name.endswith('.js'):
+                          target=pathlib.Path(td)/(name+'.mjs');target.write_bytes(data)
+                          subprocess.run(['node','--check',str(target)],check=True)
+              backup=home+'/site-safeguard-backups/club-premium-copy-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup)
+              for name in old:
+                  put(backup+'/old-'+name,old[name]);put(backup+'/new-'+name,new[name])
+              for name in old:assert read(root+name)==old[name],'CONCURRENT_FILE_CHANGE'
+              promoted=[]
+              try:
+                  for name in new:
+                      f.rename(backup+'/new-'+name,root+name);promoted.append(name)
+                      assert read(root+name)==new[name],'LIVE_READBACK'
+                  print('CLUB_PREMIUM_COPY_LIVE_OK; JS_VALID; PAYMENT_LOGIC_UNCHANGED')
+              except Exception:
+                  for name in reversed(promoted):
+                      put(backup+'/restore-'+name,old[name]);f.rename(backup+'/restore-'+name,root+name)
+                  raise
+          PY
