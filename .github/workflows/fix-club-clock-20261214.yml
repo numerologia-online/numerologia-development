@@ -1,0 +1,52 @@
+name: Fix Club checkout timestamp skew
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fix-club-clock-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch private Club checkout with rollback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,json
+          patches=json.loads(r'''[["/** Exhaustively find a provider payment when a response was lost before its ID was saved. */","/** TIMESTAMP is returned in the MySQL session timezone, while PHP uses UTC. */\nfunction naLiveSubscriptionClockOffset(PDO $db): int {\n    if($db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql')return 0;\n    $seconds=(int)$db->query('SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())')->fetchColumn();\n    if(abs($seconds)>14*3600)throw new RuntimeException('REAL_SUBSCRIPTION_CLOCK_INVALID');\n    return $seconds;\n}\nfunction naLiveSubscriptionAge(PDO $db,string $createdAt): int {\n    $timestamp=(new DateTimeImmutable($createdAt,new DateTimeZone('UTC')))->getTimestamp();\n    return time()-$timestamp+naLiveSubscriptionClockOffset($db);\n}\n/** Exhaustively find a provider payment when a response was lost before its ID was saved. */"],["$age=time()-(new DateTimeImmutable($old['created_at'],new DateTimeZone('UTC')))->getTimestamp();","$age=naLiveSubscriptionAge($db,$old['created_at']);"],["$age=time()-(new DateTimeImmutable($checkout['created_at'],new DateTimeZone('UTC')))->getTimestamp();","$age=naLiveSubscriptionAge($db,$checkout['created_at']);"],["$config,$checkoutId,$checkout['created_at']);","$config,$checkoutId,\n        gmdate('Y-m-d H:i:s',(new DateTimeImmutable($checkout['created_at'],new DateTimeZone('UTC')))\n            ->getTimestamp()-naLiveSubscriptionClockOffset($db)));"]]''')
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          path=home+'/private/numi-account-20261031/subscriptions.php'
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          original=get(path)
+          updated=original
+          for old,new in patches:
+              old=old.encode('utf-8');new=new.encode('utf-8')
+              if updated.count(old)!=1:raise RuntimeError('unexpected live source; no publication')
+              updated=updated.replace(old,new,1)
+          with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+              tmp.write(updated);tmp.flush()
+              subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/club-clock-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'.php.bak'
+          put(backup,original)
+          try:
+              put(path,updated)
+              print('CLUB_CLOCK_LIVE_OK',flush=True)
+          except BaseException:
+              put(path,original)
+              print('CLUB_CLOCK_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
