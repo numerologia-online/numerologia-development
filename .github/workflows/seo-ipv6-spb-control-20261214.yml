@@ -18,7 +18,7 @@ jobs:
           old='xn--c1adkkdfjbp1a4l.online'
           def check(item):
               target,ver=item
-              data={'type':'http','target':target,'locations':[{'magic':'Saint Petersburg, Russia'}],'limit':3,'measurementOptions':{'ipVersion':ver,'protocol':'HTTPS','request':{'path':'/','method':'GET'}}}
+              data={'type':'http','target':target,'locations':[{'magic':'2QHhgkYVgT3bMWQlO00021gRC'}],'limit':5,'measurementOptions':{'ipVersion':ver,'protocol':'HTTPS','request':{'path':'/','method':'GET'}}}
               try:
                   req=U.Request('https://api.globalping.io/v1/measurements',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','User-Agent':'Numerologia SEO diagnostic'},method='POST')
                   with U.urlopen(req,timeout=12) as r: ident=json.load(r)['id']
