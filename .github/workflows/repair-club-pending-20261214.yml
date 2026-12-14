@@ -1,0 +1,50 @@
+name: Repair pending Club checkout retry
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repair-club-pending-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch subscription retry with backup
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,json
+          old,new=json.loads(r'''["    $hash=hash('sha256',json_encode(['real_subscription_v1',$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));\n    $db->beginTransaction();","    $hash=hash('sha256',json_encode(['real_subscription_v1',$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));\n    // Reconcile an earlier attempt before creating another order or charging again.\n    $pending=$db->prepare(\"SELECT c.id,c.provider_payment_id,c.confirmation_url\n        FROM numi_checkouts c JOIN numi_checkout_items i ON i.checkout_id=c.id\n        JOIN numi_orders o ON o.id=i.order_id\n        WHERE c.account_id=? AND o.account_id=? AND o.product_code=?\n          AND o.provider='real_subscription' AND o.status='pending'\n        ORDER BY c.created_at LIMIT 1\");\n    $pending->execute([$account['id'],$account['id'],$code]);\n    $earlier=$pending->fetch(PDO::FETCH_ASSOC);\n    if($earlier){\n        $earlierId=$earlier['id'];\n        if($earlier['provider_payment_id']===null){\n            // Same checkout and provider idempotency key: safe within the replay window.\n            $retry=naLiveSubscriptionCreatePayment($db,$config,$earlierId,$account['id'],null,$testTransport);\n            if(($retry['status']??null)==='canceled')\n                naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n            else return $retry;\n        }else{\n            $status=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n            if(($status['status']??null)==='paid')\n                return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n                    'confirmation_url'=>null,'reused'=>true];\n            if(in_array($status['status']??null,['pending','pending_receipt'],true)){\n                $url=$earlier['confirmation_url'];\n                if(is_string($url)&&$url!=='')\n                    return ['checkout_id'=>$earlierId,'status'=>'pending',\n                        'confirmation_url'=>$url,'reused'=>true];\n                throw new RuntimeException('REAL_SUBSCRIPTION_PENDING_REVIEW');\n            }\n        }\n    }\n    $db->beginTransaction();"]''')
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          path=home+'/private/numi-account-20261031/subscriptions.php'
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          original=get(path)
+          old=old.encode('utf-8');new=new.encode('utf-8')
+          if original.count(old)!=1:raise RuntimeError('unexpected subscription source; no publication')
+          updated=original.replace(old,new,1)
+          with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+              tmp.write(updated);tmp.flush()
+              subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/club-pending-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'.php.bak'
+          put(backup,original)
+          try:
+              put(path,updated)
+              print('CLUB_PENDING_RETRY_LIVE_OK',flush=True)
+          except BaseException:
+              put(path,original)
+              print('CLUB_PENDING_RETRY_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
