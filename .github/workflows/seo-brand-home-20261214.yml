@@ -1,0 +1,57 @@
+name: Publish exact domain branding and discovery links
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-brand-home-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Patch public metadata and footer only with rollback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,datetime,re
+          from urllib.request import urlopen,Request
+          pairs=json.loads("[[\"<title>Нумерология Онлайн — расчёты по дате рождения | Татьяна</title>\",\"<title>Нумерология-онлайн.рф — нумерология по дате рождения</title>\"],[\"Нумерология Онлайн — авторский проект нумеролога Татьяны. Личный день, совместимость, матрица судьбы, разбор года и статьи о нумерологии без регистрации.\",\"Нумерология-онлайн.рф — авторский сайт нумеролога Татьяны. Матрица судьбы, совместимость, личный день, разбор года, код богатства и вопросы об отношениях.\"],[\"\\\"name\\\":\\\"Нумерология онлайн\\\",\\\"inLanguage\\\":\\\"ru\\\",\\\"publisher\\\"\",\"\\\"name\\\":\\\"Нумерология онлайн\\\",\\\"alternateName\\\":\\\"Нумерология-онлайн.рф\\\",\\\"inLanguage\\\":\\\"ru\\\",\\\"publisher\\\"\"],[\"Нумерология по дате рождения онлайн | Нумерология.online\",\"Нумерология-онлайн.рф — нумерология по дате рождения\"],[\"<div>© 2026 ИП Чалынина Татьяна Олеговна</div>\",\"<div><a href=\\\"https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/\\\" style=\\\"color:#195840;font-weight:650;text-decoration:none\\\">Нумерология-онлайн.рф</a></div>\\n          <nav aria-label=\\\"Нумерологические расчёты и статьи\\\"><a href=\\\"/guide/matrica-sudby/\\\" style=\\\"color:#195840\\\">Матрица судьбы</a> · <a href=\\\"/guide/sovmestimost-po-date/\\\" style=\\\"color:#195840\\\">Совместимость по дате рождения</a> · <a href=\\\"/day.html\\\" style=\\\"color:#195840\\\">Личный день</a> · <a href=\\\"/year/\\\" style=\\\"color:#195840\\\">Разбор года</a> · <a href=\\\"/guide/kod-deneg/\\\" style=\\\"color:#195840\\\">Код богатства</a> · <a href=\\\"/guide/\\\" style=\\\"color:#195840\\\">Все статьи</a></nav>\\n          <div>© 2026 ИП Чалынина Татьяна Олеговна</div>\"]]")
+          base='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              p=home+'/www/xn--c1adkkdfjbp1a4l.online/index.html'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              def put(path,data):
+                  f.storbinary('STOR '+path,io.BytesIO(data));assert read(path)==data
+              old=read(p);s=old.decode('utf-8')
+              for a,b in pairs:
+                  assert s.count(a)==1,'Anchor changed; no overwrite'
+                  s=s.replace(a,b)
+              new=s.encode('utf-8')
+              assert re.findall(rb'<script(?:\s[^>]*)?>.*?</script>',old,re.S)==re.findall(rb'<script(?:\s[^>]*)?>.*?</script>',new,re.S) or all(x in new for x in re.findall(rb'<script(?![^>]*application/ld\+json)(?:\s[^>]*)?>.*?</script>',old,re.S))
+              for url in ['/guide/matrica-sudby/','/guide/sovmestimost-po-date/','/day.html','/year/','/guide/kod-deneg/','/guide/']:
+                  with urlopen(base+url,timeout=10) as r: assert r.status==200
+              backup=home+'/site-safeguard-backups/seo-brand-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup);put(backup+'/old.html',old);put(backup+'/new.html',new)
+              assert read(p)==old,'Concurrent change'
+              f.rename(backup+'/new.html',p)
+              try:
+                  assert read(p)==new
+                  with urlopen(Request(base+'/?seo_check=20261214',headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as r:
+                      body=r.read()
+                      assert r.status==200 and body==new
+                  print('LIVE BRAND TITLE, STRUCTURED DATA AND NAVIGATION VERIFIED; existing scripts preserved')
+              except Exception:
+                  if read(p)==new:
+                      put(backup+'/restore.html',old);f.rename(backup+'/restore.html',p)
+                  raise
+          PY
