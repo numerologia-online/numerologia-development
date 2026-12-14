@@ -1,0 +1,81 @@
+name: Inspect server routing and actual crawler traffic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-server-rules-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read routing directives and aggregate crawler logs
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,collections,gzip,socket,concurrent.futures
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          records=[]
+          pat=re.compile(r'^([^ ]+) .*?\[([^]]+)\] "([^"]*)" (\d{3}) \S+ "([^"]*)" "([^"]*)"')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def read(path):
+                  b=io.BytesIO()
+                  f.retrbinary('RETR '+path,b.write)
+                  return b.getvalue()
+              for p in ['www/.htaccess','www/'+old+'/.htaccess','www/'+h+'/.htaccess','www/'+old+'/guide/.htaccess','www/'+h+'/guide/.htaccess']:
+                  try:
+                      s=read(home+'/'+p).decode('utf-8','replace')
+                      print('RULE_FILE',p,'lines',len(s.splitlines()),flush=True)
+                      for line in s.splitlines():
+                          t=line.strip()
+                          if re.match(r'(?i)^(Rewrite(?:Rule|Cond|Engine|Base)|Redirect(?:Match)?|DirectoryIndex|ErrorDocument|Header\s+(?:always\s+)?(?:set|add|unset)\s+(?:X-Robots-Tag|Link)|Require\s|Deny\s|Allow\s|AddType\s|SetEnvIf\s+User-Agent)',t):
+                              if re.search(r'password|token|secret|authorization|apikey|cookie',t,re.I):
+                                  print('RULE_REDACTED',p,t.split()[0],flush=True)
+                              else: print('RULE',p,t[:500],flush=True)
+                  except ftplib.error_perm:print('RULE_FILE_ABSENT',p,flush=True)
+              f.cwd(home+'/logs')
+              files=[]
+              for n,d in f.mlsd():
+                  if d.get('type')=='file' and ('access' in n.lower() or '.log' in n.lower()) and 'error' not in n.lower() and any(x in n for x in [h,old]) and 0<int(d.get('size','0'))<=25000000:
+                      files.append((d.get('modify',''),n))
+              print('LOG_FILES',len(files),flush=True)
+              for _,n in sorted(files,reverse=True)[:5]:
+                  try:
+                      b=read(n)
+                      if n.endswith('.gz'): b=gzip.decompress(b)
+                  except Exception:continue
+                  site='new' if h in n else 'old_or_shared'
+                  for line in b.decode('utf-8','replace').splitlines():
+                      m=pat.match(line)
+                      if not m:continue
+                      ip,dt,req,st,ref,ua=m.groups()
+                      if not dt.startswith('14/Dec/2026'):continue
+                      if not re.search('YandexBot|YandexMobileBot|Googlebot|YandexWebmaster',ua,re.I):continue
+                      agent='Yandex' if 'yandex' in ua.lower() else 'Google'
+                      parts=req.split(' ')
+                      path=parts[1].split('?')[0] if len(parts)>1 else ''
+                      kind='root' if path in ['/', '/index.html'] else 'robots' if path=='/robots.txt' else 'sitemap' if path=='/sitemap.xml' else 'guide' if path.startswith('/guide/') else 'other'
+                      records.append((site,agent,ip,dt,st,kind))
+          def verify(pair):
+              a,i=pair
+              try:
+                  host=socket.gethostbyaddr(i)[0].lower().rstrip('.')
+                  suffix=('.yandex.ru','.yandex.net','.yandex.com') if a=='Yandex' else ('.googlebot.com','.google.com')
+                  return pair,host.endswith(suffix) and i in {x[4][0] for x in socket.getaddrinfo(host,None)}
+              except Exception:return pair,False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex: verified=dict(ex.map(verify,list(dict.fromkeys((a,i) for _,a,i,_,_,_ in records))[:50]))
+          counts=collections.Counter();latest={}
+          for site,a,i,dt,st,kind in records:
+              if verified.get((a,i)):
+                  counts[(site,a,st,kind)]+=1
+                  latest[(site,a)]=max(latest.get((site,a),''),dt)
+          for k,v in sorted(counts.items()):print('ACTUAL_CRAWLER',*k,v,flush=True)
+          for k,v in sorted(latest.items()):print('LATEST_CRAWLER',*k,v,flush=True)
+          print('COMPLETE: read only; no raw visitor logs emitted',flush=True)
+          PY
