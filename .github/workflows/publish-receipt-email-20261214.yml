@@ -1,0 +1,66 @@
+name: Publish receipt email memory
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-receipt-email-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch receipt email memory with backup and readback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request,json
+          patches=json.loads(r'''{"checkout":[["nction storageRemove(key){try{sessionStorage.removeItem(key);}catch(_){}}\nconst pending=new Map();\nfunction purchaseKey(accountId){const key=\"numi-club-wallet-p","nction storageRemove(key){try{sessionStorage.removeItem(key);}catch(_){}}\nconst receiptKey=id=>\"numi-receipt-email-v1:\"+id;\nfunction savedReceipt(id){try{const value=localStorage.getItem(receiptKey(id))||\"\";return value.length<=254&&/^[^\\s@]+@[^\\s@]+$/.test(value)?value:\"\";}catch(_){return \"\";}}\nfunction rememberReceipt(id,value){const email=String(value||\"\").trim().toLowerCase();if(email.length>254||!/^[^\\s@]+@[^\\s@]+$/.test(email))return;try{localStorage.setItem(receiptKey(id),email);}catch(_){}}\nconst pending=new Map();\nfunction purchaseKey(accountId){const key=\"numi-club-wallet-p"],["e,test:wallet.test,recurringAvailable,autoRenew:recurringAvailable,receiptEmail:wallet.receipt_email_suggestion||\"\"};\n}\nexport async function confirmClub(state,","e,test:wallet.test,recurringAvailable,autoRenew:recurringAvailable,receiptEmail:savedReceipt(accountId)||wallet.receipt_email_suggestion||\"\"};\n}\nexport async function confirmClub(state,"],["m-ui\";\n      email.addEventListener(\"input\",()=>{state.receiptEmail=email.value;});body.append(email);\n      body.append(option);\n      button(\"Продолжить Клуб\"","m-ui\";\n      email.addEventListener(\"input\",()=>{state.receiptEmail=email.value;if(email.checkValidity())rememberReceipt(state.accountId,email.value);});body.append(email);\n      body.append(option);\n      button(\"Продолжить Клуб\""],["||!email.checkValidity()){email.focus();email.reportValidity();return;}\n        busy=true;close.disabled=true;const token=version;\n        body.replaceChildren(","||!email.checkValidity()){email.focus();email.reportValidity();return;}\n        rememberReceipt(state.accountId,address);\n        busy=true;close.disabled=true;const token=version;\n        body.replaceChildren("]],"account":[[";\n  const isTelegram = () => Boolean(signedTelegram());\n  let current = null;\n  let busy = false;\n  let selected = \"login\";\n  let initialized = false;\n  const p",";\n  const isTelegram = () => Boolean(signedTelegram());\n  let current = null;\n  const receiptKey=id=>\"numi-receipt-email-v1:\"+id;\n  function savedReceipt(id){try{const value=localStorage.getItem(receiptKey(id))||\"\";return value.length<=254&&/^[^\\s@]+@[^\\s@]+$/.test(value)?value:\"\";}catch(_){return \"\";}}\n  function rememberReceipt(id,value){const email=String(value||\"\").trim().toLowerCase();if(email.length>254||!/^[^\\s@]+@[^\\s@]+$/.test(email))return;try{localStorage.setItem(receiptKey(id),email);}catch(_){}}\n  let busy = false;\n  let selected = \"login\";\n  let initialized = false;\n  const p"],["pAction();scheduleExternalPayment();});\n  receiptInput.addEventListener(\"input\",scheduleExternalPayment);\n  methodRadios.forEach(input=>input.addEventListener(\"change\",scheduleExterna","pAction();scheduleExternalPayment();});\n  receiptInput.addEventListener(\"input\",()=>{if(current?.id&&receiptInput.checkValidity())rememberReceipt(current.id,receiptInput.value);scheduleExternalPayment();});\n  methodRadios.forEach(input=>input.addEventListener(\"change\",scheduleExterna"],["CurrentAmount.textContent=walletAmount.textContent;\n      if(!receiptInput.value && typeof response.receipt_email_suggestion===\"string\"){\n        receiptInput.value=response.receipt_email_suggestion;\n      }\n      scheduleWalletPendingRefresh(response);\n      walletFeedback.hid","CurrentAmount.textContent=walletAmount.textContent;\n      if(!receiptInput.value){\n        receiptInput.value=savedReceipt(current.id)||(typeof response.receipt_email_suggestion===\"string\"?response.receipt_email_suggestion:\"\");\n      }\n      scheduleWalletPendingRefresh(response);\n      walletFeedback.hid"],["tion refresh() {\n    try {\n      const session=await request(\"session\");\n      current=session.authenticated?session.account:null;\n      render();\n      window.dispatchEvent(new Event(\"numi:account-session-cha","tion refresh() {\n    try {\n      const session=await request(\"session\");\n      const previousId=current?.id||null;\n      current=session.authenticated?session.account:null;\n      if(previousId!==(current?.id||null))receiptInput.value=\"\";\n      render();\n      window.dispatchEvent(new Event(\"numi:account-session-cha"],["Badge.hidden=true;\n      return current;\n    } catch (err) {\n      current=null;walletBadge.hidden=true;render();window.dispatchEvent(new Event(\"numi:account-se","Badge.hidden=true;\n      return current;\n    } catch (err) {\n      current=null;receiptInput.value=\"\";walletBadge.hidden=true;render();window.dispatchEvent(new Event(\"numi:account-se"]],"index":[[";font-weight:750}\n    </style>\n  <script type=\"module\" src=\"/club-checkout.js?v=club-button-20261214\"></script>\n<script defer src=\"/assets/numi-date-mask-20261206.js\"></sc",";font-weight:750}\n    </style>\n  <script type=\"module\" src=\"/club-checkout.js?v=receipt-email-20261214\"></script>\n<script defer src=\"/assets/numi-date-mask-20261206.js\"></sc"],["s?v=reports-bonus-20261130\" defer></script>\n  <script src=\"account-browser.js?v=external-payment-20261213\" defer></script>\n  <script type=\"module\" src=\"app.js?v=mobile-actions-20261210\"","s?v=reports-bonus-20261130\" defer></script>\n  <script src=\"account-browser.js?v=receipt-email-20261214\" defer></script>\n  <script type=\"module\" src=\"app.js?v=mobile-actions-20261210\""]]}''')
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          site=home+'/www/xn--c1adkkdfjbp1a4l.online'
+          paths={'checkout':site+'/club-checkout.js','account':site+'/account-browser.js','index':site+'/index.html'}
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          originals={k:get(v) for k,v in paths.items()}
+          updated={}
+          for key in paths:
+              data=originals[key]
+              for old,new in patches[key]:
+                  old=old.encode('utf-8');new=new.encode('utf-8')
+                  if data.count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
+                  data=data.replace(old,new,1)
+              updated[key]=data
+          for key in ['checkout','account']:
+              with tempfile.NamedTemporaryFile(suffix='.mjs') as tmp:
+                  tmp.write(updated[key]);tmp.flush()
+                  subprocess.run(['node','--check',tmp.name],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/receipt-email-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+          f.mkd(backup)
+          for key in paths:put(backup+'/'+key+'.bak',originals[key])
+          attempted=[]
+          try:
+              for key in ['checkout','account','index']:
+                  attempted.append(key);put(paths[key],updated[key])
+              url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+              for path,marker in [('/club-checkout.js?v=receipt-email-20261214',b'numi-receipt-email-v1:'),('/account-browser.js?v=receipt-email-20261214',b'numi-receipt-email-v1:'),('/',b'receipt-email-20261214')]:
+                  request=urllib.request.Request(url+path,headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(request,timeout=35) as response:
+                      data=response.read(2000000)
+                      if response.status!=200 or marker not in data:raise RuntimeError('live readback failed')
+              print('RECEIPT_EMAIL_LIVE_OK',flush=True)
+          except BaseException:
+              for key in reversed(attempted):put(paths[key],originals[key])
+              print('RECEIPT_EMAIL_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
