@@ -1,0 +1,93 @@
+name: Reconcile Club checkout and publish retry
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-recovery-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate, back up, publish, and read back Club flow
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request,json,pathlib
+          patches=json.loads(r'''{"backend":[["timeException('REAL_SUBSCRIPTION_CHECKOUT_NOT_FOUND');\n    return $row;\n}\n/** Explicitly consented *initial* purchase, not a wallet top-up. */\nfunction naLiveSu","timeException('REAL_SUBSCRIPTION_CHECKOUT_NOT_FOUND');\n    return $row;\n}\n/** Exhaustively find a provider payment when a response was lost before its ID was saved. */\nfunction naLiveSubscriptionFindUnlinkedPayment(\n    array $config,string $checkoutId,string $createdAt,?callable $testPage=null\n): ?array {\n    naRealWalletRequireLive($config);\n    $start=(new DateTimeImmutable($createdAt,new DateTimeZone('UTC')))\n        ->modify('-1 hour')->format('Y-m-d\\TH:i:s\\Z');\n    $cursor=null;$found=null;$seen=[];\n    for($page=0;$page<100;$page++){\n        $query=['created_at.gte'=>$start,'limit'=>100];\n        if($cursor!==null)$query['cursor']=$cursor;\n        if($testPage!==null)$list=$testPage($query);\n        else{\n            $curl=curl_init('https://api.yookassa.ru/v3/payments?'.http_build_query($query));\n            if($curl===false)throw new RuntimeException('REAL_PROVIDER_UNAVAILABLE');\n            curl_setopt_array($curl,[\n                CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>20,\n                CURLOPT_FOLLOWLOCATION=>false,\n                CURLOPT_USERPWD=>$config['shop_id'].':'.$config['secret_key'],\n                CURLOPT_HTTPHEADER=>['Content-Type: application/json'],\n            ]);\n            $raw=curl_exec($curl);$status=curl_getinfo($curl,CURLINFO_HTTP_CODE);curl_close($curl);\n            if(!is_string($raw)||$status!==200)\n                throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n            $list=json_decode($raw,true,32,JSON_THROW_ON_ERROR);\n        }\n        if(!is_array($list)||($list['type']??null)!=='list'\n            || !isset($list['items'])||!is_array($list['items']))\n            throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n        foreach($list['items'] as $payment){\n            if(!is_array($payment))throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n            if(($payment['metadata']['numi_subscription_checkout']??null)===$checkoutId){\n                if($found!==null)throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n                $found=$payment;\n            }\n        }\n        $next=$list['next_cursor']??null;\n        if($next===null)return $found;\n        if(!is_string($next)||$next===''||strlen($next)>200||isset($seen[$next]))\n            throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n        $seen[$next]=true;$cursor=$next;\n    }\n    throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n}\n/** Restore the missing ID, or cancel only when the complete provider list has no match. */\nfunction naLiveSubscriptionRecoverUnlinked(\n    PDO $db,array $config,string $checkoutId,string $accountId\n): void {\n    $checkout=naLiveSubscriptionCheckoutData($db,$checkoutId,$accountId);\n    if($checkout['provider_payment_id']!==null)return;\n    $payment=naLiveSubscriptionFindUnlinkedPayment(\n        $config,$checkoutId,$checkout['created_at']);\n    if($payment!==null){\n        naLiveSubscriptionPaymentCheck($payment,$checkout,[\n            'provider'=>$checkout['provider'],'amount_kopeks'=>$checkout['order_amount'],\n        ]);\n        $id=$payment['id']??null;\n        if(!is_string($id)||preg_match('/^[A-Za-z0-9-]{1,191}$/D',$id)!==1)\n            throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n        $url=naRealPaymentConfirmationUrl($payment);\n        $db->beginTransaction();\n        try{\n            $lock=$db->prepare('SELECT id FROM numi_accounts WHERE id=? FOR UPDATE');\n            $lock->execute([$accountId]);\n            $db->prepare(\"UPDATE numi_checkouts SET provider_payment_id=?,confirmation_url=?\n                WHERE id=? AND account_id=? AND provider_payment_id IS NULL\")\n                ->execute([$id,$url,$checkoutId,$accountId]);\n            $db->prepare(\"UPDATE numi_orders SET provider_payment_id=?\n                WHERE id=? AND account_id=? AND status='pending' AND provider_payment_id IS NULL\")\n                ->execute([$id,$checkout['order_id'],$accountId]);\n            $db->commit();\n        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}\n        return;\n    }\n    $db->beginTransaction();\n    try{\n        $lock=$db->prepare('SELECT id FROM numi_accounts WHERE id=? FOR UPDATE');\n        $lock->execute([$accountId]);\n        $fresh=naLiveSubscriptionCheckoutData($db,$checkoutId,$accountId);\n        if($fresh['provider_payment_id']!==null)\n            throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n        $db->prepare(\"UPDATE numi_orders SET status='cancelled'\n            WHERE id=? AND account_id=? AND status='pending' AND provider_payment_id IS NULL\")\n            ->execute([$fresh['order_id'],$accountId]);\n        $db->prepare(\"UPDATE numi_subscription_settings SET auto_renew=0,\n            payment_method_id=NULL,cancelled_at=UTC_TIMESTAMP()\n            WHERE account_id=? AND product_code=? AND source_order_id=?\")\n            ->execute([$accountId,$fresh['product_code'],$fresh['order_id']]);\n        $db->commit();\n    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}\n}\n/** Explicitly consented *initial* purchase, not a wallet top-up. */\nfunction naLiveSu"],["$earlier['id'];\n        if($earlier['provider_payment_id']===null){\n            // Same checkout and provider idempotency key: safe within the replay window.\n            $retry=naLiveSubscriptionCreatePayment($db,$config,$earlierId,$account['id'],null,$testTransport);\n            if(($retry['status']??null)==='canceled')\n                naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n            else return $retry;\n        }else{\n            $status=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']","$earlier['id'];\n        if($earlier['provider_payment_id']===null){\n            $old=naLiveSubscriptionCheckoutData($db,$earlierId,$account['id']);\n            $age=time()-(new DateTimeImmutable($old['created_at'],new DateTimeZone('UTC')))->getTimestamp();\n            if($age>23*3600){\n                naLiveSubscriptionRecoverUnlinked($db,$config,$earlierId,$account['id']);\n                $earlier=naLiveSubscriptionCheckoutData($db,$earlierId,$account['id']);\n                if($earlier['provider_payment_id']!==null){\n                    $status=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']"],["atus=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n            if(($status['status']??null)==='paid')\n                return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n       ","atus=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n                    if(($status['status']??null)==='paid')\n                        return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n       "],["   return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n                    'confirmation_url'=>null,'reused'=>true];\n            if(in_array($status['status']??null,['pending','pending_receipt'],tr","   return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n                            'confirmation_url'=>null,'reused'=>true];\n                    if(in_array($status['status']??null,['pending','pending_receipt'],tr"],["y($status['status']??null,['pending','pending_receipt'],true)){\n                $url=$earlier['confirmation_url'];\n                if(is_string($url)&&$url!=='')\n                    return ['checkout_id'=>$earlierId,'status'=>'pending',\n     ","y($status['status']??null,['pending','pending_receipt'],true)){\n                        $url=$earlier['confirmation_url'];\n                        if(is_string($url)&&$url!=='')\n                            return ['checkout_id'=>$earlierId,'status'=>'pending',\n     "],[" return ['checkout_id'=>$earlierId,'status'=>'pending',\n                        'confirmation_url'=>$url,'reused'=>true];\n                throw new RuntimeExcep"," return ['checkout_id'=>$earlierId,'status'=>'pending',\n                                'confirmation_url'=>$url,'reused'=>true];\n                        throw new RuntimeException('REAL_SUBSCRIPTION_RECONCILIATION_REQUIRED');\n                    }\n                }\n            }else{\n                // Same checkout and provider idempotency key within the replay window.\n                $retry=naLiveSubscriptionCreatePayment($db,$config,$earlierId,$account['id'],null,$testTransport);\n                if(($retry['status']??null)==='canceled')\n                    naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n                else return $retry;\n            }\n        }else{\n            $status=naLiveSubscriptionSync($db,$config,$earlierId,$account['id']);\n            if(($status['status']??null)==='paid')\n                return ['checkout_id'=>$earlierId,'status'=>'succeeded',\n                    'confirmation_url'=>null,'reused'=>true];\n            if(in_array($status['status']??null,['pending','pending_receipt'],true)){\n                $url=$earlier['confirmation_url'];\n                if(is_string($url)&&$url!=='')\n                    return ['checkout_id'=>$earlierId,'status'=>'pending',\n                        'confirmation_url'=>$url,'reused'=>true];\n                throw new RuntimeExcep"]],"checkout":[["          const {key,value}=cardKey(state.accountId);\n          const result=await walletRequest(\"subscription_checkout\",{product_code:\"club_month\",receipt_email:address,auto_renew_consent:true,request_key:value});","          let {key,value}=cardKey(state.accountId);\n          let result;\n          try{\n            result=await walletRequest(\"subscription_checkout\",{product_code:\"club_month\",receipt_email:address,auto_renew_consent:true,request_key:value});\n          }catch(error){\n            if(error?.message!==\"REAL_SUBSCRIPTION_ORDER_CANCELED\")throw error;\n            storageRemove(key);\n            ({key,value}=cardKey(state.accountId));\n            result=await walletRequest(\"subscription_checkout\",{product_code:\"club_month\",receipt_email:address,auto_renew_consent:true,request_key:value});\n          }"]],"index":[["club-checkout.js?v=receipt-email-20261214","club-checkout.js?v=club-recovery-20261214"]]}''')
+          f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          home=f.pwd().rstrip('/')
+          site=home+'/www/xn--c1adkkdfjbp1a4l.online'
+          paths={'backend':home+'/private/numi-account-20261031/subscriptions.php',
+                 'checkout':site+'/club-checkout.js','index':site+'/index.html'}
+          def get(path):
+              b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+          def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
+          originals={k:get(v) for k,v in paths.items()}
+          updated={}
+          for key in paths:
+              data=originals[key]
+              for old,new in patches[key]:
+                  old=old.encode('utf-8');new=new.encode('utf-8')
+                  if data.count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
+                  data=data.replace(old,new,1)
+              updated[key]=data
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)
+              (root/'subscriptions.php').write_bytes(updated['backend'])
+              (root/'referral-redemptions.php').write_text('<?php\n')
+              subprocess.run(['php','-l',str(root/'subscriptions.php')],check=True,capture_output=True)
+              test='''<?php
+              declare(strict_types=1);
+              function naRealWalletRequireLive(array $config): void {}
+              require __DIR__.'/subscriptions.php';
+              $checkout='11111111-1111-4111-8111-111111111111';
+              $created='2026-12-13 12:00:00';
+              $match=['id'=>'22222222-2222-4222-8222-222222222222',
+                  'metadata'=>['numi_subscription_checkout'=>$checkout]];
+              $calls=0;
+              $found=naLiveSubscriptionFindUnlinkedPayment([], $checkout,$created,
+                  function($query)use(&$calls,$match){$calls++;
+                    if($calls===1)return ['type'=>'list','items'=>[],'next_cursor'=>'next'];
+                    if(($query['cursor']??null)!=='next')throw new Exception('cursor');
+                    return ['type'=>'list','items'=>[$match]];
+                  });
+              if($calls!==2 || $found['id']!==$match['id'])throw new Exception('found');
+              $empty=naLiveSubscriptionFindUnlinkedPayment([], $checkout,$created,
+                  fn($query)=>['type'=>'list','items'=>[]]);
+              if($empty!==null)throw new Exception('empty');
+              echo "CLUB_RECONCILIATION_TEST_OK\\n";
+              '''
+              (root/'test.php').write_text(test)
+              subprocess.run(['php',str(root/'test.php')],check=True,capture_output=True)
+              (root/'checkout.mjs').write_bytes(updated['checkout'])
+              subprocess.run(['node','--check',str(root/'checkout.mjs')],check=True,capture_output=True)
+          folder=home+'/site-safeguard-backups'
+          try:f.mkd(folder)
+          except ftplib.error_perm:pass
+          backup=folder+'/club-recovery-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+          f.mkd(backup)
+          for key in paths:put(backup+'/'+key+'.bak',originals[key])
+          attempted=[]
+          try:
+              for key in ['backend','checkout','index']:
+                  attempted.append(key);put(paths[key],updated[key])
+              base='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+              for path,marker in [('/club-checkout.js?v=club-recovery-20261214',b'REAL_SUBSCRIPTION_ORDER_CANCELED'),('/',b'club-recovery-20261214')]:
+                  request=urllib.request.Request(base+path,headers={'Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(request,timeout=35) as response:
+                      data=response.read(2000000)
+                      if response.status!=200 or marker not in data:raise RuntimeError('live readback failed')
+              print('CLUB_RECOVERY_LIVE_OK',flush=True)
+          except BaseException:
+              for key in reversed(attempted):put(paths[key],originals[key])
+              print('CLUB_RECOVERY_ROLLED_BACK',flush=True)
+              raise
+          finally:f.quit()
+          PY
