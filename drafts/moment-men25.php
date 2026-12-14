@@ -86,8 +86,9 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "w:loveHeart",
+      "wp:личный_месяц",
       "s:притяжение",
-      "m:center"
+      "w:center"
     ]
   },
   {
@@ -123,10 +124,10 @@ function momMenQuestions(): array {
     "order": 9,
     "planned_sale": false,
     "indicators": [
-      "m:right",
-      "m:center",
       "m:loveHeart",
-      "mp:личный_год"
+      "mp:личный_год",
+      "m:tailFirst",
+      "mp:личный_месяц"
     ]
   },
   {
@@ -150,9 +151,11 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "s:эмоциональное_взаимодействие",
-      "s:притяжение",
-      "m:center",
-      "w:center"
+      "s:суть_пары",
+      "m:loveHeart",
+      "w:center",
+      "wp:личный_месяц",
+      "mp:личный_месяц"
     ]
   },
   {
@@ -192,10 +195,11 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "s:конфликты",
+      "s:эмоциональное_взаимодействие",
       "m:leftNear",
       "w:leftNear",
-      "m:center",
-      "w:center"
+      "mp:личный_месяц",
+      "wp:личный_месяц"
     ]
   },
   {
@@ -206,9 +210,10 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "m:rightNear",
-      "m:center",
+      "mp:личный_год",
       "m:right",
-      "mp:личный_год"
+      "w:loveHeart",
+      "wp:личный_год"
     ]
   },
   {
@@ -243,10 +248,11 @@ function momMenQuestions(): array {
     "order": 18,
     "planned_sale": false,
     "indicators": [
+      "s:эмоциональное_взаимодействие",
       "m:left",
       "w:left",
       "s:конфликты",
-      "s:эмоциональное_взаимодействие"
+      "w:leftNear"
     ]
   },
   {
@@ -256,10 +262,10 @@ function momMenQuestions(): array {
     "order": 19,
     "planned_sale": false,
     "indicators": [
+      "w:center",
       "m:left",
-      "m:center",
       "s:конфликты",
-      "w:center"
+      "w:loveHeart"
     ]
   },
   {
@@ -281,9 +287,9 @@ function momMenQuestions(): array {
     "order": 21,
     "planned_sale": false,
     "indicators": [
-      "s:суть_пары",
       "m:bottom",
       "w:bottom",
+      "s:суть_пары",
       "s:конфликты"
     ]
   },
@@ -307,11 +313,11 @@ function momMenQuestions(): array {
     "order": 23,
     "planned_sale": false,
     "indicators": [
-      "m:left",
       "w:left",
+      "m:left",
       "m:bottom",
       "w:bottom",
-      "s:конфликты"
+      "s:эмоциональное_взаимодействие"
     ]
   },
   {
@@ -322,6 +328,7 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "s:эмоциональные_качели",
+      "s:конфликты",
       "m:left",
       "w:left",
       "mp:личный_месяц",
@@ -336,10 +343,10 @@ function momMenQuestions(): array {
     "planned_sale": false,
     "indicators": [
       "s:суть_пары",
-      "s:конфликты",
-      "s:притяжение",
       "mp:личный_год",
-      "wp:личный_год"
+      "wp:личный_год",
+      "s:эмоциональное_взаимодействие",
+      "s:притяжение"
     ]
   }
 ]
