@@ -1,0 +1,40 @@
+name: SEO migration edge audit
+on:
+  push:
+    paths:
+      - '.github/workflows/seo-migration-edge-audit-20261214.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify remaining host variants and discovery paths
+        run: |
+          python3 -u - <<'PY'
+          import urllib.request as U, urllib.error as E, re, socket, concurrent.futures, subprocess
+          new='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          class NoRedirect(U.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          ua='Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)'
+          urls=['https://'+h+p for h in [old,'www.'+old,new] for p in ['/robots.txt','/sitemap.xml','/guide/matrica-sudby/','/index.html','/not-a-real-seo-check-20261214/']]
+          urls += ['https://numerologia-online.github.io/numerologia-online/','https://numerologia-online.github.io/numerologia-online/guide/matrica-sudby/','https://xn--80affngicdifdebcy9b4o.xn--p1ai/']
+          def check(url):
+              try:
+                  try: r=U.build_opener(NoRedirect()).open(U.Request(url,headers={'User-Agent':ua}),timeout=10)
+                  except E.HTTPError as e: r=e
+                  body=r.read(1000000).decode('utf-8','replace')
+                  tags=re.findall(r'<(?:meta|link)\b[^>]*(?:canonical|robots|refresh)[^>]*>',body,re.I)
+                  print('CHECK',url,r.code,'location',r.headers.get('Location'),'xrobots',r.headers.get('X-Robots-Tag'),'tags',str(tags)[:600],flush=True)
+                  if url.endswith('/robots.txt') and r.code==200: print('ROBOTS',url,repr(body[:500]),flush=True)
+              except Exception as e: print('ERROR',url,type(e).__name__,str(e)[:160],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex: list(ex.map(check,urls))
+          for h in [new,old,'www.'+old]:
+              try: print('DNS',h,sorted(set(x[4][0] for x in socket.getaddrinfo(h,443))),flush=True)
+              except Exception as e: print('DNS ERROR',h,str(e),flush=True)
+          for family in ['-4','-6']:
+              p=subprocess.run(['curl',family,'-sS','--connect-timeout','5','--max-time','10','-o','/dev/null','-w','status=%{http_code} ip=%{remote_ip} total=%{time_total}','https://'+new+'/'],capture_output=True,text=True)
+              print('NETWORK',family,p.returncode,p.stdout,p.stderr[:200],flush=True)
+          PY
