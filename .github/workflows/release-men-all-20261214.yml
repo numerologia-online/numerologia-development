@@ -1,0 +1,125 @@
+name: Release all 25 Men relationship questions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-men-all-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-men-five-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate existing live calculations and activate all 25 IDs
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,json,datetime,subprocess,pathlib,tempfile
+          from urllib.request import urlopen,Request
+          domain='нумерология-онлайн.рф'.encode('idna').decode()
+          first=['men-012','men-006','men-007','men-008','men-001']
+          expected={f'men-{i:03d}' for i in range(1,26)}
+          def http(p):
+              req=Request('https://'+domain+'/moment/'+p,headers={'Cache-Control':'no-cache','Accept':'*/*'})
+              with urlopen(req,timeout=30) as resp:return resp.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              private=home+'/private/numi-account-20261031/'
+              marker=private+'moment-men-sales-enabled.json'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              live_catalog=http('questions.json')
+              live_js=http('moment.js')
+              web=None
+              for candidate in [domain,'xn--c1adkkdfjbp1a4l.online']:
+                  root=home+'/www/'+candidate+'/moment/'
+                  try:
+                      if read(root+'questions.json')==live_catalog and read(root+'moment.js')==live_js:
+                          web=root;break
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+              assert web,'LIVE_ROOT_UNCONFIRMED'
+              rows=[q for q in json.loads(live_catalog)['questions'] if q['category']=='men']
+              ids=[q['id'] for q in rows]
+              assert len(ids)==25 and set(ids)==expected and ids[:5]==first,'CATALOG'
+              assert all(q['mode']=='partner' for q in rows),'PARTNER_INPUT'
+              before=read(marker)
+              current=json.loads(before)
+              assert current==first or current==ids,'UNEXPECTED_EXISTING_ACTIVATION'
+              status=json.loads(http('sales-status.php?release=men-all-before-20261214'))
+              assert status.get('ok') is True and status.get('men_ids')==current,'PUBLIC_STATUS_BEFORE'
+              gen=read(private+'moment-men25.php')
+              source=gen.decode()
+              assert 'moment-men-sales-enabled.json' in source and 'in_array($id,momMenSaleIds(),true)' in source,'MARKER_GATE'
+              assert f.size(private+'intimacy-live-config.php')>0,'MODEL_CONFIG'
+              paid=read(private+'moment-love-paid.php').decode()
+              assert 'momMenQuestionEnabled(' in paid and 'momMenGenerate(' in paid and 'momMenQuestionId(' in paid,'PAID_GATE'
+              for name in ['store.php','fulfillment.php']:
+                  assert 'moment:men-' in read(private+name).decode(),name
+              assert 'momMenSaleIds()' in read(web+'sales-status.php').decode(),'STATUS_GATE'
+              assert 'momPaidParse(' in read(web+'paid-save.php').decode(),'SAVE_GATE'
+              js=live_js.decode()
+              assert "group.dataset.category==='men'?menSaleIds.size" in js,'UI_COUNT'
+              assert "q.category==='men'&&!ownerMode&&!menSaleIds.has(q.id)" in js,'UI_CLOSED_GATE'
+              assert "q.category==='men'&&(ownerMode||menSaleIds.has(q.id))" in js,'UI_OPEN_GATE'
+              payload=(json.dumps(ids)+'\n').encode()
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  for name,data in [('moment-men25.php',gen),('moment-love001.php',read(private+'moment-love001.php')),('intimacy-live.php',read(private+'intimacy-live.php'))]:
+                      (root/name).write_bytes(data)
+                      subprocess.run(['php','-l',str(root/name)],check=True,stdout=subprocess.DEVNULL)
+                  # Placeholder satisfies only the existing is_file guard.
+                  # No credentials are downloaded, and no provider function is called.
+                  (root/'intimacy-live-config.php').write_text('<?php return [];')
+                  (root/'moment-men-sales-enabled.json').write_bytes(payload)
+                  (root/'test.php').write_text('''<?php
+          require __DIR__.'/moment-men25.php';
+          function check($ok){if(!$ok)throw new RuntimeException('MEN_CONTRACT');}
+          $ids=json_decode(file_get_contents(__DIR__.'/moment-men-sales-enabled.json'),true);
+          check(count(momMenQuestions())===25);
+          check(momMenSaleIds()===$ids);
+          check(!momMenQuestionEnabled('men-999'));
+          $pairs=[['1985-01-01','1990-12-31'],['1992-02-29','1980-07-14'],['1977-11-22','1988-08-08'],['2000-09-10','1999-03-19']];
+          $n=0;
+          foreach($ids as $id){
+            check(momMenQuestionEnabled($id));
+            foreach($pairs as [$a,$b]){
+              $messages=momMenMessages($a,$b,'2026-12-14',$id);
+              check(count($messages)===2);
+              check($messages[0]['role']==='system'&&$messages[1]['role']==='user');
+              check(strlen($messages[1]['content'])>20);
+              $n++;
+            }
+          }
+          echo "MEN_OFFLINE_CALCULATIONS_OK ".$n.PHP_EOL;
+          ''')
+                  subprocess.run(['php',str(root/'test.php')],check=True)
+              if current==ids:
+                  print('MEN_ALL_ALREADY_PUBLIC',len(ids));raise SystemExit(0)
+              tag='men-all-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              backup=private+'moment-men-sales-enabled.'+tag+'.bak'
+              put(backup,before)
+              tmp=marker+'.all.tmp'
+              put(tmp,payload)
+              assert read(marker)==before,'CONCURRENT_ACTIVATION_CHANGE'
+              promoted=False
+              try:
+                  f.rename(tmp,marker);promoted=True
+                  assert read(marker)==payload,'ACTIVATION_READBACK'
+                  status=json.loads(http('sales-status.php?release='+tag))
+                  assert status.get('ok') is True and status.get('men_ids')==ids,'PUBLIC_STATUS_AFTER'
+                  print('MEN_ALL_PUBLIC_OK',len(ids),'EXISTING_GENERATOR_UNCHANGED','NO_REAL_PAYMENT','NO_MODEL_CALL')
+              except Exception:
+                  if promoted:
+                      put(marker+'.restore.tmp',before);f.rename(marker+'.restore.tmp',marker)
+                  raise
+          PY
