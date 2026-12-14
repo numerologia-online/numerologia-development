@@ -1,0 +1,57 @@
+name: Safely remove one excluded sitemap URL on live hosting
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-sitemap-exact-clean-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Remove only excluded school URL, preserving all other live entries
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,hashlib,xml.etree.ElementTree as ET,re
+          from urllib.request import urlopen
+          base='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          excluded=base+'/pro/schools/angel/'
+          def urls(b): return [x.text for x in ET.fromstring(b).iter() if x.tag.endswith('}loc')]
+          def sha(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          with urlopen(excluded,timeout=15) as r:
+              assert re.search(rb'<meta[^>]*robots[^>]*noindex',r.read(),re.I),'School is no longer excluded; stop'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              f.cwd(home+'/www/xn--c1adkkdfjbp1a4l.online')
+              def read():
+                  b=io.BytesIO();f.retrbinary('RETR sitemap.xml',b.write);return b.getvalue()
+              original=read()
+              with urlopen(base+'/sitemap.xml',timeout=15) as r: live=r.read()
+              assert urls(original)==urls(live),'FTP and public sitemap differ; no change'
+              before=urls(original)
+              print('FTP sitemap before:',len(before),'sha',sha(original))
+              assert before.count(excluded) in (0,1)
+              if excluded in before:
+                  pattern=rb'[ \t]*<url>\s*<loc>'+re.escape(excluded.encode())+rb'</loc>\s*</url>\r?\n?'
+                  updated,n=re.subn(pattern,b'',original)
+                  assert n==1 and urls(updated)==[x for x in before if x!=excluded]
+                  assert read()==original,'Concurrent modification'
+                  backup=home+'/private/seo-sitemap-exact-backup-20261214.xml'
+                  f.storbinary('STOR '+backup,io.BytesIO(original))
+                  try:
+                      f.storbinary('STOR sitemap.xml',io.BytesIO(updated))
+                      assert read()==updated
+                  except Exception:
+                      f.storbinary('STOR sitemap.xml',io.BytesIO(original));raise
+              else: updated=original
+              with urlopen(base+'/sitemap.xml',timeout=15) as r: assert r.status==200 and urls(r.read())==urls(updated)
+              print('PUBLIC SITEMAP HTTPS 200; entries',len(urls(updated)),'sha',sha(updated),'school removed, all other entries preserved')
+          PY
