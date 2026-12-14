@@ -1,0 +1,87 @@
+name: Publish consent-gated public Metrika
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/metrika-public-20261214.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Backup, patch and verify public pages only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,zipfile,subprocess
+          from urllib.request import urlopen,Request
+          base='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          block="<!-- NUMI METRIKA 115081167: opt-in, public pages only -->\n<script>\n(function(){\n  try {\n    if(localStorage.getItem('numi_analytics_permission')!=='allow') return;\n    if(location.search || location.hash || window.top!==window.self) return;\n    if(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) return;\n    if(window.__numiMetrika115081167) return;\n    window.__numiMetrika115081167=true;\n    (function(m,e,t,r,i,k,a){\n      m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};\n      m[i].l=1*new Date();\n      for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r)return;}\n      k=e.createElement(t);a=e.getElementsByTagName(t)[0];k.async=1;k.src=r;k.referrerPolicy='origin';a.parentNode.insertBefore(k,a);\n    })(window,document,'script','https://mc.yandex.ru/metrika/tag.js?id=115081167','ym');\n    var ref='';try{if(document.referrer)ref=new URL(document.referrer).origin+'/';}catch(_){}\n    ym(115081167,'init',{ssr:true,webvisor:false,clickmap:false,ecommerce:false,trackLinks:false,trackHash:false,disableYtm:true,sendTitle:false,accurateTrackBounce:false,url:location.origin+location.pathname,referrer:ref});\n  }catch(_){}\n})();\n</script>\n<!-- /NUMI METRIKA -->".encode()
+          disclosure="<p>9.4. С разрешения пользователя на публичных страницах используется Яндекс Метрика (счётчик 115081167) для статистики посещений. Сервис может обрабатывать технические данные браузера и посещений. В коде счётчика отключены Вебвизор, карты кликов, отслеживание ссылок и электронной коммерции; данные заполнения форм специально не передаются. Для отзыва разрешения можно удалить настройки cookie и локального хранилища сайта в браузере и при следующем посещении выбрать «Только необходимые». Подробнее: <a href=\"https://yandex.ru/legal/confidential/\">политика конфиденциальности Яндекса</a>.</p>".encode()
+          paths=["index.html","guide/index.html","guide/matrica-sudby/index.html","guide/razbor-goda/index.html","guide/sovmestimost-po-date/index.html","author.html","methods.html","raschet-lichnogo-dnya/index.html","raschet-sovmestimosti/index.html","red-flag/index.html","kod-bogatstva/index.html","privacy.html"]
+          marker=b'<!-- NUMI METRIKA 115081167:'
+          anchor='9.3. Пользователь может управлять такими данными в настройках браузера. Ограничение их использования может нарушить работу отдельных функций или потребовать повторного входа.</p>'.encode()
+          assert b"webvisor:false" in block and b"numi_analytics_permission" in block
+          js=block.split(b'<script>',1)[1].split(b'</script>',1)[0]
+          subprocess.run(['node','--check'],input=js,check=True)
+          def url(path):
+              return base+'/'+(path[:-10] if path.endswith('index.html') else path)
+          def http(path):
+              with urlopen(Request(url(path),headers={'User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'}),timeout=20) as r:
+                  assert r.status==200
+                  return r.read(),r.headers.get('Content-Security-Policy','')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              f.cwd(home+'/www/xn--c1adkkdfjbp1a4l.online')
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              def write(path,b): f.storbinary('STOR '+path,io.BytesIO(b))
+              originals={};updates={}
+              for path in paths:
+                  b=read(path);live,csp=http(path)
+                  assert b==live or (b.replace(b'\r\n',b'\n')==live.replace(b'\r\n',b'\n')), 'FTP/public differ: '+path
+                  if path=='privacy.html':
+                      if disclosure in b: continue
+                      assert b.count(anchor)==1 and b'115081167' not in b
+                      updated=b.replace(anchor,anchor+disclosure,1)
+                  else:
+                      if marker in b:
+                          assert b.count(marker)==1 and block in b
+                          continue
+                      assert b.count(b'</head>')==1 and b'115081167' not in b
+                      assert not re.search(rb'<meta[^>]*robots[^>]*noindex',b,re.I)
+                      if path=='index.html': assert b'numi_analytics_permission' in b
+                      else: assert not re.search(rb'<form\b',b,re.I)
+                      updated=b.replace(b'</head>',block+b'\n</head>',1)
+                  originals[path]=b;updates[path]=updated
+              buf=io.BytesIO()
+              with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+                  for path,b in originals.items(): z.writestr(path,b)
+              backup=home+'/private/metrika-public-20261214-'+os.environ['GITHUB_RUN_ID']+'.zip'
+              write(backup,buf.getvalue())
+              assert read(backup)==buf.getvalue()
+              changed=[]
+              try:
+                  for path,b in updates.items():
+                      assert read(path)==originals[path], 'Concurrent edit: '+path
+                      changed.append(path)
+                      write(path,b);assert read(path)==b
+                  for path in paths:
+                      live,csp=http(path)
+                      assert (disclosure in live if path=='privacy.html' else block in live), 'Live check failed: '+path
+                      print('HTTPS 200, verified',path,'CSP header:',bool(csp))
+              except Exception:
+                  for path in reversed(changed):
+                      if read(path)==updates[path]: write(path,originals[path])
+                  raise
+              print('SUCCESS',len(paths)-1,'public pages verified, privacy disclosure verified; writes:',len(changed))
+              print('No customer account, payment or calculation files modified; no analytics hits generated by deployment')
+          
+          PY
