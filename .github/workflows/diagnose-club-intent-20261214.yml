@@ -38,11 +38,13 @@ jobs:
                 AND c.created_at>UTC_TIMESTAMP()-INTERVAL 7 DAY
               ORDER BY c.created_at DESC LIMIT 20");
           $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+          $clock=$db->query("SELECT NOW() AS local_now,UTC_TIMESTAMP() AS utc_now,@@session.time_zone AS zone")->fetch(PDO::FETCH_ASSOC);
+          echo 'DB_OFFSET_SECONDS_'.(strtotime($clock['local_now'])-strtotime($clock['utc_now'])).' ZONE_'.($clock['zone']==='SYSTEM'?'SYSTEM':$clock['zone'])."\\n";
           $summary=[];
           foreach($rows as $row){
               $age=time()-(new DateTimeImmutable($row['created_at'],new DateTimeZone('UTC')))->getTimestamp();
               $summary[]=$row['order_status'].':'.($row['provider_payment_id']?'linked':'unlinked').
-                  ':'.($age>23*3600?'old':'new').':'.($row['confirmation_url']?'url':'no_url');
+                  ':'.'age_seconds_'.(string)$age.':'.($row['confirmation_url']?'url':'no_url');
           }
           echo 'CLUB_ORDERS_'.count($rows)."\\n";
           echo implode(',',array_slice($summary,0,12))."\\n";
