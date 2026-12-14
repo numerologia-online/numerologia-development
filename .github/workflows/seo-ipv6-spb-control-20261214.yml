@@ -1,0 +1,36 @@
+name: Isolate Saint Petersburg IPv6 failure
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-ipv6-spb-control-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare site with IPv6 control hosts in same city
+        run: |
+          python3 -u - <<'PY'
+          import urllib.request as U, urllib.error as E, json, time, concurrent.futures
+          h='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          old='xn--c1adkkdfjbp1a4l.online'
+          def check(item):
+              target,ver=item
+              data={'type':'http','target':target,'locations':[{'magic':'Saint Petersburg, Russia'}],'limit':3,'measurementOptions':{'ipVersion':ver,'protocol':'HTTPS','request':{'path':'/','method':'GET'}}}
+              try:
+                  req=U.Request('https://api.globalping.io/v1/measurements',data=json.dumps(data).encode(),headers={'Content-Type':'application/json','User-Agent':'Numerologia SEO diagnostic'},method='POST')
+                  with U.urlopen(req,timeout=12) as r: ident=json.load(r)['id']
+                  for _ in range(15):
+                      with U.urlopen('https://api.globalping.io/v1/measurements/'+ident,timeout=12) as r: result=json.load(r)
+                      if result.get('status')=='finished': break
+                      time.sleep(2)
+                  print('MEASUREMENT',target,ver,ident,result.get('status'),flush=True)
+                  for x in result.get('results',[]):
+                      p=x.get('probe',{}); v=x.get('result',{})
+                      print('PROBE',target,ver,p.get('city'),p.get('asn'),p.get('network'),v.get('status'),v.get('resolvedAddress'),v.get('statusCode'),v.get('rawOutput','')[:180],flush=True)
+              except E.HTTPError as e: print('API ERROR',target,ver,e.code,e.read(500).decode(errors='replace'),flush=True)
+              except Exception as e: print('API ERROR',target,ver,str(e)[:250],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex: list(ex.map(check,[(h,6),(h,4),(old,6),('cloudflare.com',6),('google.com',6)]))
+          PY
