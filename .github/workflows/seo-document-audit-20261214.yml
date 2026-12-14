@@ -1,0 +1,66 @@
+name: Audit live document and indexability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/seo-document-audit-20261214.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare raw public responses and parse HTML
+        run: |
+          python3 -u - <<'PY'
+          import urllib.request as U, urllib.error as E, re, json, hashlib, concurrent.futures, xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+          h='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          agents={'browser':'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1','yandex':'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)','google':'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'}
+          class P(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.meta=[];self.links=[];self.scripts=[];self.titles=[];self.h1=[];self.tag='';self.noindex=0;self.issues=[]
+              def handle_starttag(self,t,a):
+                  a=dict(a)
+                  if t in ['title','h1']: self.tag=t
+                  if t=='meta': self.meta.append(a)
+                  if t=='link': self.links.append(a)
+                  if t=='script' and a.get('src'): self.scripts.append(a['src'])
+              def handle_endtag(self,t):
+                  if t==self.tag:self.tag=''
+              def handle_data(self,d):
+                  if self.tag=='title':self.titles.append(d)
+                  if self.tag=='h1':self.h1.append(d)
+              def handle_comment(self,d):
+                  if d.strip()=='noindex':self.noindex+=1
+                  if d.strip()=='/noindex':self.noindex-=1
+                  if self.noindex<0:self.issues.append('unmatched noindex')
+          def get(url,ua):
+              req=U.Request(url,headers={'User-Agent':ua,'Accept':'*/*'})
+              with U.urlopen(req,timeout=12) as r:
+                  return r.status,r.geturl(),r.headers,r.read(3000000)
+          def check(item):
+              name,path=item
+              try:
+                  status,url,headers,b=get(h+path,agents[name])
+                  print('RESPONSE',name,path,status,url,len(b),hashlib.sha256(b).hexdigest(),json.dumps({k:headers.get(k) for k in ['Content-Type','X-Robots-Tag','Link','Vary','Cache-Control','Last-Modified','Content-Encoding']},ensure_ascii=False),flush=True)
+                  if path=='/':
+                      p=P();p.feed(b.decode('utf-8','replace'))
+                      print('HTML',name,json.dumps({'title':p.titles,'h1':p.h1,'meta':[x for x in p.meta if x.get('name') in ['robots','yandex','googlebot','description'] or x.get('http-equiv')],'canonical':[x for x in p.links if x.get('rel')=='canonical'],'noindex_balance':p.noindex,'issues':p.issues,'scripts':p.scripts},ensure_ascii=False),flush=True)
+                  if path=='/sitemap.xml':
+                      root=ET.fromstring(b)
+                      urls=[x.text for x in root.iter() if x.tag.endswith('}loc')]
+                      print('XML',name,root.tag,len(urls),len(set(urls)),h+'/' in urls,flush=True)
+                  if path=='/robots.txt':print('ROBOTS',name,repr(b.decode()),flush=True)
+              except Exception as e:print('ERROR',name,path,type(e).__name__,str(e)[:180],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex: list(ex.map(check,[(n,p) for n in agents for p in ['/','/robots.txt','/sitemap.xml']]+[('browser','/yandex_0d9766dfe3745777.html'),('browser','/guide/'),('browser','/guide/matrica-sudby/'),('browser','/service-worker.js')]))
+          status,url,headers,b=get(h+'/',agents['browser'])
+          p=P();p.feed(b.decode('utf-8','replace'))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              def asset(s):
+                  try:
+                      st,u,hd,b=get(urljoin(h+'/',s),agents['browser']); print('ASSET',s,st,hd.get('Content-Type'),len(b),flush=True)
+                  except Exception as e:print('ASSET_ERROR',s,str(e)[:180],flush=True)
+              list(ex.map(asset,p.scripts))
+          PY
