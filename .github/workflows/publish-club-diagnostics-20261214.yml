@@ -16,75 +16,27 @@ jobs:
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request
-          host='server172.hosting.reg.ru'
+          import ftplib,ssl,io,os,hashlib,time,tempfile,subprocess,urllib.request,json
           f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35)
-          f.connect(host,21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+          f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
           home=f.pwd().rstrip('/')
           site=home+'/www/xn--c1adkkdfjbp1a4l.online'
           private=home+'/private/numi-account-20261031'
           paths={'core':private+'/core.php','provider':private+'/wallet-real-payment.php','checkout':site+'/club-checkout.js','index':site+'/index.html'}
+          patches=json.loads(r'''{"core":["Reply(400,['ok'=>false,'error'=>'INVALID_REQUEST']);\n    } catch (Throwable $e) {\n        error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));\n        naReply(503,['ok'=>fals","Reply(400,['ok'=>false,'error'=>'INVALID_REQUEST']);\n    } catch (Throwable $e) {\n        if ($action==='subscription_checkout') {\n            $reason=$e->getMessage();\n            $safe=preg_match('/^[A-Z][A-Z0-9_]{2,100}$/D',$reason)===1\n                ? $reason : 'SUBSCRIPTION_SERVER_ERROR';\n            if ($e instanceof PDOException) $safe='SUBSCRIPTION_DATABASE_ERROR';\n            error_log('NUMI_SUBSCRIPTION_CHECKOUT:'.$safe.' '.get_class($e));\n            naReply(503,['ok'=>false,'error'=>$safe]);\n        }\n        error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));\n        naReply(503,['ok'=>fals"],"provider":["etinfo($curl,CURLINFO_HTTP_CODE);\n    } finally {\n        curl_close($curl);\n    }\n    // 500/timeout are ambiguous. Retry only with the SAME key within 23h.\n    if (!is_","etinfo($curl,CURLINFO_HTTP_CODE);\n    } finally {\n        curl_close($curl);\n    }\n    // A definitive 4xx response cannot create a payment. Keep only a safe\n    // provider code and parameter; never log customer details or credentials.\n    if (is_string($raw) && in_array($status,[400,401,403,404,429],true)) {\n        $failure=json_decode($raw,true);\n        $code=is_array($failure)?($failure['code']??'unknown'):'unknown';\n        $code=is_string($code)&&preg_match('/^[a-z_]{1,48}$/D',$code)===1?$code:'unknown';\n        $parameter=is_array($failure)?($failure['parameter']??''):'';\n        $parameter=is_string($parameter)&&preg_match('/^[A-Za-z0-9_.-]{1,80}$/D',$parameter)===1\n            ?$parameter:'none';\n        error_log('NUMI_PROVIDER_REJECTED '.$status.' '.$code.' '.$parameter);\n        throw new RuntimeException('REAL_PROVIDER_REJECTED_'.$status.'_'.strtoupper($code));\n    }\n    // 500/timeout are ambiguous. Retry only with the SAME key within 23h.\n    if (!is_"],"checkout":["  location.assign(url.href);\n        }catch(e){\n          if(token===version&&modal.open){body.replaceChildren(el(\"p\",e.message===\"PAYMENT_PENDING\"?\"Платёж ещё проверяется ЮKassa. Повторного списания не создаём.\":\"Не удалось открыть оплату. Списания не подтверждены.\"));button(\"Проверить и повторить\",()=>load(token));}\n        }finally{busy=false;close.disabled=false;}\n      });\n      return;\n   ","  location.assign(url.href);\n        }catch(e){\n          if(token===version&&modal.open){\n            const code=typeof e?.message===\"string\"&&/^[A-Z][A-Z0-9_]{2,100}$/.test(e.message)?e.message:\"SERVICE_UNAVAILABLE\";\n            body.replaceChildren(el(\"p\",code===\"PAYMENT_PENDING\"\n              ?\"Платёж ещё проверяется ЮKassa. Повторный платёж не создаётся.\"\n              :\"Не удалось создать ссылку на оплату. Код ошибки: \"+code+\". Покажите его поддержке.\"));\n            button(\"Проверить оплату\",()=>load(token));\n          }\n        }finally{busy=false;close.disabled=false;}\n      });\n      return;\n   "],"index":["t:1.4;font-weight:750}\n    </style>\n  <script type=\"module\" src=\"/club-checkout.js?v=club-terms-20261213\"></script>\n<script defer src=\"/assets/numi-date-mask-20261206.js\"></script>\n<sc","t:1.4;font-weight:750}\n    </style>\n  <script type=\"module\" src=\"/club-checkout.js?v=club-errors-20261214\"></script>\n<script defer src=\"/assets/numi-date-mask-20261206.js\"></script>\n<sc"]}''')
           def get(path):
               b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
           def put(path,data):
               f.storbinary('STOR '+path,io.BytesIO(data))
               if hashlib.sha256(get(path)).digest()!=hashlib.sha256(data).digest():raise RuntimeError('remote checksum mismatch')
           originals={k:get(v) for k,v in paths.items()}
-          edits={}
-          a=b"""    } catch (Throwable $e) {
-                  error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));
-                  naReply(503,['ok'=>false,'error'=>'ACCOUNT_TEMPORARILY_UNAVAILABLE']);
-              }"""
-          b=b"""    } catch (Throwable $e) {
-                  if ($action==='subscription_checkout') {
-                      $reason=$e->getMessage();
-                      $safe=preg_match('/^[A-Z][A-Z0-9_]{2,100}$/D',$reason)===1
-                          ? $reason : 'SUBSCRIPTION_SERVER_ERROR';
-                      if ($e instanceof PDOException) $safe='SUBSCRIPTION_DATABASE_ERROR';
-                      error_log('NUMI_SUBSCRIPTION_CHECKOUT:'.$safe.' '.get_class($e));
-                      naReply(503,['ok'=>false,'error'=>$safe]);
-                  }
-                  error_log('NUMI_ACCOUNT_SERVER:'.get_class($e));
-                  naReply(503,['ok'=>false,'error'=>'ACCOUNT_TEMPORARILY_UNAVAILABLE']);
-              }"""
-          # Indentation in deployed PHP is checked against the exact anchor.
-          edits['core']=(a,b)
-          a=b"""    // 500/timeout are ambiguous. Retry only with the SAME key within 23h.
-              if (!is_string($raw)||!in_array($status,[200,201],true))
-                  throw new RuntimeException('REAL_PROVIDER_CREATION_UNCERTAIN');"""
-          b=b"""    // A definitive 4xx response cannot create a payment. Keep only a safe
-              // provider code and parameter; never log customer details or credentials.
-              if (is_string($raw) && in_array($status,[400,401,403,404,429],true)) {
-                  $failure=json_decode($raw,true);
-                  $code=is_array($failure)?($failure['code']??'unknown'):'unknown';
-                  $code=is_string($code)&&preg_match('/^[a-z_]{1,48}$/D',$code)===1?$code:'unknown';
-                  $parameter=is_array($failure)?($failure['parameter']??''):'';
-                  $parameter=is_string($parameter)&&preg_match('/^[A-Za-z0-9_.-]{1,80}$/D',$parameter)===1
-                      ?$parameter:'none';
-                  error_log('NUMI_PROVIDER_REJECTED '.$status.' '.$code.' '.$parameter);
-                  throw new RuntimeException('REAL_PROVIDER_REJECTED_'.$status.'_'.strtoupper($code));
-              }
-              // 500/timeout are ambiguous. Retry only with the SAME key within 23h.
-              if (!is_string($raw)||!in_array($status,[200,201],true))
-                  throw new RuntimeException('REAL_PROVIDER_CREATION_UNCERTAIN');"""
-          edits['provider']=(a,b)
-          a=b"""          if(token===version&&modal.open){body.replaceChildren(el("p",e.message==="PAYMENT_PENDING"?"Платёж ещё проверяется ЮKassa. Повторного списания не создаём.":"Не удалось открыть оплату. Списания не подтверждены."));button("Проверить и повторить",()=>load(token));}"""
-          b=b"""          if(token===version&&modal.open){
-                      const code=typeof e?.message==="string"&&/^[A-Z][A-Z0-9_]{2,100}$/.test(e.message)?e.message:"SERVICE_UNAVAILABLE";
-                      body.replaceChildren(el("p",code==="PAYMENT_PENDING"
-                        ?"Платёж ещё проверяется ЮKassa. Повторный платёж не создаётся."
-                        :"Не удалось создать ссылку на оплату. Код ошибки: "+code+". Покажите его поддержке."));
-                      button("Проверить оплату",()=>load(token));
-                    }"""
-          edits['checkout']=(a,b)
-          edits['index']=(b'/club-checkout.js?v=club-terms-20261213',
-                          b'/club-checkout.js?v=club-errors-20261214')
-          updated={}
-          for key,(old,new) in edits.items():
-              if originals[key].count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
-              updated[key]=originals[key].replace(old,new,1)
           if hashlib.sha256(originals['checkout']).hexdigest()!='312366d310b1d0041b7b1876ad6e532cfaff2e3045668bf94a42c694d7d5da50':
               raise RuntimeError('checkout changed since audit; no publication')
+          updated={}
+          for key,(old,new) in patches.items():
+              old=old.encode('utf-8');new=new.encode('utf-8')
+              if originals[key].count(old)!=1:raise RuntimeError('unexpected '+key+' source; no publication')
+              updated[key]=originals[key].replace(old,new,1)
           for key in ['core','provider']:
               with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
                   tmp.write(updated[key]);tmp.flush()
@@ -103,7 +55,7 @@ jobs:
               for key in ['core','provider','checkout','index']:
                   attempted.append(key);put(paths[key],updated[key])
               url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
-              for path,marker in [('/club-checkout.js?v=club-errors-20261214',b'Код ошибки: '),('/',b'club-errors-20261214')]:
+              for path,marker in [('/club-checkout.js?v=club-errors-20261214','Код ошибки: '.encode('utf-8')),('/',b'club-errors-20261214')]:
                   request=urllib.request.Request(url+path,headers={'Cache-Control':'no-cache'})
                   with urllib.request.urlopen(request,timeout=35) as response:
                       data=response.read(2000000)
