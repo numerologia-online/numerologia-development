@@ -1,0 +1,214 @@
+name: Publish three premium PDF covers
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-premium-pdf-covers-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Publish reviewed lightweight covers, test dynamic fields, back up and verify REG.RU
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,json,hashlib,tempfile,pathlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          source="aa01f19b1431eac753f606c93a04335e7ebee3d3"
+          raw="https://raw.githubusercontent.com/numerologia-online/numerologia-online/"+source+"/"
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def get(url,limit=4000000):
+              req=Request(url,headers={"Cache-Control":"no-cache","User-Agent":"Numi-release-verification"})
+              with urlopen(req,timeout=35) as r:
+                  data=r.read(limit+1)
+                  assert len(data)<=limit,"DOWNLOAD_LIMIT"
+                  return data
+          def http(p):
+              return get(origin+"/"+p+"?pdf_release_verify="+str(time.time_ns()))
+          m=json.loads(get(raw+"deploy/pdf-cover-release-20261215.json"))
+          assert m["tag"]=="premium-pdf-20261215"
+          new_files={}
+          for asset in m["assets"]:
+              p=asset["path"];d=get(raw+p)
+              assert len(d)==asset["bytes"] and len(d)<=200000
+              assert hashlib.sha256(d).hexdigest()==asset["sha256"]
+              assert d[:2]==b"\xff\xd8" and d[-2:]==b"\xff\xd9"
+              new_files[p]=d
+          for p in m["newFiles"]:
+              new_files[p]=get(raw+p)
+          def patch(old,rules,path):
+              crlf=b"\r\n" in old
+              if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS "+path
+              s=old.replace(b"\r\n",b"\n").decode("utf-8")
+              for rule in rules:
+                  if rule["kind"]=="exact":
+                      a,b=rule["a"],rule["b"]
+                      # The replacement contains some of its original anchor. Check full
+                      # replacement first to keep publication repeatable.
+                      if s.count(b)==1:continue
+                      count=s.count(a)
+                      if count!=1:raise RuntimeError("PATCH_ANCHOR "+path+" count="+str(count)+" "+a[:100])
+                      s=s.replace(a,b,1)
+                  else:
+                      expr=re.compile(rule["pattern"])
+                      def replace(match):
+                          return rule["replacement"].replace("$1",match.group(1)).replace("$2",match.group(2))
+                      s,n=expr.subn(replace,s)
+                      if n!=rule["expected"]:
+                          raise RuntimeError("SCRIPT_VERSION "+path+" count="+str(n))
+              d=s.encode("utf-8")
+              return d.replace(b"\n",b"\r\n") if crlf else d
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=50) as f:
+              f.connect("server172.hosting.reg.ru",21)
+              f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO()
+                  def chunk(d):
+                      if b.tell()+len(d)>4000000:raise RuntimeError("FILE_LIMIT")
+                      b.write(d)
+                  f.retrbinary("RETR "+p,chunk);return b.getvalue()
+              def existing(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith("550"):return None
+                      raise
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d))
+                  assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              before={};after={}
+              for p,rules in m["edits"].items():
+                  old=read(web+p)
+                  assert http(p)==old,"PUBLIC_SOURCE_MISMATCH "+p
+                  before[p]=old;after[p]=patch(old,rules,p)
+                  print("PREFLIGHT_OK",p,flush=True)
+              for p,d in new_files.items():
+                  before[p]=existing(web+p)
+                  if before[p] is not None:
+                      assert before[p]==d,"ASSET_NAME_COLLISION "+p
+                  after[p]=d
+                  print("ASSET_OK",p,len(d),flush=True)
+              # The production page may preserve a legacy compatibility fallback.
+              # Update it only if the existing implementation supports the same scoped
+              # patch. Never replace the fallback or change the selection logic.
+              pro_index=after["pro/index.html"].decode("utf-8")
+              legacy_prefix="pro/compat-20261207-v1/pro/"
+              if legacy_prefix in pro_index:
+                  legacy_main=legacy_prefix+"pro.js"
+                  legacy_pdf=legacy_prefix+"full-report-pdf-secure.js"
+                  try:
+                      olds={p:read(web+p) for p in (legacy_main,legacy_pdf)}
+                      for p,old in olds.items():assert http(p)==old,"LEGACY_PUBLIC_MISMATCH"
+                      patched={
+                          legacy_main:patch(olds[legacy_main],m["edits"]["pro/pro.js"],legacy_main),
+                          legacy_pdf:patch(olds[legacy_pdf],m["edits"]["pro/full-report-pdf-secure.js"],legacy_pdf)
+                      }
+                      rx=r'(["\x27])(/?'+re.escape(legacy_main)+r')(?:\?v=[A-Za-z0-9._-]+)?(?=["\x27])'
+                      next_index,n=re.subn(rx,lambda a:a.group(1)+a.group(2)+"?v="+m["tag"],pro_index)
+                      assert n==1,"LEGACY_ENTRY_NOT_UNIQUE"
+                      for p,d in patched.items():
+                          subprocess.run(["node","--input-type=module","--check"],input=d,check=True)
+                      before.update(olds);after.update(patched)
+                      after["pro/index.html"]=next_index.encode("utf-8")
+                      print("LEGACY_PRO_PREFLIGHT_OK",flush=True)
+                  except Exception as e:
+                      print("LEGACY_PRO_UNCHANGED",str(e)[:250],flush=True)
+              for p,d in after.items():
+                  if p.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=d,check=True)
+              # Verify that the matrix calculation/renderer remains byte-for-byte unchanged.
+              def renderer(b):
+                  s=b.decode("utf-8")
+                  return s[s.index("const buildPdfMatrixSvg ="):s.index("const fullReportCoverTitle =")]
+              assert renderer(before["pro/full-report-pdf-secure.js"])==renderer(after["pro/full-report-pdf-secure.js"]),"MATRIX_RENDERER_CHANGED"
+              # Test the actual cover functions for different dates, not a hardcoded example.
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  for p in ("year-feature.js","pro/full-report-pdf-secure.js","child/child-report-pdf.js"):
+                      target=root/pathlib.Path(p).name
+                      target.write_bytes(after[p])
+                  test=r"""
+          const fs=require("fs"),assert=require("assert");
+          const ys=fs.readFileSync("year-feature.js","utf8");
+          const getYear=new Function(ys.slice(ys.indexOf("const premiumYearReportCover ="),ys.indexOf("const buildPdfDocument ="))+"\nreturn premiumYearReportCover;")();
+          for(const [year,birthDate,age] of [[2027,"14.03.1992",35],[2028,"07.11.1984",44]]){
+              const c=getYear({year,birthDate,age});
+              assert(c.svg.includes(birthDate)&&c.svg.includes(String(year))&&c.svg.includes(String(age)));
+              for(const n of ["ЯНВ","ФЕВ","МАР","АПР","МАЙ","ИЮН","ИЮЛ","АВГ","СЕН","ОКТ","НОЯ","ДЕК"])assert(c.svg.includes(">"+n+"</text>"));
+              assert(c.width===459&&c.height===645);
+          }
+          const ls=fs.readFileSync("full-report-pdf-secure.js","utf8");
+          const life=new Function(ls.slice(ls.indexOf("const premiumLifeTitle ="),ls.indexOf("const buildFullReportPdf ="))+"\nreturn {premiumLifeTitle,premiumLifeDetails};")();
+          assert(life.premiumLifeDetails("14.03.1992",35).includes("14.03.1992"));
+          assert(life.premiumLifeDetails("07.11.1984",42).includes("42 лет"));
+          assert(ls.includes("buildPdfMatrixSvg(matrixData)")&&ls.includes("svg: matrixPdfSvg, width: 404"));
+          (async()=>{
+              const source=fs.readFileSync("child-report-pdf.js","utf8");
+              const {childPdfDefinition}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+              const chapter={id:"test",title:"Тест",subtitle:"",lead:"",parts:[],paragraphs:["Тестовый текст."]};
+              for(const date of ["07.11.2018","14.03.2020"]){
+                  const d=childPdfDefinition({ready:true,birthday:date,topics:[chapter],chapters:[chapter],total:1},{coverImage:"test-image"});
+                  assert(d.background(1,{width:595,height:842}).image==="test-image");
+                  assert(d.content[0].text==="Дата рождения: "+date&&d.content[0].pageBreak==="after");
+                  assert(d.background(2,{width:595,height:842}).svg);
+                  assert(d.content[1].text==="Содержание");
+              }
+              console.log("DYNAMIC_COVERS_TEST_OK");
+          })().catch(e=>{console.error(e);process.exit(1)});
+          """
+                  (root/"test.cjs").write_text(test,encoding="utf-8")
+                  subprocess.run(["node","test.cjs"],cwd=root,check=True)
+              print("ALL_JS_SYNTAX_AND_DYNAMIC_FIELDS_OK",flush=True)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-premium-pdf-backup-"+stamp;f.mkd(backup)
+              stage={};promoted=[]
+              try:
+                  # Keep every original live file, then stage all changed files.
+                  for p,old in before.items():
+                      if old is not None:put(backup+"/"+p.replace("/","__")+".bak",old)
+                      if old!=after[p]:
+                          stage[p]=web+p+".stage-"+stamp
+                          put(stage[p],after[p])
+                  for p in before:assert existing(web+p)==before[p],"CONCURRENT_EDIT "+p
+                  # Public assets and dependency scripts first, entrypoint HTML last.
+                  order=sorted(stage,key=lambda p:(0 if p.startswith("assets/") or p=="pdf-cover-art-20261215.js" else 2 if p.endswith(".html") else 1))
+                  for p in order:
+                      f.rename(stage[p],web+p);promoted.append(p)
+                      assert read(web+p)==after[p],"READBACK "+p
+                      print("PUBLISHED",p,flush=True)
+                  for p,d in after.items():
+                      assert read(web+p)==d,"FINAL_READBACK "+p
+                      assert http(p)==d,"HTTPS_MISMATCH "+p
+                  print("PREMIUM_PDF_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  for p in reversed(promoted):
+                      if before[p] is None:
+                          f.delete(web+p)
+                          assert existing(web+p) is None
+                      else:
+                          tmp=web+p+".restore-"+stamp
+                          put(tmp,before[p]);f.rename(tmp,web+p)
+                          assert read(web+p)==before[p]
+                      print("ROLLBACK_VERIFIED",p,flush=True)
+                  raise
+              finally:
+                  for tmp in stage.values():
+                      try:f.delete(tmp)
+                      except ftplib.error_perm:pass
+          PY
