@@ -83,3 +83,5 @@ jobs:
             for p,b in payload.items():assert read(base+p)==b,'READBACK '+p
             print('PARTNER_FILES_VERIFIED')
           PY
+
+# Trigger publication after source files are present.
