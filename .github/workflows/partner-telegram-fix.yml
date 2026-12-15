@@ -1,0 +1,62 @@
+name: Fix partner attribution in Telegram
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/partner-telegram-fix.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and publish partner entry and account binding
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,datetime,pathlib,subprocess,tempfile
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+            f.connect('server172.hosting.reg.ru',21)
+            f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+            home=f.pwd().rstrip('/');base=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+            def read(p):
+              b=io.BytesIO();f.retrbinary('RETR '+base+p,b.write);return b.getvalue()
+            def put(p,data):
+              f.storbinary('STOR '+base+p,io.BytesIO(data));assert read(p)==data,p
+            old={p:read(p) for p in ('assets/numi-partner-referral.js','account-browser.js','index.html')}
+            source=pathlib.Path('insights/partners/referral-client.js').read_bytes()
+            account=old['account-browser.js'].decode()
+            anchor='    return json;\n  }\n\n  const html = ['
+            assert account.count(anchor)==1,'ACCOUNT_ANCHOR_CHANGED'
+            account=account.replace(anchor,'''    if(['register','login','telegram'].includes(action) && document.cookie.includes('numi_partner_hint=1')) {
+              fetch('/api/numi-partners.php?action=bind',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
+            }
+            return json;
+          }
+
+          const html = [''',1)
+            index=old['index.html'].decode()
+            assert index.count('numi-partner-referral.js?v=1')==1
+            index=index.replace('numi-partner-referral.js?v=1','numi-partner-referral.js?v=2',1)
+            changed={'assets/numi-partner-referral.js':source,'account-browser.js':account.encode(),'index.html':index.encode()}
+            with tempfile.TemporaryDirectory() as td:
+              for p in ('assets/numi-partner-referral.js','account-browser.js'):
+                target=pathlib.Path(td)/(pathlib.Path(p).name+'.mjs');target.write_bytes(changed[p]);subprocess.run(['node','--check',str(target)],check=True)
+            backup=home+'/site-safeguard-backups/partner-telegram-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            f.mkd(backup)
+            for p,b in old.items():
+              f.storbinary('STOR '+backup+'/'+p.replace('/','__'),io.BytesIO(b))
+              assert read(p)==b,'CONCURRENT_CHANGE'
+            applied=[]
+            try:
+              for p,b in changed.items():put(p,b);applied.append(p)
+            except Exception:
+              for p in reversed(applied):put(p,old[p])
+              raise
+            print('PARTNER_TELEGRAM_BIND_PUBLISHED')
+          PY
