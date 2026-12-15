@@ -1,0 +1,85 @@
+name: Install partner attribution on REG.RU
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/partner-attribution-release.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PHP and JavaScript
+        run: |
+          php -l insights/partners/numi-partners.php
+          node --check insights/partners/partners.js
+          node --check insights/partners/referral-client.js
+      - name: Back up, install schema, publish and check
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,datetime,secrets,urllib.request,json
+          root=pathlib.Path('insights/partners')
+          host='server172.hosting.reg.ru'
+          domain='xn----8sbhhqijddjgdebdz2c2o.xn--p1ai'
+          files={'api/numi-partners.php':root/'numi-partners.php',
+                 'insights/partners/index.html':root/'index.html',
+                 'insights/partners/partners.js':root/'partners.js',
+                 'assets/numi-partner-referral.js':root/'referral-client.js'}
+          token=secrets.token_urlsafe(32)
+          installer=('<?php\n'
+            'declare(strict_types=1);\n'
+            'if (!hash_equals('+repr(token)+', (string)($_SERVER["HTTP_X_NUMI_INSTALL"]??""))) { http_response_code(404); exit; }\n'
+            'require dirname(__DIR__,3)."/private/numi-account-20261031/core.php";\n'
+            '$db=naDB(); $db->exec("SET time_zone=\u0027+00:00\u0027");\n'
+            '$sql=file_get_contents(dirname(__DIR__)."/insights/partners/schema.sql");\n'
+            'foreach(explode(";",$sql) as $statement) { if(trim($statement)!=="") $db->exec($statement); }\n'
+            'header("Content-Type: application/json"); echo json_encode(["ok"=>true]);\n').encode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+            f.connect(host,21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+            home=f.pwd().rstrip('/');base=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+            def read(path):
+              b=io.BytesIO()
+              try:f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              except ftplib.error_perm as e:
+                if str(e).startswith('550'):return None
+                raise
+            def put(path,data):
+              f.storbinary('STOR '+path,io.BytesIO(data))
+              assert read(path)==data,path
+            def mkdir(path):
+              try:f.mkd(path)
+              except ftplib.error_perm:pass
+            mkdir(base+'insights');mkdir(base+'insights/partners');mkdir(base+'assets')
+            mkdir(home+'/site-safeguard-backups')
+            backup=home+'/site-safeguard-backups/partners-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            mkdir(backup)
+            payload={p:local.read_bytes() for p,local in files.items()}
+            payload['insights/partners/schema.sql']=(root/'schema.sql').read_bytes()
+            old={p:read(base+p) for p in payload}
+            for p,b in old.items():
+              if b is not None:put(backup+'/'+p.replace('/','__'),b)
+            installed=[]
+            installer_path=base+'api/numi-partner-install-once.php'
+            assert read(installer_path) is None,'INSTALLER_PATH_OCCUPIED'
+            try:
+              for p,b in payload.items():
+                put(base+p,b);installed.append(p)
+              put(installer_path,installer)
+              req=urllib.request.Request('https://'+domain+'/api/numi-partner-install-once.php',headers={'X-Numi-Install':token})
+              with urllib.request.urlopen(req,timeout=30) as resp:
+                assert resp.status==200 and json.load(resp)['ok']
+              print('PARTNER_SCHEMA_INSTALLED')
+            finally:
+              try:f.delete(installer_path)
+              except ftplib.all_errors:pass
+            for p,b in payload.items():assert read(base+p)==b,'READBACK '+p
+            print('PARTNER_FILES_VERIFIED')
+          PY
