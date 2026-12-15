@@ -1,0 +1,92 @@
+name: Publish uniform homepage card dimensions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-uniform-home-card-size-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply uniform card dimensions and verify REG.RU
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,pathlib,hashlib
+          from urllib.request import Request,urlopen
+          from html.parser import HTMLParser
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def http(p):
+              with urlopen(Request(origin+"/"+p+"?approved_art="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=25) as r:
+                  return r.read(4000001)
+          def blob(b):return hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()
+          import json
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              old=read(web+"index.html");assert old==index
+              s=old.decode("utf-8")
+              assert 'id="numi-uniform-home-card-size-20261215"' not in s
+              assert s.count("</body>")==1
+              assert len(re.findall(r'aspect-ratio:1440/\d+',s))==8,"UNEXPECTED_CARD_COUNT"
+              s=re.sub(r'aspect-ratio:1440/\d+','aspect-ratio:5/1',s)
+              before="'aspect-ratio':'auto',background:'transparent'"
+              after="'aspect-ratio':'5/1',background:'transparent'"
+              assert s.count(before)==1
+              s=s.replace(before,after,1)
+              css="<style id=\"numi-uniform-home-card-size-20261215\">\n.products[aria-label=\"Направления расчётов\"] > .product-card {\n  box-sizing:border-box; width:100%; min-width:0; max-width:100%;\n  aspect-ratio:5/1!important; height:auto!important; min-height:0!important; max-height:none!important;\n  align-self:start; position:relative; padding:0!important;\n}\n.products[aria-label=\"Направления расчётов\"] > .product-card:not(.year-card):not([data-approved-vision-art=\"1\"]) > img {\n  position:absolute!important; inset:0!important; width:100%!important; height:100%!important; object-fit:fill!important;\n}\n.products[aria-label=\"Направления расчётов\"] > .year-card,\n.products[aria-label=\"Направления расчётов\"] > [data-approved-vision-art=\"1\"] {\n  overflow:visible!important; background:transparent!important;\n}\n.products[aria-label=\"Направления расчётов\"] > .year-card > img {\n  position:absolute!important; inset:auto!important; left:0!important; top:-14%!important;\n  width:100%!important; height:119%!important; object-fit:fill!important; mix-blend-mode:multiply;\n}\n.products[aria-label=\"Направления расчётов\"] > [data-approved-vision-art=\"1\"] {\n  margin-top:4%; margin-bottom:0.5%;\n}\n.products[aria-label=\"Направления расчётов\"] > [data-approved-vision-art=\"1\"] > img {\n  position:absolute!important; inset:auto!important; left:0!important; top:-31%!important;\n  width:100%!important; height:141%!important; object-fit:fill!important; mix-blend-mode:multiply;\n}\n</style>"
+              s=s.replace("</body>",css+"\n</body>",1)
+              assert re.findall(r'(?:src|href)="[^"]+"',s)==re.findall(r'(?:src|href)="[^"]+"',old.decode("utf-8")),"LINK_CHANGED"
+              assert s.count("aspect-ratio:5/1")==9
+              new=s.encode("utf-8")
+              print("UNIFORM_CARD_DIMENSIONS_OK",flush=True)
+              assets={}
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-uniform-card-size-backup-"+stamp;f.mkd(backup);put(backup+"/index.html.bak",old)
+              staged={};added=[];changed=False
+              try:
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          staged[p]=web+p+".stage-"+stamp;put(staged[p],d)
+                  staged["index.html"]=web+"index.html.stage-"+stamp;put(staged["index.html"],new)
+                  assert read(web+"index.html")==old,"CONCURRENT_EDIT"
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          f.rename(staged[p],web+p);added.append(p)
+                      assert read(web+p)==d and http(p)==d,"ASSET_VERIFY "+p
+                      print("PUBLISHED_VERIFIED",p,flush=True)
+                  f.rename(staged["index.html"],web+"index.html");changed=True
+                  assert read(web+"index.html")==new and http("index.html")==new,"INDEX_VERIFY"
+                  print("UNIFORM_CARD_SIZE_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  if changed:
+                      tmp=web+"index.html.restore-"+stamp;put(tmp,old);f.rename(tmp,web+"index.html");assert read(web+"index.html")==old
+                  for p in added:f.delete(web+p)
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
