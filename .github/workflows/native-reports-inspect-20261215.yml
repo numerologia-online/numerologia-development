@@ -114,6 +114,12 @@ jobs:
                           assert len(hits)==1,"CHILD_PDF_ANCHOR"
                           lines[hits[0]]=add[0]+"\n"
                           continue
+                      if path=="child/child.js" and len(remove)==2 and "openSharedOffer" in remove[0] and "await openSharedOffer" in remove[1]:
+                          found=[i for i in range(len(current)-1) if norm_version(current[i])==norm_version(remove[0]) and current[i+1]==remove[1]]
+                          assert len(found)==1,"CHILD_CHECKOUT_ANCHOR"
+                          lines[found[0]:found[0]+2]=[x+"\n" for x in add]
+                          print("SCOPED_CHILD_CHECKOUT_MERGE",flush=True)
+                          continue
                       candidates=[]
                       for mode,seq in (("old",remove),("new",add)):
                           if not seq and mode=="new":continue
