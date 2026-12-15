@@ -1,0 +1,89 @@
+name: Publish year report native caret
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/year-native-caret-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Scope input changes, test edit logic and verify live files
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,json
+          from urllib.request import Request,urlopen
+          transforms=json.loads("{\"year-feature.js\":[[\"const formatBirthDateInput = () => {\\n  const cursor = birthInput.selectionStart ?? 0;\\n  const digitsBeforeCursor = birthInput.value.slice(0, cursor).replace(/\\\\D/g, \\\"\\\").length;\\n  const digits = birthInput.value.replace(/\\\\D/g, \\\"\\\").slice(0, 8);\\n  let formatted = digits.slice(0, 2);\\n  if (digits.length > 2) formatted += `.${digits.slice(2, 4)}`;\\n  if (digits.length > 4) formatted += `.${digits.slice(4)}`;\\n  birthInput.value = formatted;\\n\\n  let seenDigits = 0;\\n  let nextCursor = 0;\\n  while (nextCursor < formatted.length && seenDigits < digitsBeforeCursor) {\\n    if (/\\\\d/.test(formatted[nextCursor])) seenDigits += 1;\\n    nextCursor += 1;\\n  }\\n  if ((seenDigits === 2 || seenDigits === 4) && formatted[nextCursor] === \\\".\\\") nextCursor += 1;\\n  birthInput.setSelectionRange(nextCursor, nextCursor);\\n};\\n\",\"// YEAR_NATIVE_CARET_START\\nconst yearInputDigits = value => String(value).replace(/\\\\D/g, \\\"\\\");\\nconst yearFormatDigits = (digits, date) => date\\n  ? digits.slice(0, 2) + (digits.length > 2 ? \\\".\\\" + digits.slice(2, 4) : \\\"\\\") + (digits.length > 4 ? \\\".\\\" + digits.slice(4) : \\\"\\\")\\n  : digits;\\nconst yearDigitPosition = (value, count) => {\\n  if (count <= 0) return 0;\\n  let seen = 0;\\n  for (let i = 0; i < value.length; i++) {\\n    if (/\\\\d/.test(value[i]) && ++seen === count) return value[i + 1] === \\\".\\\" ? i + 2 : i + 1;\\n  }\\n  return value.length;\\n};\\nconst yearInputEdit = (value, start, end, type, data, date) => {\\n  if (start == null || end == null || start !== end) return null;\\n  let p = start;\\n  const full = date ? /^\\\\d{2}\\\\.\\\\d{2}\\\\.\\\\d{4}$/.test(value) : /^\\\\d{4}$/.test(value);\\n  if (type === \\\"insertText\\\" && /^\\\\d$/.test(data || \\\"\\\") && full && p < value.length) {\\n    if (value[p] === \\\".\\\") p++;\\n    if (p >= value.length) return null;\\n    const next = value.slice(0, p) + data + value.slice(p + 1);\\n    return { value: next, cursor: next[p + 1] === \\\".\\\" ? p + 2 : p + 1 };\\n  }\\n  if (date && type === \\\"deleteContentBackward\\\" && p > 1 && value[p - 1] === \\\".\\\") {\\n    return { value: value.slice(0, p - 2) + value.slice(p), cursor: p - 2 };\\n  }\\n  if (date && type === \\\"deleteContentForward\\\" && value[p] === \\\".\\\" && p + 1 < value.length) {\\n    return { value: value.slice(0, p) + value.slice(p + 2), cursor: p };\\n  }\\n  return null;\\n};\\nconst normalizeYearInput = (field, date) => {\\n  const raw = field.value;\\n  const formatted = yearFormatDigits(yearInputDigits(raw).slice(0, date ? 8 : 4), date);\\n  // Do not touch the native caret or selection when no formatting is needed.\\n  if (raw === formatted) return;\\n  const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection;\\n  const pos = n => n === raw.length ? formatted.length : yearDigitPosition(formatted, yearInputDigits(raw.slice(0, n)).length);\\n  field.value = formatted;\\n  if (start != null && end != null && document.activeElement === field) {\\n    try { field.setSelectionRange(pos(start), pos(end), direction || \\\"none\\\"); } catch (_) {}\\n  }\\n};\\nconst bindYearInputEditing = (field, date) => {\\n  field.addEventListener(\\\"beforeinput\\\", event => {\\n    if (!event.cancelable || event.isComposing) return;\\n    const edit = yearInputEdit(field.value, field.selectionStart, field.selectionEnd, event.inputType, event.data, date);\\n    if (!edit) return;\\n    event.preventDefault();\\n    field.value = edit.value;\\n    try { field.setSelectionRange(edit.cursor, edit.cursor); } catch (_) {}\\n    field.dispatchEvent(new Event(\\\"input\\\", { bubbles: true }));\\n  });\\n};\\nbindYearInputEditing(birthInput, true);\\nbindYearInputEditing(yearInput, false);\\n// YEAR_NATIVE_CARET_END\\n\"],[\"birthInput.addEventListener(\\\"input\\\", () => {\\n  formatBirthDateInput();\",\"birthInput.addEventListener(\\\"input\\\", event => {\\n  if (!event.isComposing) normalizeYearInput(birthInput, true);\"],[\"yearInput.addEventListener(\\\"input\\\", () => {\\n  yearInput.setCustomValidity(\\\"\\\");\",\"yearInput.addEventListener(\\\"input\\\", event => {\\n  if (!event.isComposing) normalizeYearInput(yearInput, false);\\n  yearInput.setCustomValidity(\\\"\\\");\"]],\"app.js\":[[\"year-feature.js?v=year-render-fix-20261215\",\"year-feature.js?v=year-caret-20261215\"]],\"index.html\":[[\"<input id=\\\"birth-date\\\" type=\\\"text\\\"\",\"<input id=\\\"birth-date\\\" data-numi-native-date=\\\"1\\\" type=\\\"text\\\"\"],[\"<link rel=\\\"stylesheet\\\" href=\\\"assets/numi-startup-20261031.css?v=1\\\" />\",\"<link rel=\\\"stylesheet\\\" href=\\\"assets/numi-startup-20261031.css?v=1\\\" />\\n    <style id=\\\"year-native-caret\\\">#year-form #birth-date,#year-form #report-year{caret-color:#20354b!important;-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:default;touch-action:auto}</style>\"],[\"src=\\\"/assets/numi-date-mask-20261206.js\\\"\",\"src=\\\"/assets/numi-date-mask-20261206.js?v=year-caret-20261215\\\"\"],[\"/moment/numi-date-fields-20261206.js?v=date-format-20261206\",\"/moment/numi-date-fields-20261206.js?v=year-caret-20261215\"],[\"app.js?v=year-render-fix-20261215\",\"app.js?v=year-caret-20261215\"]],\"assets/numi-date-mask-20261206.js\":[[\"return el && el.tagName === 'INPUT' &&\",\"return el && el.tagName === 'INPUT' && !(el.id === 'birth-date' && el.getAttribute('data-numi-native-date') === '1') &&\"]],\"moment/numi-date-fields-20261206.js\":[[\"return t&&t.tagName===\\\"INPUT\\\"&&(t.type===\\\"text\\\"||t.type===\\\"tel\\\")&&\",\"return t&&t.tagName===\\\"INPUT\\\"&&!(t.id===\\\"birth-date\\\"&&t.getAttribute(\\\"data-numi-native-date\\\")===\\\"1\\\")&&(t.type===\\\"text\\\"||t.type===\\\"tel\\\")&&\"]]}")
+          tests=json.loads("\"\\nlet count=0;\\nfunction check(condition,label){if(!condition)throw Error(label);count++;}\\nfor (const [value,date] of [[\\\"09.09.1986\\\",true],[\\\"2027\\\",false]]) {\\n  for(let i=0;i<value.length;i++){\\n    if(value[i]===\\\".\\\")continue;\\n    const plan=yearInputEdit(value,i,i,\\\"insertText\\\",\\\"5\\\",date);\\n    check(plan && plan.value===value.slice(0,i)+\\\"5\\\"+value.slice(i+1),\\\"overwrite \\\"+i);\\n    check(plan.cursor===i+1+(value[i+1]===\\\".\\\"?1:0),\\\"overwrite caret \\\"+i);\\n    const raw=value.slice(0,i)+value.slice(i+1);\\n    const normalized=yearFormatDigits(yearInputDigits(raw),date);\\n    const pos=yearDigitPosition(normalized,yearInputDigits(value.slice(0,i)).length);\\n    const restored=yearFormatDigits(yearInputDigits(normalized.slice(0,pos)+value[i]+normalized.slice(pos)),date);\\n    check(restored===value,\\\"delete-reinsert \\\"+i);\\n  }\\n  check(yearInputEdit(value,0,1,\\\"insertText\\\",\\\"5\\\",date)===null,\\\"native selection\\\");\\n}\\ncheck(yearInputEdit(\\\"09.09.1986\\\",3,3,\\\"deleteContentBackward\\\",null,true).value===\\\"009.1986\\\",\\\"delete left separator\\\");\\ncheck(yearInputEdit(\\\"09.09.1986\\\",2,2,\\\"deleteContentForward\\\",null,true).value===\\\"099.1986\\\",\\\"delete right separator\\\");\\ncheck(yearFormatDigits(\\\"09091986\\\",true)===\\\"09.09.1986\\\",\\\"paste date\\\");\\nconst field={value:\\\"09.09.1986\\\",selectionStart:4,selectionEnd:6,setSelectionRange(){throw Error(\\\"unchanged caret touched\\\");}};\\nnormalizeYearInput(field,true);count++;\\nreturn count;\"")
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def http(p):
+              req=Request(origin+"/"+p+"?caret_verify="+str(time.time_ns()),headers={"Cache-Control":"no-cache"})
+              with urlopen(req,timeout=25) as r:return r.read(4000001)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO()
+                  def chunk(d):
+                      if b.tell()+len(d)>4000000:raise RuntimeError("FILE_LIMIT")
+                      b.write(d)
+                  f.retrbinary("RETR "+p,chunk);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              before={};after={}
+              paths=["assets/numi-date-mask-20261206.js","moment/numi-date-fields-20261206.js","year-feature.js","app.js","index.html"]
+              for p in paths:
+                  old=read(web+p);before[p]=old
+                  assert old==http(p),"PUBLIC_SOURCE_MISMATCH "+p
+                  crlf=b"\r\n" in old
+                  if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
+                  s=old.replace(b"\r\n",b"\n").decode("utf-8")
+                  for a,b in transforms[p]:
+                      assert s.count(a)==1,"EXACT_ANCHOR_MISMATCH "+p+" "+a[:70]
+                      s=s.replace(a,b)
+                  new=s.encode("utf-8")
+                  if p.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=new,check=True)
+                  if p=="year-feature.js":
+                      helper=s.split("// YEAR_NATIVE_CARET_START",1)[1].split("bindYearInputEditing(birthInput",1)[0]
+                      harness="const count=(()=>{"+helper+tests+"})(); console.log('YEAR_CARET_CASES_PASS',count);"
+                      subprocess.run(["node","-"],input=harness.encode(),check=True)
+                  after[p]=new.replace(b"\n",b"\r\n") if crlf else new
+                  print("PREFLIGHT_OK",p,flush=True)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-year-caret-backup-"+stamp;f.mkd(backup)
+              stage={};promoted=[]
+              try:
+                  for p in paths:
+                      put(backup+"/"+p.replace("/","_")+".bak",before[p]);stage[p]=web+p+".stage-"+stamp;put(stage[p],after[p])
+                  for p in paths:assert read(web+p)==before[p],"CONCURRENT_EDIT "+p
+                  for p in paths:
+                      f.rename(stage[p],web+p);promoted.append(p);assert read(web+p)==after[p],"READBACK "+p
+                      print("PUBLISHED",p,flush=True)
+                  for p in paths:assert http(p)==after[p],"HTTPS_MISMATCH "+p
+                  print("YEAR_CARET_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  for p in reversed(promoted):
+                      tmp=web+p+".restore-"+stamp;put(tmp,before[p]);f.rename(tmp,web+p);assert read(web+p)==before[p]
+                      print("ROLLBACK_VERIFIED",p,flush=True)
+                  raise
+              finally:
+                  for tmp in stage.values():
+                      try:f.delete(tmp)
+                      except ftplib.error_perm:pass
+          PY
