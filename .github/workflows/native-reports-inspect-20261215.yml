@@ -34,9 +34,9 @@ jobs:
                   assert r.status==200 and j.get("database") is True,"API_HEALTH_FAILED"
           def apply_hunks(source,patch,path):
               if path=="pro/index.html":
-                  matches=re.findall(r'<script type="module" src="pro/pro.js\?v=[A-Za-z0-9._-]+"></script>',source)
-                  print("PRO_SCRIPT_MATCHES",len(matches),[x[:140] for x in source.splitlines() if "pro/pro.js" in x],flush=True);assert len(matches)==1,"PRO_SCRIPT_CONFLICT"
-                  return source.replace(matches[0],'<script type="module" src="pro/pro.js?v=native-report-20261215"></script>')
+                  old=re.findall(r'(?<=:)"pro/pro.js\\?v=[A-Za-z0-9._-]+"',source)
+                  assert len(old)==1,"PRO_SCRIPT_CONFLICT"
+                  return source.replace(old[0],'"pro/pro.js?v=native-report-20261215"')
               if path=="child/child.js":
                   i=source.find("const prepareChildPdf=")
                   print("CHILD_PDF_CONTEXT",source[i:i+1050].replace("\n"," | "),flush=True)
@@ -106,6 +106,12 @@ jobs:
                           j=next((i for i in range(hits[0]+1,min(hits[0]+8,len(current))) if current[i]=="    purchasedChildRegion.hidden=true;"),None)
                           assert j is not None,"CHILD_CATCH_ANCHOR"
                           if current[j+1]!="    purchasedChildRegion.replaceChildren();":lines.insert(j+1,"    purchasedChildRegion.replaceChildren();\n")
+                          continue
+                      if path=="child/child.js" and remove==["    const ownerMaterial=hasOwnerChildAccess()?ownerChild.material:null;"]:
+                          a=source.find("const prepareChildPdf=")
+                          hits=[i for i,x in enumerate(current) if x==remove[0] and i>=source[:a].count("\n")]
+                          assert len(hits)==1,"CHILD_PDF_ANCHOR"
+                          lines[hits[0]]=add[0]+"\n"
                           continue
                       candidates=[]
                       for mode,seq in (("old",remove),("new",add)):
