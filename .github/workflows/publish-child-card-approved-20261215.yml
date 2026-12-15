@@ -1,0 +1,97 @@
+name: Publish approved child card
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-child-card-approved-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Patch only existing child card and verify REG.RU
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,pathlib,hashlib
+          from urllib.request import Request,urlopen
+          from html.parser import HTMLParser
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          release=pathlib.Path("releases/child-card-approved-20261215")
+          def http(p):
+              with urlopen(Request(origin+"/"+p+"?approved_art="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=25) as r:
+                  return r.read(4000001)
+          def blob(b):return hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()
+          import json
+          patch=json.loads((release/"patch.json").read_text())
+          specs=json.loads((release/"assets.json").read_text())
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              old=read(web+"index.html");assert old==index
+              s=old.decode("utf-8")
+              assert s.count(patch["old"])==1,"CHILD_CARD_ANCHOR"
+              s=s.replace(patch["old"],patch["next"],1)
+              assert s.count('src="assets/child-card-approved-20261215.webp"')==1
+              assert s.count('id="children-section"')==old.decode("utf-8").count('id="children-section"')
+              assert 'id="children-section"' in patch["next"] and 'overflow:hidden!important' in patch["next"]
+              assert s.replace(patch["next"],patch["old"],1)==old.decode("utf-8"),"UNRELATED_CHANGE"
+              new=s.encode("utf-8")
+              print("CHILD_CARD_AND_UNCHANGED_SCRIPTS_OK",flush=True)
+              assets={}
+              for spec in specs:
+                  p="assets/"+spec["name"];d=(release/p).read_bytes()
+                  assert len(d)==spec["bytes"] and blob(d)==spec["sha"],"ASSET_INTEGRITY "+p
+                  try:
+                      existing=read(web+p);assert existing==d,"ASSET_COLLISION "+p
+                  except ftplib.error_perm as e:
+                      assert str(e).startswith("550");existing=None
+                  assets[p]=(d,existing)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-child-card-approved-20261215-backup-"+stamp;f.mkd(backup);put(backup+"/index.html.bak",old)
+              staged={};added=[];changed=False
+              try:
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          staged[p]=web+p+".stage-"+stamp;put(staged[p],d)
+                  staged["index.html"]=web+"index.html.stage-"+stamp;put(staged["index.html"],new)
+                  assert read(web+"index.html")==old,"CONCURRENT_EDIT"
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          f.rename(staged[p],web+p);added.append(p)
+                      assert read(web+p)==d and http(p)==d,"ASSET_VERIFY "+p
+                      print("PUBLISHED_VERIFIED",p,flush=True)
+                  f.rename(staged["index.html"],web+"index.html");changed=True
+                  assert read(web+"index.html")==new and http("index.html")==new,"INDEX_VERIFY"
+                  print("CHILD_CARD_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  if changed:
+                      tmp=web+"index.html.restore-"+stamp;put(tmp,old);f.rename(tmp,web+"index.html");assert read(web+"index.html")==old
+                  for p in added:f.delete(web+p)
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
