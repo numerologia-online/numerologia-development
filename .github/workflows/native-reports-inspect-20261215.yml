@@ -95,7 +95,7 @@ jobs:
                                   continue
                       if path=="child/child.js" and len(remove)==4 and remove[0].strip().startswith("if(hasChildPaidAccess()&&purchasedChild"):
                           matches=[i for i in range(len(current)-3) if current[i:i+3]==remove]
-                          print("CHILD_OFFER_MATCHES",len(matches),flush=True)
+                          print("CHILD_OFFER_MATCHES",len(matches),"REMOVE",remove,"CURRENT",current[next((i for i,x in enumerate(current) if "if(hasChildPaidAccess()&&purchasedChild&&!purchasedChildRegion.hidden)" in x),0):][:5],flush=True)
                           assert len(matches)==1,"CHILD_OFFER_CONFLICT"
                           lines[matches[0]:matches[0]+3]=[x+"\n" for x in add]
                           print("SCOPED_CHILD_OFFER_MERGE",flush=True)
