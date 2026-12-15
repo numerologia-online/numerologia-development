@@ -1,0 +1,135 @@
+name: Publish unified serif font on four homepage cards
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-unified-four-card-font-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare image processing dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/numi-card-venv"
+          "$RUNNER_TEMP/numi-card-venv/bin/pip" install --disable-pip-version-check --quiet Pillow numpy opencv-python-headless
+          test -f /usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf || (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core)
+      - name: Edit four existing illustrations and publish scoped changes
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          "$RUNNER_TEMP/numi-card-venv/bin/python" -u - <<'PY'
+          import ftplib,ssl,io,os,time,pathlib,hashlib
+          from urllib.request import Request,urlopen
+          from PIL import Image, ImageFont, ImageDraw
+          import cv2, numpy as np
+          SPECS={
+           'questions-card-readable-20261216.webp': ('questions-card-questionmark-20261215.webp','questions-card-unified-20261216.webp','questions','3f22d8181bbd43f50bf6fbdb31e2c2f390364532'),
+           'day-clock-card-20261215.webp': ('day-clock-card-20261215.webp','day-card-unified-20261216.webp','day','94a3a22efe0684f13730ae787c01321308ef39a3'),
+           'year-card-approved-20261215.webp': ('year-card-approved-20261215.webp','year-card-unified-20261216.webp','year','44e34ac147f1ee29e084112498fcf60cf33a02d1'),
+           'life-card-readable-20261216.webp': ('life-card-landscape-20261215.webp','life-card-unified-20261216.webp','life','bf28e7b1d314823594f8f998b2a261ffa875d771'),
+          }
+          FONT='/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf'
+          LAYOUT={
+           'questions':((.035,.15,.62,.72),.325,.48,[('300 вопросов',108),('обо всём',63)]),
+           'day':((.065,.24,.52,.70),.322,.48,[('Личный день',100)]),
+           'year':((.06,.30,.495,.67),.30,.50,[('Разбор года',105)]),
+           'life':((.035,.15,.665,.76),.325,.47,[('Полный разбор',96),('жизни',96)]),
+          }
+          def edit(im,mode):
+              rgb=np.array(im.convert('RGB'));h,w=rgb.shape[:2];roi,cx,cy,lines=LAYOUT[mode]
+              x0,y0,x1,y1=[round(n*d) for n,d in zip(roi,(w,h,w,h))];r,g,b=rgb.astype(np.int16).transpose(2,0,1)
+              reg=np.zeros((h,w),np.uint8);reg[y0:y1,x0:x1]=255
+              mask=((r<140)&(g<165)&(g-r>9)&(g-b>4)).astype(np.uint8)*255
+              mask=cv2.bitwise_and(mask,reg);assert 500<cv2.countNonZero(mask)<(x1-x0)*(y1-y0)*.62
+              m=cv2.dilate(mask,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(11,11)));m=cv2.bitwise_and(m,reg)
+              dst=cv2.inpaint(rgb,m,7,cv2.INPAINT_TELEA)
+              a=cv2.GaussianBlur(cv2.dilate(m,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(19,19))),(23,23),5).astype(np.float32)/255;a*=reg.astype(np.float32)/255
+              dst=(dst*(1-a[...,None])+cv2.GaussianBlur(dst,(0,0),7)*a[...,None]).round().astype(np.uint8)
+              out=Image.fromarray(dst);d=ImageDraw.Draw(out);fonts=[ImageFont.truetype(FONT,round(n*w/1440)) for t,n in lines];boxes=[d.textbbox((0,0),t,font=f) for (t,n),f in zip(lines,fonts)]
+              gap=round(h*.022);total=sum(z[3]-z[1] for z in boxes)+gap*(len(lines)-1);y=cy*h-total/2
+              for (t,n),f,z in zip(lines,fonts,boxes):
+                  x=cx*w-(z[2]+z[0])/2
+                  assert x+z[0]>=w*.035 and x+z[2]<=w*.65 and y>=h*.12 and y+z[3]-z[1]<=h*.88
+                  d.text((x,y-z[1]),t,font=f,fill=(10,65,47));y+=z[3]-z[1]+gap
+              return out
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def http(p):
+              with urlopen(Request(origin+"/"+p+"?title_refresh="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=25) as r:
+                  return r.read(4000001)
+          def blob(b):return hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              old=read(web+"index.html");assert old==index
+              s=old.decode("utf-8")
+              assets={}
+              for oldname,(original,newname,mode,expected) in SPECS.items():
+                  source="assets/"+oldname; dest="assets/"+newname
+                  assert s.count(source)==1, "CARD_ANCHOR "+source
+                  s=s.replace(source,dest,1)
+                  original_path="assets/"+original
+                  raw=read(web+original_path)
+                  assert blob(raw)==expected and http(original_path)==raw,"SOURCE_MISMATCH "+original_path
+                  im=Image.open(io.BytesIO(raw)); im.load()
+                  edited=edit(im,mode)
+                  assert edited.size==im.size
+                  # Preserve exactly the right-hand illustration in pixel space, prior to WebP encoding.
+                  limit=round(im.width*.68)
+                  assert np.array_equal(np.array(edited)[:,limit:],np.array(im.convert('RGB'))[:,limit:]),"ILLUSTRATION_CHANGED "+source
+                  buf=io.BytesIO();edited.save(buf,format="WEBP",quality=92,method=6);d=buf.getvalue()
+                  assert len(d)<220000 and Image.open(io.BytesIO(d)).size==im.size
+                  try: existing=read(web+dest)
+                  except ftplib.error_perm: existing=None
+                  assert existing is None or existing==d,"ASSET_NAME_COLLISION "+dest
+                  assets[dest]=(d,existing)
+                  print("CARD_PREPARED",dest,im.size,len(d),flush=True)
+              restored=s
+              for oldname,(_,newname,*_rest) in SPECS.items():
+                  restored=restored.replace("assets/"+newname,"assets/"+oldname,1)
+              assert restored==old.decode("utf-8"),"UNEXPECTED_INDEX_CHANGE"
+              new=s.encode("utf-8")
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-unified-font-backup-"+stamp;f.mkd(backup);put(backup+"/index.html.bak",old)
+              staged={};added=[];changed=False
+              try:
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          staged[p]=web+p+".stage-"+stamp;put(staged[p],d)
+                  staged["index.html"]=web+"index.html.stage-"+stamp;put(staged["index.html"],new)
+                  assert read(web+"index.html")==old,"CONCURRENT_EDIT"
+                  for p,(d,existing) in assets.items():
+                      if existing is None:
+                          f.rename(staged[p],web+p);added.append(p)
+                      assert read(web+p)==d and http(p)==d,"ASSET_VERIFY "+p
+                      print("PUBLISHED_VERIFIED",p,flush=True)
+                  f.rename(staged["index.html"],web+"index.html");changed=True
+                  assert read(web+"index.html")==new and http("index.html")==new,"INDEX_VERIFY"
+                  print("FOUR_UNIFIED_TITLES_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  if changed:
+                      tmp=web+"index.html.restore-"+stamp;put(tmp,old);f.rename(tmp,web+"index.html");assert read(web+"index.html")==old
+                  for p in added:f.delete(web+p)
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
