@@ -54,8 +54,32 @@ jobs:
                   if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
                   s=old.replace(b"\r\n",b"\n").decode("utf-8")
                   if p=="pro/index.html":
-                      s,n=re.subn(r'src="pro/pro\.js\?v=[A-Za-z0-9._-]+"','src="pro/pro.js?v=life-label-20261215"',s)
-                      assert n==1,"SCRIPT_REFERENCE_NOT_UNIQUE"
+                      from urllib.parse import urljoin,urlsplit,urlunsplit
+                      from html.parser import HTMLParser
+                      class EntryParser(HTMLParser):
+                          def __init__(self):
+                              super().__init__();self.base=None;self.scripts=[]
+                          def handle_starttag(self,tag,attrs):
+                              a=dict(attrs)
+                              if tag=="base" and self.base is None and a.get("href"):self.base=a["href"]
+                              if tag=="script" and a.get("src"):self.scripts.append((a["src"],self.get_starttag_text()))
+                      parser=EntryParser();parser.feed(s)
+                      base=urljoin(origin+"/pro/index.html",parser.base or "")
+                      matches=[(src,tag) for src,tag in parser.scripts if urlsplit(urljoin(base,src)).netloc==domain and urlsplit(urljoin(base,src)).path=="/pro/pro.js"]
+                      assert len(matches)==1,"SCRIPT_REFERENCE_NOT_UNIQUE count="+str(len(matches))
+                      src,tag=matches[0]
+                      parts=urlsplit(src)
+                      q=parts.query.split("&") if parts.query else []
+                      assert sum(x.split("=",1)[0]=="v" for x in q)<=1,"DUPLICATE_SCRIPT_VERSION"
+                      q=[x for x in q if x.split("=",1)[0]!="v"]+["v=life-label-20261215"]
+                      from html import escape as html_escape,unescape as html_unescape
+                      new_src=urlunsplit((parts.scheme,parts.netloc,parts.path,"&".join(q),parts.fragment))
+                      attr=re.compile(r'(\bsrc\s*=\s*)(["\x27])([^"\x27]*)\2',re.I)
+                      attrs=list(attr.finditer(tag))
+                      assert len(attrs)==1 and html_unescape(attrs[0].group(3))==src,"SCRIPT_ATTRIBUTE_MISMATCH"
+                      new_tag=attr.sub(lambda m:m.group(1)+m.group(2)+html_escape(new_src,quote=True)+m.group(2),tag,count=1)
+                      assert s.count(tag)==1,"SCRIPT_TAG_NOT_UNIQUE"
+                      s=s.replace(tag,new_tag,1)
                   else:
                       for a,b in transforms[p]:
                           if s.count(a)==1:s=s.replace(a,b)
