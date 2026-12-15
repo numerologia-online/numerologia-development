@@ -1,0 +1,30 @@
+name: Verify partner clicks and paid attribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/partner-attribution-test.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: partners_test_only
+          MYSQL_DATABASE: numi_partner_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ppartners_test_only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y php-mysql >/dev/null
+      - name: Test clicks, first touch, confirmed payments and refunds
+        env:
+          NP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=numi_partner_test;charset=utf8mb4
+        run: php insights/partners/tests/partners.mysql.php
