@@ -1,0 +1,46 @@
+name: Verify live large reports (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-native-reports-20261215.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify public assets without changing the site
+        run: |
+          python3 -u - <<'PY'
+          from urllib.request import Request,urlopen
+          import os
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          checks={
+              "/": ["account-browser.js?v=native-report-20261215","app.js?v=native-report-20261215"],
+              "/account-browser.js": ["nativeSavedReport","numi-open-saved-report-v1"],
+              "/app.js": ["savedReportUrl","native-report-20261215"],
+              "/year-feature.js": ["readPurchasedReport","parsePurchasedYearMaterial"],
+              "/year-content.js": ["parsePurchasedYearMaterial"],
+              "/store-entry.js": ["readPurchasedReport","onReportPaid"],
+              "/shared-offer.js": ["onReportPaid"],
+              "/compatibility-feature.js": ["onReportPaid"],
+              "/child/child.js": ["savedChildUrl","readPurchasedReport"],
+              "/pro/pro.js": ["openedSaved","onReportPaid"],
+              "/child/": ["native-report-20261215"],
+              "/pro/": ["native-report-20261215"]
+          }
+          all_ok=True
+          for path, markers in checks.items():
+              try:
+                  url=origin+path+"?report_verify="+os.environ["GITHUB_RUN_ID"]
+                  with urlopen(Request(url,headers={"Cache-Control":"no-cache","User-Agent":"Mozilla/5.0"}),timeout=10) as r:
+                      s=r.read(4000000).decode("utf-8",errors="replace")
+                  missing=[m for m in markers if m not in s]
+                  print(path,"NEW" if not missing else "MISSING "+",".join(missing),flush=True)
+                  all_ok=all_ok and not missing
+              except Exception as e:
+                  print(path,"ERROR",type(e).__name__,flush=True)
+                  all_ok=False
+          if not all_ok: raise SystemExit("LIVE_VERSION_NOT_CONFIRMED")
+          PY
