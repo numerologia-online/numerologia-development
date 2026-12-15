@@ -1,0 +1,70 @@
+name: Publish large home button for 300 questions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/moment-home-button-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Patch and verify only home button style
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          from urllib.request import Request,urlopen
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          old_css=".moment-catalog-header .moment-back-button{\n  display:inline-flex;align-items:center;gap:7px;min-height:40px;margin-bottom:8px;\n  font-size:13px;font-weight:650;color:#456552\n}"
+          new_css=".moment-book-page main .moment-catalog-header .moment-back-button{\n  display:flex;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;\n  width:100%;min-height:52px;margin:6px 0 16px;padding:12px 18px;\n  border:1px solid #194b38;border-radius:13px;background:#194b38;color:#fff;\n  font:700 16px/1.35 system-ui,sans-serif;text-decoration:none;touch-action:manipulation;\n}\n.moment-book-page main .moment-catalog-header .moment-back-button:active{background:#123d2e}"
+          def http():
+              with urlopen(Request(origin+"/moment/?home_button="+os.environ["GITHUB_RUN_ID"],headers={"Cache-Control":"no-cache"}),timeout=25) as r:
+                  return r.read(2000000)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=35) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);f.prot_p()
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"READBACK_FAILED"
+              public=http()
+              p=None
+              for root in ("xn--c1adkkdfjbp1a4l.online","нумерология-онлайн.рф".encode("idna").decode()):
+                  candidate=home+"/www/"+root+"/moment/index.html"
+                  try:
+                      if read(candidate)==public:p=candidate;break
+                  except ftplib.error_perm:pass
+              assert p,"WEBROOT_NOT_VERIFIED"
+              old=read(p);s=old.decode("utf-8")
+              crlf="\r\n" in s
+              if crlf:assert s.count("\r\n")==s.count("\n")
+              s=s.replace("\r\n","\n")
+              assert s.count('<a href="../" class="moment-back-button">')==1,"LINK_CHANGED"
+              assert s.count(old_css)==1,"STYLE_CHANGED"
+              new=s.replace(old_css,new_css,1)
+              assert new.replace(new_css,old_css,1)==s,"UNRELATED_CHANGE"
+              new=(new.replace("\n","\r\n") if crlf else new).encode("utf-8")
+              stamp=os.environ["GITHUB_RUN_ID"]
+              backup=home+"/site-safeguard-backups/moment-home-button-"+stamp
+              f.mkd(backup);put(backup+"/index.html",old)
+              assert read(p)==old,"CONCURRENT_EDIT"
+              stage=p+".stage-"+stamp;put(stage,new)
+              promoted=False
+              try:
+                  f.rename(stage,p);promoted=True
+                  assert read(p)==new,"FTP_VERIFY"
+                  assert http()==new,"HTTPS_VERIFY"
+                  print("MOMENT_HOME_BUTTON_LIVE_OK")
+              except BaseException:
+                  if promoted:
+                      put(stage,old);f.rename(stage,p);assert read(p)==old
+                      print("ROLLBACK_VERIFIED")
+                  raise
+          PY
