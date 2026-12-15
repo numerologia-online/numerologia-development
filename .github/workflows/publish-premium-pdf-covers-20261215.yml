@@ -13,6 +13,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Publish reviewed lightweight covers, test dynamic fields, back up and verify REG.RU
         env:
           REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
@@ -22,8 +25,7 @@ jobs:
           import ftplib,ssl,io,os,re,subprocess,time,json,hashlib,tempfile,pathlib
           from urllib.request import Request,urlopen
           from urllib.error import HTTPError
-          source="aa01f19b1431eac753f606c93a04335e7ebee3d3"
-          raw="https://raw.githubusercontent.com/numerologia-online/numerologia-online/"+source+"/"
+          release_dir=pathlib.Path("releases/premium-pdf-20261215")
           origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
           domain=origin.split("//",1)[1]
           def get(url,limit=4000000):
@@ -34,17 +36,17 @@ jobs:
                   return data
           def http(p):
               return get(origin+"/"+p+"?pdf_release_verify="+str(time.time_ns()))
-          m=json.loads(get(raw+"deploy/pdf-cover-release-20261215.json"))
+          m=json.loads((release_dir/"deploy/pdf-cover-release-20261215.json").read_bytes())
           assert m["tag"]=="premium-pdf-20261215"
           new_files={}
           for asset in m["assets"]:
-              p=asset["path"];d=get(raw+p)
+              p=asset["path"];d=(release_dir/p).read_bytes()
               assert len(d)==asset["bytes"] and len(d)<=200000
               assert hashlib.sha256(d).hexdigest()==asset["sha256"]
               assert d[:2]==b"\xff\xd8" and d[-2:]==b"\xff\xd9"
               new_files[p]=d
           for p in m["newFiles"]:
-              new_files[p]=get(raw+p)
+              new_files[p]=(release_dir/p).read_bytes()
           def patch(old,rules,path):
               crlf=b"\r\n" in old
               if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS "+path
