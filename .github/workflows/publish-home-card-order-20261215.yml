@@ -1,0 +1,81 @@
+name: Publish homepage card order
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-home-card-order-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Apply exact public commit to current REG.RU homepage
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,hashlib
+          from urllib.request import Request,urlopen
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          source_url="https://raw.githubusercontent.com/numerologia-online/numerologia-online/54ff0b2b0d24231a9bf42223364fd0328ff25e53/index.html"
+          def http(p):
+              with urlopen(Request(origin+"/"+p+"?card_order="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=25) as r:return r.read(4000001)
+          with urlopen(source_url,timeout=25) as r:public=r.read().decode("utf-8")
+          marker='<script id="numi-home-card-order-20261215">'
+          assert public.count(marker)==1
+          order=public[public.index(marker):public.index("</script>",public.index(marker))+9]
+          question=next(line for line in public.splitlines(keepends=True) if 'id="horary-section"' in line and '<a ' in line)
+          assistant=next(line for line in public.splitlines(keepends=True) if 'id="owner-situation-entry"' in line and '<a ' in line)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              old=read(web+"index.html");assert old==index
+              s=old.decode("utf-8")
+              assert s.count(question)==1 and s.count(assistant)==1,"CARD_ANCHOR"
+              assert s.count(marker)==0,"ORDER_ALREADY_PRESENT"
+              assert s.count("</body>")==1 and s.count("</html>")==1
+              assert 'numi-approved-vision-card-20261215' in s,"VISION_CARD_SCRIPT_MISSING"
+              assert 'owner-situation.php?check=1' in s,"OWNER_CHECK_MISSING"
+              # Move only the questions card after the owner card's inline check.
+              s=s.replace(question,"",1)
+              start=s.index(assistant)
+              end=s.index("</script>",start)+len("</script>")
+              s=s[:end]+s[end:].replace("\n","\n"+question,1)
+              s=s.replace("</body>",order+"\n</body>",1)
+              assert s.count(question)==1 and s.count(order)==1
+              assert s.replace(order+"\n","",1).replace(question,"",1)==old.decode("utf-8").replace(question,"",1),"UNRELATED_CHANGE"
+              new=s.encode("utf-8")
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-card-order-backup-"+stamp;f.mkd(backup);put(backup+"/index.html.bak",old)
+              staged=web+"index.html.stage-"+stamp;changed=False
+              try:
+                  put(staged,new)
+                  assert read(web+"index.html")==old,"CONCURRENT_EDIT"
+                  f.rename(staged,web+"index.html");changed=True
+                  assert read(web+"index.html")==new and http("index.html")==new,"INDEX_VERIFY"
+                  print("HOME_CARD_ORDER_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  if changed:
+                      restore=web+"index.html.restore-"+stamp;put(restore,old);f.rename(restore,web+"index.html")
+                  raise
+              finally:
+                  try:f.delete(staged)
+                  except ftplib.error_perm:pass
+          PY
