@@ -35,8 +35,11 @@ jobs:
           def apply_hunks(source,patch,path):
               if path=="pro/index.html":
                   matches=re.findall(r'<script type="module" src="pro/pro.js\?v=[A-Za-z0-9._-]+"></script>',source)
-                  assert len(matches)==1,"PRO_SCRIPT_CONFLICT"
+                  print("PRO_SCRIPT_MATCHES",len(matches),[x[:140] for x in source.splitlines() if "pro/pro.js" in x],flush=True);assert len(matches)==1,"PRO_SCRIPT_CONFLICT"
                   return source.replace(matches[0],'<script type="module" src="pro/pro.js?v=native-report-20261215"></script>')
+              if path=="child/child.js":
+                  i=source.find("const prepareChildPdf=")
+                  print("CHILD_PDF_CONTEXT",source[i:i+1050].replace("\n"," | "),flush=True)
               lines=source.splitlines(keepends=True)
               hunks=re.split(r"(?m)^@@ [^\n]*@@([^\n]*)\n",patch)
               assert len(hunks)>1,"EMPTY_PATCH "+path
