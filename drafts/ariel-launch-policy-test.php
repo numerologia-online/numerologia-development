@@ -2,17 +2,27 @@
 declare(strict_types=1);
 require __DIR__.'/ariel-launch-policy.php';
 function eq($a,$b): void {if($a!==$b)throw new RuntimeException('ASSERTION_FAILED: '.json_encode([$a,$b]));}
-$before=new DateTimeImmutable('2026-12-31T20:59:59Z');
-$after=new DateTimeImmutable('2026-12-31T21:00:00Z');
-eq(arielLaunchPrice($before),2500);
-eq(arielLaunchPrice($after),4900);
-eq(arielLaunchAccess(false,false,false,false,0,$before)['reason'],'LOGIN_REQUIRED');
-eq(arielLaunchAccess(true,false,false,false,0,$before)['reason'],'FIRST_FREE');
-eq(arielLaunchAccess(true,false,false,true,0,$before)['reason'],'PREMIUM_REQUIRED');
-eq(arielLaunchAccess(true,false,false,true,1,$before)['reason'],'PREMIUM_REQUIRED');
-eq(arielLaunchAccess(true,false,true,false,0,$before)['reason'],'FIRST_FREE');
-eq(arielLaunchAccess(true,false,true,true,0,$before)['kopeks'],2500);
-eq(arielLaunchAccess(true,false,true,true,9,$after)['kopeks'],4900);
-eq(arielLaunchAccess(true,false,true,true,10,$after)['reason'],'CONSULTATION_COMPLETE');
-eq(arielLaunchAccess(true,true,false,true,9,$after)['kopeks'],0);
+function fails(callable $fn,string $message): void {
+    try{$fn();}catch(Throwable $e){eq($e->getMessage(),$message);return;}
+    throw new RuntimeException('EXPECTED_FAILURE: '.$message);
+}
+foreach(['none'=>10000,'day'=>4900,'month'=>4900,'gift'=>4900,'max'=>2900] as $plan=>$price){
+    eq(arielLaunchPrice($plan),$price);
+    eq(arielLaunchAccess(true,false,$plan,true,1)['kopeks'],$price);
+    eq(arielLaunchAccess(true,false,$plan,false,0)['reason'],'FIRST_FREE');
+    eq(arielLaunchAccess(true,false,$plan,true,0)['reason'],'PAID_ANSWER');
+    eq(arielLaunchAccess(true,false,$plan,true,10)['reason'],'CONSULTATION_COMPLETE');
+    eq(arielLaunchAccess(true,false,$plan,true,1)['bonus_allowed'],$plan==='max');
+    eq(arielPaymentSplit($plan,$price,0,200000,$price)['cash_kopeks'],$price);
+    if($plan!=='max')fails(fn()=>arielPaymentSplit($plan,$price,1,200000,$price),'ARIEL_BONUS_PREMIUM_ONLY');
+}
+eq(arielLaunchAccess(false,false,'none',false,0)['reason'],'LOGIN_REQUIRED');
+eq(arielLaunchAccess(true,true,'none',true,9)['kopeks'],0);
+eq(arielPaymentSplit('max',2900,2900,200000,0),['gross_kopeks'=>2900,'cash_kopeks'=>0,'bonus_kopeks'=>2900]);
+eq(arielPaymentSplit('max',2900,1900,1900,1000)['cash_kopeks'],1000);
+fails(fn()=>arielPaymentSplit('max',2500,0,0,2500),'REAL_PRICE_CHANGED');
+fails(fn()=>arielPaymentSplit('month',2900,2900,2900,0),'REAL_PRICE_CHANGED');
+fails(fn()=>arielPaymentSplit('max',2900,2900,2899,0),'REAL_PRICE_CHANGED');
+fails(fn()=>arielPaymentSplit('max',2900,1900,1900,999),'REAL_INSUFFICIENT_BALANCE');
+fails(fn()=>arielLaunchPrice('fake'),'INVALID_ARIEL_PLAN');
 echo "ARIEL_POLICY_OK\n";
