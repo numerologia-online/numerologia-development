@@ -1,0 +1,97 @@
+name: Publish current Club tariff label
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-active-label-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Patch cabinet labels only and verify REG.RU
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,json
+          from urllib.request import Request,urlopen
+          rules=json.loads("{\"account-browser.js\":[[\"  let lastClubExpiry=null;\\n  function paintClubRemaining(){\",\"  let lastClubExpiry=null;\\n  let lastClubTitle=\\\"\\\";\\n  function activeClubTitle(info){\\n    return info?.price_kopeks===99000?\\\"Клуб Премиум активен\\\":info?.price_kopeks===100?\\\"Клуб на сутки активен\\\":\\\"Клуб активен\\\";\\n  }\\n  function paintClubRemaining(){\"],[\"      node.textContent=label;node.hidden=!label;\\n    }\\n  }\\n  dialog.addEventListener(\\\"click\\\",event=>{\",\"      node.textContent=label;node.hidden=!label;\\n      if(node.closest('[data-account-content=\\\"prices\\\"]')){\\n        let title=node.previousElementSibling;\\n        if(!title?.hasAttribute(\\\"data-club-active-label\\\")){\\n          title=document.createElement(\\\"strong\\\");title.setAttribute(\\\"data-club-active-label\\\",\\\"\\\");\\n          title.style.cssText=\\\"display:block;text-align:center;color:#174e3c;font:750 17px/1.35 system-ui;margin:9px 0 0\\\";\\n          node.before(title);\\n        }\\n        title.textContent=lastClubTitle;title.style.display=lastClubTitle?\\\"block\\\":\\\"none\\\";\\n      }\\n    }\\n  }\\n  dialog.addEventListener(\\\"click\\\",event=>{\"],[\"  function renderSubscriptions(response){\\n    lastClubExpiry=\",\"  function renderSubscriptions(response){\\n    const activeClub=response?.subscriptions?.find(s=>s.product_code===\\\"club_month\\\"&&s.active===true);\\n    lastClubTitle=response?.club_active===true?activeClubTitle(activeClub):\\\"\\\";\\n    lastClubExpiry=\"],[\"if(title)title.textContent=response?.club_active===true?\\\"Клуб активен\\\":\",\"if(title)title.textContent=response?.club_active===true?lastClubTitle:\"],[\"if(title)title.textContent=info.active===true?(info.price_kopeks===100?'Клуб на сутки — 1 ₽':info.price_kopeks===99000?'Клуб Премиум — 990 ₽ в месяц':'Клуб — 490 ₽ в месяц'):'Клуб';\",\"if(title)title.textContent=info.active===true?activeClubTitle(info):'Клуб';\"],[\"        ?\\\"Активна\\\"+(until?\\\" до \\\"+until:\\\"\\\")+\",\"        ?(entry.code==='club_month'?\\\"Действует\\\":\\\"Активна\\\")+(until?\\\" до \\\"+until:\\\"\\\")+\"],[\"clubText.textContent=\\\"Клуб активен\\\"+until+\\\" · скидка 50% на разборы\\\";\",\"clubText.textContent=activeClubTitle(clubInfo)+(until?\\\" · \\\"+until.trim():\\\"\\\")+\\\" · скидка 50% на разборы\\\";\"]],\"index.html\":[[\"account-browser.js?v=native-report-20261215\",\"account-browser.js?v=club-active-label-20261215\"]]}")
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def http(p):
+              req=Request(origin+"/"+p+"?club_label_verify="+str(time.time_ns()),headers={"Cache-Control":"no-cache"})
+              with urlopen(req,timeout=25) as r:
+                  return r.read(4000001)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO()
+                  def chunk(d):
+                      if b.tell()+len(d)>4000000:raise RuntimeError("FILE_LIMIT")
+                      b.write(d)
+                  f.retrbinary("RETR "+p,chunk);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              before={};after={}
+              for p,changes in rules.items():
+                  old=read(web+p);before[p]=old
+                  assert old==http(p),"PUBLIC_SOURCE_MISMATCH "+p
+                  crlf=b"\r\n" in old
+                  if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
+                  s=old.replace(b"\r\n",b"\n").decode("utf-8")
+                  for a,b in changes:
+                      if s.count(b)==1:continue
+                      if s.count(a)!=1 and "?v=" in a and "footer:" not in a:
+                          prefix=a.split("?v=",1)[0]
+                          expr=re.escape(prefix)+r"\?v=[A-Za-z0-9._-]+(?=[\"\x27])"
+                          s,n=re.subn(expr,lambda _:b,s)
+                          assert n==1,"CACHE_REFERENCE "+p+" count="+str(n)
+                      else:
+                          assert s.count(a)==1,"EXACT_ANCHOR "+p+" "+a[:80]
+                          s=s.replace(a,b,1)
+                  new=s.encode("utf-8")
+                  if p.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=new,check=True)
+                  after[p]=new.replace(b"\n",b"\r\n") if crlf else new
+                  print("PREFLIGHT_OK",p,flush=True)
+              js=after["account-browser.js"].decode("utf-8").replace("\r\n","\n")
+              a=js.index("  function activeClubTitle(info){")
+              b=js.index("  function paintClubRemaining(){",a)
+              subprocess.run(["node","-e",js[a:b]+"const assert=require('node:assert/strict');assert.equal(activeClubTitle({price_kopeks:99000}),'Клуб Премиум активен');assert.equal(activeClubTitle({price_kopeks:49000}),'Клуб активен');assert.equal(activeClubTitle({price_kopeks:100}),'Клуб на сутки активен');console.log('CLUB_LABEL_TEST_OK');"],check=True)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-club-label-backup-"+stamp;f.mkd(backup)
+              stage={};promoted=[]
+              try:
+                  for p in before:
+                      put(backup+"/"+p.replace("/","__")+".bak",before[p])
+                      if before[p]!=after[p]:
+                          stage[p]=web+p+".stage-"+stamp;put(stage[p],after[p])
+                  for p in before:assert read(web+p)==before[p],"CONCURRENT_EDIT "+p
+                  for p in sorted(stage,key=lambda p:(p.endswith(".html"),)):
+                      f.rename(stage[p],web+p);promoted.append(p);assert read(web+p)==after[p],"READBACK "+p
+                      print("PUBLISHED",p,flush=True)
+                  for p,d in after.items():assert http(p)==d and read(web+p)==d,"FINAL_VERIFY "+p
+                  print("CLUB_ACTIVE_LABEL_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  for p in reversed(promoted):
+                      tmp=web+p+".restore-"+stamp;put(tmp,before[p]);f.rename(tmp,web+p);assert read(web+p)==before[p]
+                      print("ROLLBACK_VERIFIED",p,flush=True)
+                  raise
+              finally:
+                  for tmp in stage.values():
+                      try:f.delete(tmp)
+                      except ftplib.error_perm:pass
+          PY
