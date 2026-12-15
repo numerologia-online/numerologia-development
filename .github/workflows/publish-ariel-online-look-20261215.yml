@@ -1,0 +1,120 @@
+name: Publish Ariel online helper design
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-ariel-online-look-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Patch two presentation files and verify REG.RU
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,time,json,tempfile,pathlib
+          from urllib.error import HTTPError
+          from urllib.request import Request,urlopen
+          rules=json.loads("{\"index.html\":[[\"<a id=\\\"owner-situation-entry\\\" class=\\\"product-card horary\\\" href=\\\"/moment/owner-situation.php\\\" hidden style=\\\"display:none\\\"><span class=\\\"product-title\\\">Разбор конкретной ситуации</span><span class=\\\"product-subtitle\\\">Тестовый раздел владельца</span><span class=\\\"product-arrow\\\" aria-hidden=\\\"true\\\">→</span></a>\",\"<a id=\\\"owner-situation-entry\\\" class=\\\"product-card horary\\\" href=\\\"/moment/owner-situation.php\\\" hidden style=\\\"display:none;background:radial-gradient(ellipse at 85% 0%,#eac6d5 0%,transparent 55%),linear-gradient(135deg,#fff3e8,#efd5e1 60%,#e5c4d6);border:1px solid #cba474;border-radius:20px;box-shadow:0 6px 18px #75465d1f;color:#51273e\\\"><span class=\\\"product-title\\\" style=\\\"color:#51273e\\\"><span aria-hidden=\\\"true\\\" style=\\\"color:#a56f3c;margin-right:6px\\\">✦</span>Ариэль</span><span class=\\\"product-subtitle\\\" style=\\\"color:#70475e\\\">Твоя онлайн-помощница</span><span class=\\\"product-arrow\\\" aria-hidden=\\\"true\\\" style=\\\"color:#87542b\\\">→</span></a>\"]],\"moment/owner-situation.php\":[[\"h1.plain-title span{display:block;color:#a85170;font-style:normal;font-size:1em}\",\"h1.plain-title span{display:block;color:#a85170;font-style:normal;font-size:1em}\\n/* Ariel introduction and start button: presentation only. */\\n.ariel-kicker{display:flex;align-items:center;justify-content:center;gap:7px;margin:6px auto 8px;color:#794159;font:650 13px/1.35 system-ui,sans-serif;letter-spacing:.02em}\\n.ariel-kicker span{color:#a56f3c;font-size:16px}\\n#submit{border-radius:18px;border:1px solid #d9b17c;background:linear-gradient(115deg,#814568,#5b294b 65%,#6e3857);color:#fff8ef;box-shadow:inset 0 1px 0 #ffffff35,0 5px 13px #753e5b35;font:650 17px/1.25 system-ui,sans-serif;min-height:50px;text-shadow:none}\\n#submit:after{display:none}\\n#submit::before{color:#f5d5a7}\\n\"],[\"<header class=\\\"hero\\\"><h1 class=\\\"plain-title\\\">\",\"<header class=\\\"hero\\\"><p class=\\\"ariel-kicker\\\"><span aria-hidden=\\\"true\\\">✦</span> Ариэль · онлайн-помощница</p><h1 class=\\\"plain-title\\\">\"],[\"<p class=\\\"intro\\\">Вместе разберёмся в ситуации и найдём, куда двигаться дальше.</p>\",\"<p class=\\\"intro\\\">Напиши своими словами, что тебя тревожит. Ариэль поможет разобраться в ситуации и найти ответы на твои вопросы.</p>\"],[\"<button id=\\\"submit\\\" type=\\\"submit\\\">Начать разбор</button>\",\"<button id=\\\"submit\\\" type=\\\"submit\\\">Поговорить с Ариэль</button>\"],[\"btn.textContent='Начать разбор'\",\"btn.textContent='Поговорить с Ариэль'\"]]}")
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          domain=origin.split("//",1)[1]
+          def http(p):
+              req=Request(origin+"/"+p+"?ariel_look_verify="+str(time.time_ns()),headers={"Cache-Control":"no-cache"})
+              with urlopen(req,timeout=25) as r:
+                  return r.read(4000001)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              def read(p):
+                  b=io.BytesIO()
+                  def chunk(d):
+                      if b.tell()+len(d)>4000000:raise RuntimeError("FILE_LIMIT")
+                      b.write(d)
+                  f.retrbinary("RETR "+p,chunk);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (domain,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web,"WEBROOT_NOT_VERIFIED"
+              before={};after={}
+              for p,changes in rules.items():
+                  old=read(web+p);before[p]=old
+                  if p.endswith(".html"):assert old==http(p),"PUBLIC_SOURCE_MISMATCH "+p
+                  crlf=b"\r\n" in old
+                  if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
+                  s=old.replace(b"\r\n",b"\n").decode("utf-8")
+                  for a,b in changes:
+                      if s.count(b)==1:continue
+                      if s.count(a)!=1 and "?v=" in a and "footer:" not in a:
+                          prefix=a.split("?v=",1)[0]
+                          expr=re.escape(prefix)+r"\?v=[A-Za-z0-9._-]+(?=[\"\x27])"
+                          s,n=re.subn(expr,lambda _:b,s)
+                          assert n==1,"CACHE_REFERENCE "+p+" count="+str(n)
+                      else:
+                          assert s.count(a)==1,"EXACT_ANCHOR "+p+" "+a[:80]
+                          s=s.replace(a,b,1)
+                  new=s.encode("utf-8")
+                  if p.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=new,check=True)
+                  after[p]=new.replace(b"\n",b"\r\n") if crlf else new
+                  print("PREFLIGHT_OK",p,flush=True)
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  php=after["moment/owner-situation.php"]
+                  fphp=root/"owner-situation.php";fphp.write_bytes(php)
+                  subprocess.run(["php","-l",str(fphp)],check=True)
+                  text=php.decode("utf-8")
+                  scripts=re.findall(r"<script>(.*?)</script>",text,re.S)
+                  assert scripts,"NO_SCRIPT"
+                  for i,script in enumerate(scripts):
+                      fjs=root/("ariel-"+str(i)+".js");fjs.write_text(script,encoding="utf-8")
+                      subprocess.run(["node","--check",str(fjs)],check=True)
+                  home_html=after["index.html"].decode("utf-8")
+                  assert 'Ариэль' in home_html and 'Твоя онлайн-помощница' in home_html
+                  assert 'id="owner-situation-entry"' in home_html and 'hidden style="display:none;' in home_html
+                  assert "Напиши своими словами, что тебя тревожит." in text and "Поговорить с Ариэль" in text
+                  print("ARIEL_UI_TEST_OK",flush=True)
+              def verify_guest():
+                  for suffix,data in [("?check=1",None),("",b"{}")]:
+                      req=Request(origin+"/moment/owner-situation.php"+suffix,data=data,headers={"Cache-Control":"no-cache","Content-Type":"application/json"})
+                      try:r=urlopen(req,timeout=25)
+                      except HTTPError as e:r=e
+                      with r:assert r.status==403 and json.loads(r.read()).get("error")=="OWNER_LOGIN_REQUIRED","GUEST_ACCESS"
+              verify_guest()
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-ariel-look-backup-"+stamp;f.mkd(backup)
+              stage={};promoted=[]
+              try:
+                  for p in before:
+                      put(backup+"/"+p.replace("/","__")+".bak",before[p])
+                      if before[p]!=after[p]:
+                          stage[p]=web+p+".stage-"+stamp;put(stage[p],after[p])
+                  for p in before:assert read(web+p)==before[p],"CONCURRENT_EDIT "+p
+                  for p in sorted(stage,key=lambda p:(p.endswith(".html"),)):
+                      f.rename(stage[p],web+p);promoted.append(p);assert read(web+p)==after[p],"READBACK "+p
+                      print("PUBLISHED",p,flush=True)
+                  for p,d in after.items():
+                      assert read(web+p)==d,"FINAL_VERIFY "+p
+                      if p.endswith(".html"):assert http(p)==d,"HTTPS_VERIFY "+p
+                  verify_guest()
+                  print("ARIEL_LOOK_REG_RU_VERIFIED",flush=True)
+              except BaseException:
+                  for p in reversed(promoted):
+                      tmp=web+p+".restore-"+stamp;put(tmp,before[p]);f.rename(tmp,web+p);assert read(web+p)==before[p]
+                      print("ROLLBACK_VERIFIED",p,flush=True)
+                  raise
+              finally:
+                  for tmp in stage.values():
+                      try:f.delete(tmp)
+                      except ftplib.error_perm:pass
+          PY
