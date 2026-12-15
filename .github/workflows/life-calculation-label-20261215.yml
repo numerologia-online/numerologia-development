@@ -46,44 +46,16 @@ jobs:
                   except ftplib.error_perm:pass
               assert web,"WEBROOT_NOT_VERIFIED"
               before={};after={}
-              paths=["pro/pro.js","pro/index.html"]
+              paths=["pro/pro.js"]
               for p in paths:
                   old=read(web+p);before[p]=old
                   assert old==http(p),"PUBLIC_SOURCE_MISMATCH "+p
                   crlf=b"\r\n" in old
                   if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
                   s=old.replace(b"\r\n",b"\n").decode("utf-8")
-                  if p=="pro/index.html":
-                      from urllib.parse import urljoin,urlsplit,urlunsplit
-                      from html.parser import HTMLParser
-                      class EntryParser(HTMLParser):
-                          def __init__(self):
-                              super().__init__();self.base=None;self.scripts=[]
-                          def handle_starttag(self,tag,attrs):
-                              a=dict(attrs)
-                              if tag=="base" and self.base is None and a.get("href"):self.base=a["href"]
-                              if tag=="script" and a.get("src"):self.scripts.append((a["src"],self.get_starttag_text()))
-                      parser=EntryParser();parser.feed(s)
-                      base=urljoin(origin+"/pro/index.html",parser.base or "")
-                      matches=[(src,tag) for src,tag in parser.scripts if urlsplit(urljoin(base,src)).netloc==domain and urlsplit(urljoin(base,src)).path=="/pro/pro.js"]
-                      assert len(matches)==1,"SCRIPT_REFERENCE_NOT_UNIQUE count="+str(len(matches))
-                      src,tag=matches[0]
-                      parts=urlsplit(src)
-                      q=parts.query.split("&") if parts.query else []
-                      assert sum(x.split("=",1)[0]=="v" for x in q)<=1,"DUPLICATE_SCRIPT_VERSION"
-                      q=[x for x in q if x.split("=",1)[0]!="v"]+["v=life-label-20261215"]
-                      from html import escape as html_escape,unescape as html_unescape
-                      new_src=urlunsplit((parts.scheme,parts.netloc,parts.path,"&".join(q),parts.fragment))
-                      attr=re.compile(r'(\bsrc\s*=\s*)(["\x27])([^"\x27]*)\2',re.I)
-                      attrs=list(attr.finditer(tag))
-                      assert len(attrs)==1 and html_unescape(attrs[0].group(3))==src,"SCRIPT_ATTRIBUTE_MISMATCH"
-                      new_tag=attr.sub(lambda m:m.group(1)+m.group(2)+html_escape(new_src,quote=True)+m.group(2),tag,count=1)
-                      assert s.count(tag)==1,"SCRIPT_TAG_NOT_UNIQUE"
-                      s=s.replace(tag,new_tag,1)
-                  else:
-                      for a,b in transforms[p]:
-                          if s.count(a)==1:s=s.replace(a,b)
-                          else:assert s.count(a)==0 and s.count(b)==1,"LABEL_ANCHOR_MISMATCH"
+                  for a,b in transforms[p]:
+                      if s.count(a)==1:s=s.replace(a,b)
+                      else:assert s.count(a)==0 and s.count(b)==1,"LABEL_ANCHOR_MISMATCH"
                   new=s.encode("utf-8")
                   if p.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=new,check=True)
                   after[p]=new.replace(b"\n",b"\r\n") if crlf else new
@@ -100,6 +72,24 @@ jobs:
                       print("PUBLISHED",p,flush=True)
                   for p in paths:assert http(p)==after[p],"HTTPS_MISMATCH "+p
                   print("LIFE_LABEL_REG_RU_VERIFIED",flush=True)
+                  try:
+                      from html.parser import HTMLParser
+                      class EntryInfo(HTMLParser):
+                          def handle_starttag(self,tag,attrs):
+                              a=dict(attrs)
+                              if tag=="base" and a.get("href"):print("PUBLIC_BASE",a["href"][:200],flush=True)
+                              if tag=="script" and a.get("src"):print("PUBLIC_SCRIPT",a["src"].split("?")[0][:200],flush=True)
+                      page=http("pro/")
+                      EntryInfo().feed(page.decode("utf-8"))
+                      for line in page.decode("utf-8").splitlines():
+                          if "pro.js" in line:print("PUBLIC_PRO_REFERENCE",line.strip()[:250],flush=True)
+                      req=Request(origin+"/pro/pro.js",headers={"Cache-Control":"no-cache"})
+                      with urlopen(req,timeout=25) as resp:
+                          print("PUBLIC_JS_CACHE_CONTROL",resp.headers.get("Cache-Control"),flush=True)
+                          print("PUBLIC_JS_LABEL", "Делаю расчёт…".encode() in resp.read(4000001),flush=True)
+                  except Exception as e:
+                      print("PUBLIC_ENTRY_CHECK_UNAVAILABLE",type(e).__name__,flush=True)
+
               except BaseException:
                   for p in reversed(promoted):
                       tmp=web+p+".restore-"+stamp;put(tmp,before[p]);f.rename(tmp,web+p);assert read(web+p)==before[p]
