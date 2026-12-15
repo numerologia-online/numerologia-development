@@ -53,34 +53,17 @@ jobs:
               s=old.decode("utf-8")
               assert s.count(patch["dayOld"])==1,"DAY_CARD_ANCHOR"
               s=s.replace(patch["dayOld"],patch["dayNew"],1)
-              # Locate the existing owner-preview card by its visible title and destination.
-              # Preserve the tag, id, href, access attributes and all existing scripts.
-              matches=[]
-              for m in re.finditer(r'<a\b[^>]*>[\s\S]*?</a\s*>',s,re.I):
-                  tag=m.group()
-                  opening=tag[:tag.index(">")+1]
-                  if "Карта желаний" in tag and re.search(r'\bhref\s*=\s*["\'][^"\']*vision-board[^"\']*["\']',opening,re.I):
-                      matches.append(m)
-              assert len(matches)==1,"VISION_CARD_ANCHOR "+str(len(matches))
-              m=matches[0];tag=m.group();opening=tag[:tag.index(">")+1]
-              opening=re.sub(r'\sdata-artwork\s*=\s*(["\']).*?\1','',opening,flags=re.I)
-              extra=";padding:0!important;min-height:0!important;height:auto!important;aspect-ratio:auto!important;background:transparent!important;border:0!important;box-shadow:none!important;overflow:visible!important;text-decoration:none!important;display:"
-              # Never override display or hidden: the existing owner gate controls visibility.
-              extra=extra.rsplit(";display:",1)[0]+";"
-              sty=re.search(r'\bstyle\s*=\s*(["\'])(.*?)\1',opening,re.I|re.S)
-              if sty:
-                  opening=opening[:sty.end(2)]+extra+opening[sty.end(2):]
-              else:
-                  opening=opening[:-1]+' style="'+extra+'"'+opening[-1:]
-              if not re.search(r'\baria-label\s*=',opening,re.I):
-                  opening=opening[:-1]+' aria-label="Карта желаний 2027">'+opening[-1:][1:]
-              art='<img src="assets/vision-card-20261215.webp" width="1440" height="366" alt="Карта желаний" decoding="async" style="display:block;width:100%;height:auto;max-width:100%;pointer-events:none;position:relative;z-index:1">'
-              newtag=opening+art+"</a>"
-              s=s[:m.start()]+newtag+s[m.end():]
+              # Preserve the owner-preview's existing runtime access gate and click handler.
+              enhancement="<script id=\"numi-approved-vision-card-20261215\">\n(()=>{const host=document.querySelector('.products[aria-label=\"Направления расчётов\"]');if(!host)return;let loading=false;const apply=()=>{if(loading)return;const card=[...host.querySelectorAll('a,button')].find(el=>!el.hidden&&getComputedStyle(el).display!=='none'&&/^Карта желаний(?:\\s|$)/u.test((el.querySelector('.product-title')?.textContent||el.textContent||'').trim()));if(!card||card.dataset.approvedVisionArt==='1')return;loading=true;const img=new Image();img.width=1440;img.height=366;img.alt='Карта желаний';img.decoding='async';img.style.cssText='display:block;width:100%;height:auto;max-width:100%;pointer-events:none;position:relative;z-index:1';img.onload=()=>{loading=false;if(!card.isConnected)return;if(!card.hasAttribute('aria-label'))card.setAttribute('aria-label','Карта желаний 2027');for(const child of card.children)child.style.setProperty('display','none','important');card.removeAttribute('data-artwork');for(const [k,v] of Object.entries({padding:'0','min-height':'0',height:'auto','aspect-ratio':'auto',background:'transparent',border:'0','box-shadow':'none',overflow:'visible','text-decoration':'none'}))card.style.setProperty(k,v,'important');card.dataset.approvedVisionArt='1';card.append(img);observer.disconnect();};img.onerror=()=>{loading=false;};img.src='assets/vision-card-20261215.webp';};const observer=new MutationObserver(apply);observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','style','class']});window.addEventListener('numi:account-session-changed',apply);window.addEventListener('pageshow',apply);apply();})();\n</script>"
+              assert s.count('<section class="products" aria-label="Направления расчётов">')==1,"PRODUCTS_ANCHOR"
+              assert s.count('</body>')==1,"BODY_ANCHOR"
+              assert 'id="numi-approved-vision-card-20261215"' not in s
+              s=s.replace('</body>',enhancement+'\n</body>',1)
+              subprocess.run(["node","--check"],input=enhancement.split(">",1)[1].split("</script>",1)[0].encode(),check=True)
               assert s.count('src="assets/day-card-20261215.webp"')==1
-              assert s.count('src="assets/vision-card-20261215.webp"')==1
+              assert s.count("assets/vision-card-20261215.webp")==1
               assert s.count('data-open-personal-day')==old.decode("utf-8").count('data-open-personal-day')
-              assert re.findall(r'<script\b[^>]*>[\s\S]*?</script\s*>',s,re.I)==re.findall(r'<script\b[^>]*>[\s\S]*?</script\s*>',old.decode("utf-8"),re.I),"SCRIPT_CHANGED"
+              assert re.findall(r'<script\b[^>]*>[\s\S]*?</script\s*>',s.replace(enhancement,''),re.I)==re.findall(r'<script\b[^>]*>[\s\S]*?</script\s*>',old.decode("utf-8"),re.I),"SCRIPT_CHANGED"
               new=s.encode("utf-8")
               print("BOTH_CARD_ANCHORS_AND_UNCHANGED_SCRIPTS_OK",flush=True)
               assets={}
