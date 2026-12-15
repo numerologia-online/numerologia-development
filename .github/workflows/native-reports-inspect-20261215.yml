@@ -1,4 +1,4 @@
-name: Inspect report release conflicts (read only)
+name: Inspect report merge preflight (read only)
 on:
   push:
     branches: [main]
