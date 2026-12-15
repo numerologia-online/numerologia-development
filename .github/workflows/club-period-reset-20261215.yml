@@ -100,6 +100,22 @@ jobs:
                   for name in ("core.php","wallet.php","store.php","referral-redemptions.php","referrals.php","fulfillment.php"):
                       f=pdir/name
                       if not f.exists():f.write_bytes(read(priv+name))
+                  # Include literal top-level PHP dependencies of the live modules, not configs or account data.
+                  scanned=set()
+                  pending=list(pdir.glob("*.php"))
+                  while pending:
+                      dep=pending.pop()
+                      if dep.name in scanned:continue
+                      scanned.add(dep.name)
+                      source=dep.read_text(encoding="utf-8")
+                      for name in re.findall(r"^require(?:_once)?\s+__DIR__\s*\.\s*['\"]/([a-zA-Z0-9_-]+\.php)['\"]\s*;",source,re.M):
+                          target=pdir/name
+                          if target.is_file():continue
+                          assert not any(word in name.lower() for word in ("config","secret","credential","password","local","db.php")),"REFUSED_CONFIG_DEPENDENCY"
+                          target.write_bytes(read(priv+name))
+                          subprocess.run(["php","-l",str(target)],check=True)
+                          print("LIVE_TEST_DEPENDENCY",name,flush=True)
+                          pending.append(target)
                   # No production database, configuration, tokens or provider credentials in this fixture.
                   env={k:v for k,v in os.environ.items() if not k.startswith("REG_FTP_")}
                   env["NUMI_TEST_MYSQL_DSN"]="mysql:host=127.0.0.1;port=3306;dbname=numi_club_test;charset=utf8mb4"
