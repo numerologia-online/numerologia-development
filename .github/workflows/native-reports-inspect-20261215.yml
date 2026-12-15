@@ -39,7 +39,7 @@ jobs:
                   return source.replace(old[0],'"pro/pro.js?v=native-report-20261215"')
               if path=="child/child.js":
                   i=source.find("const prepareChildPdf=")
-                  print("CHILD_PDF_CONTEXT",source[i:i+1050].replace("\n"," | "),flush=True)
+                  print("CHILD_OFFER_CONTEXT",source[source.find("const showChildPdfOffer"):source.find("const showChildPdfOffer")+1200].replace("\n"," | "),flush=True)
               lines=source.splitlines(keepends=True)
               hunks=re.split(r"(?m)^@@ [^\n]*@@([^\n]*)\n",patch)
               assert len(hunks)>1,"EMPTY_PATCH "+path
@@ -95,6 +95,7 @@ jobs:
                                   continue
                       if path=="child/child.js" and len(remove)==4 and remove[0].strip().startswith("if(hasChildPaidAccess()&&purchasedChild"):
                           matches=[i for i in range(len(current)-3) if current[i:i+3]==remove]
+                          print("CHILD_OFFER_MATCHES",len(matches),flush=True)
                           assert len(matches)==1,"CHILD_OFFER_CONFLICT"
                           lines[matches[0]:matches[0]+3]=[x+"\n" for x in add]
                           print("SCOPED_CHILD_OFFER_MERGE",flush=True)
