@@ -33,6 +33,11 @@ jobs:
                   j=json.loads(r.read(16000))
                   assert r.status==200 and j.get("database") is True,"API_HEALTH_FAILED"
           def apply_hunks(source,patch,path):
+              if path=="child/child.js" and "const savedChildUrl=" in patch:
+                  if "const savedChildUrl=" in source:return source
+                  added=[x[1:] for x in patch.splitlines() if x.startswith("+") and not x.startswith("+++")]
+                  assert source.rstrip().endswith("});"),"CHILD_SAVED_TAIL"
+                  return source.rstrip()+"\n\n"+"\n".join(added)+"\n"
               if path=="pro/index.html":
                   old=re.findall(r'(?<=:)"pro/pro.js\?v=[A-Za-z0-9._-]+"',source)
                   assert len(old)==1,"PRO_SCRIPT_CONFLICT"
