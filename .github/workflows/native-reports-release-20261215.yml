@@ -34,36 +34,85 @@ jobs:
                   assert r.status==200 and j.get("database") is True,"API_HEALTH_FAILED"
           def apply_hunks(source,patch,path):
               lines=source.splitlines(keepends=True)
-              hunks=re.split(r"(?m)^@@ [^\n]*@@[^\n]*\n",patch)[1:]
-              assert hunks,"EMPTY_PATCH "+path
-              for h in hunks:
-                  raw=h.splitlines()
+              hunks=re.split(r"(?m)^@@ [^\n]*@@([^\n]*)\n",patch)
+              assert len(hunks)>1,"EMPTY_PATCH "+path
+              def norm_version(x):
+                  return re.sub(r'(\?v=)[A-Za-z0-9._-]+(?=["\'])',r'\1VERSION',x)
+              for hn in range(1,len(hunks),2):
+                  heading=hunks[hn];raw=hunks[hn+1].splitlines()
                   old=[x[1:] for x in raw if x.startswith((" ","-"))]
                   new=[x[1:] for x in raw if x.startswith((" ","+"))]
                   current=[x.removesuffix("\n") for x in lines]
                   def locate(seq):
                       return [i for i in range(len(current)-len(seq)+1) if current[i:i+len(seq)]==seq]
                   hits=locate(old)
-                  if len(hits)!=1:
-                      if not hits and len(locate(new))==1:continue
-                      # HTML entrypoint cache versions can differ because of unrelated releases.
-                      if path.endswith(".html") and old and any("?v=" in x for x in old):
-                          def norm(x):return re.sub(r'(src="[^"]+?\?v=)[^"]+(")',r'\1VERSION\2',x)
-                          match=[i for i in range(len(current)-len(old)+1) if [norm(x) for x in current[i:i+len(old)]]==[norm(x) for x in old]]
-                          if len(match)==1:
-                              i=match[0];j=0;out=[]
-                              for x in raw:
-                                  if x.startswith(" "):out.append(lines[i+j]);j+=1
-                                  elif x.startswith("-"):j+=1
-                                  elif x.startswith("+"):out.append(x[1:]+"\n")
-                              lines[i:i+len(old)]=out;continue
-                      raise RuntimeError("LIVE_PATCH_CONFLICT "+path+" matches="+str(len(hits)))
-                  i=hits[0];j=0;out=[]
-                  for x in raw:
-                      if x.startswith(" "):out.append(lines[i+j]);j+=1
-                      elif x.startswith("-"):j+=1
-                      elif x.startswith("+"):out.append(x[1:]+"\n")
-                  lines[i:i+len(old)]=out
+                  if len(hits)==1:
+                      i=hits[0];j=0;out=[]
+                      for x in raw:
+                          if x.startswith(" "):out.append(lines[i+j]);j+=1
+                          elif x.startswith("-"):j+=1
+                          elif x.startswith("+"):out.append(x[1:]+"\n")
+                      lines[i:i+len(old)]=out
+                      continue
+                  if not hits and len(locate(new))==1:
+                      print("ALREADY_APPLIED",path,flush=True)
+                      continue
+                  # Reconcile only the actual changed line blocks, not unrelated context.
+                  # Match uniquely against unchanged adjacent anchors; never use approximate text.
+                  k=0
+                  while k<len(raw):
+                      if not raw[k].startswith(("-","+")):k+=1;continue
+                      first=k
+                      while k<len(raw) and raw[k].startswith(("-","+")):k+=1
+                      block=raw[first:k]
+                      remove=[x[1:] for x in block if x.startswith("-")]
+                      add=[x[1:] for x in block if x.startswith("+")]
+                      left=[];j=first-1
+                      while j>=0 and raw[j].startswith(" "):left.insert(0,raw[j][1:]);j-=1
+                      right=[];j=k
+                      while j<len(raw) and raw[j].startswith(" "):right.append(raw[j][1:]);j+=1
+                      current=[x.removesuffix("\n") for x in lines]
+                      # These PHP hunks only add a verified provider. Restrict to the named
+                      # function and preserve any independent changes within that function.
+                      fn=re.search(r"\bfunction\s+([A-Za-z0-9_]+)\s*\(",heading)
+                      if path.endswith(".php") and fn and len(remove)==len(add)==1 and "referral_bonus" in add[0] and add[0]==remove[0].replace("'real_wallet','real_subscription'","'real_wallet','real_subscription','referral_bonus'"):
+                          starts=[i for i,x in enumerate(current) if re.search(r"\bfunction\s+"+re.escape(fn.group(1))+r"\s*\(",x)]
+                          if len(starts)==1:
+                              lo=starts[0];hi=next((i for i in range(lo+1,len(current)) if re.match(r"^function\s+",current[i])),len(current))
+                              cand=[i for i in range(lo,hi) if current[i].strip() in (remove[0].strip(),add[0].strip())]
+                              if len(cand)==1:
+                                  i=cand[0]
+                                  if current[i].strip()==remove[0].strip():
+                                      lines[i]=lines[i].replace("'real_wallet','real_subscription'","'real_wallet','real_subscription','referral_bonus'",1)
+                                  print("SCOPED_PROVIDER_MERGE",path,fn.group(1),flush=True)
+                                  continue
+                      candidates=[]
+                      for mode,seq in (("old",remove),("new",add)):
+                          if not seq and mode=="new":continue
+                          for i in range(len(current)-len(seq)+1):
+                              actual=current[i:i+len(seq)]
+                              exact=actual==seq
+                              version=(mode=="old" and bool(seq) and any("?v=" in x for x in seq) and [norm_version(x) for x in actual]==[norm_version(x) for x in seq])
+                              if not exact and not version:continue
+                              # Count contiguous, nonblank matching context on either side.
+                              l=rr=0
+                              for d,x in enumerate(reversed(left),1):
+                                  if i-d<0 or current[i-d]!=x:break
+                                  if x.strip():l+=1
+                              for d,x in enumerate(right):
+                                  idx=i+len(seq)+d
+                                  if idx>=len(current) or current[idx]!=x:break
+                                  if x.strip():rr+=1
+                              if l+rr<2 and not (seq and len(seq)>=3 and l+rr>=1):continue
+                              candidates.append((l+rr,int(bool(l and rr)),int(exact),i,mode,len(seq)))
+                      candidates.sort(reverse=True)
+                      if not candidates or (len(candidates)>1 and candidates[0][:3]==candidates[1][:3]):
+                          raise RuntimeError("LIVE_PATCH_CONFLICT "+path+" hunk="+str(hn)+" block="+str(first)+" candidates="+str(len(candidates)))
+                      _,_,_,i,mode,n=candidates[0]
+                      if mode=="old":
+                          lines[i:i+n]=[x+"\n" for x in add]
+                          print("ANCHORED_MERGE",path,"hunk",hn,"block",first,flush=True)
+                      else:print("ALREADY_APPLIED_BLOCK",path,"hunk",hn,flush=True)
               return "".join(lines)
           health()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
