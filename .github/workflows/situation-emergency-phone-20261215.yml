@@ -1,0 +1,102 @@
+name: Publish emergency phone link compatibility fix
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/situation-emergency-phone-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate, back up and publish owner-only consultation
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import datetime,ftplib,ssl,io,os,pathlib,subprocess,json,hashlib,tempfile
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          patch="--- owner-situation.php\n+++ owner-situation.php\n@@ -545,7 +545,7 @@ function nsFollowValidate(string $text,string $finish): string {\n <section id=\"dialog-step\" hidden><p id=\"question\" hidden></p><div id=\"clarification-wrap\" hidden><label for=\"clarification\">Твой ответ</label><textarea id=\"clarification\" maxlength=\"1000\" style=\"min-height:75px\"></textarea></div><button type=\"button\" class=\"secondary\" id=\"skip\">Не знаю / продолжить без уточнения</button></section>\n <button id=\"submit\" type=\"submit\">Начать разбор</button><p id=\"status\" role=\"status\" aria-live=\"polite\"></p></form>\n </div>\n-<section id=\"safety-panel\" class=\"card\" hidden><h2 id=\"safety-title\">Давай уточним</h2><div id=\"safety-copy\"></div><div id=\"safety-choices\"><button type=\"button\" data-choice=\"figurative\" class=\"secondary\">Это выражение, я в безопасности</button><button type=\"button\" data-choice=\"thoughts\" class=\"secondary\">Есть такие мысли, но сейчас я в безопасности</button><button type=\"button\" data-choice=\"urgent\">Есть риск навредить себе сейчас</button></div><div id=\"safety-contacts\"><a class=\"help-link\" href=\"tel:112\">112 · Экстренная помощь в России</a><a class=\"help-link\" href=\"tel:103\">103 · Скорая помощь в России</a><small>В другой стране используй местный экстренный номер. Сайт не является экстренной службой.</small></div><p id=\"safety-status\" role=\"status\"></p><button type=\"button\" class=\"secondary\" id=\"safety-home\" hidden>Вернуться на главную</button></section>\n+<section id=\"safety-panel\" class=\"card\" hidden><h2 id=\"safety-title\">Давай уточним</h2><div id=\"safety-copy\"></div><div id=\"safety-choices\"><button type=\"button\" data-choice=\"figurative\" class=\"secondary\">Это выражение, я в безопасности</button><button type=\"button\" data-choice=\"thoughts\" class=\"secondary\">Есть такие мысли, но сейчас я в безопасности</button><button type=\"button\" data-choice=\"urgent\">Есть риск навредить себе сейчас</button></div><div id=\"safety-contacts\"><a class=\"help-link\" href=\"tel:112\" target=\"_blank\" rel=\"noopener\">112 · Экстренная помощь в России</a><a class=\"help-link\" href=\"tel:103\" target=\"_blank\" rel=\"noopener\">103 · Скорая помощь в России</a><small style=\"display:block;margin-top:12px\">Если кнопка не открывает звонок, открой приложение «Телефон» и набери 112 или 103 вручную. В другой стране используй местный экстренный номер. Сайт не является экстренной службой.</small></div><p id=\"safety-status\" role=\"status\"></p><button type=\"button\" class=\"secondary\" id=\"safety-home\" hidden>Вернуться на главную</button></section>\n <div class=\"signature footer-signature\" aria-hidden=\"true\">9 9 6 6</div></main><script>\n 'use strict';\n const get=id=>document.getElementById(id);\n"
+          old_sha='6e74670118c04f374c7353b698a94cfeebaba58c'
+          new_sha='789e5e4ec6ee1a0a74cbb944cb5a007ee72c27db'
+          def blob(data):return hashlib.sha1(("blob "+str(len(data))+"\0").encode()+data).hexdigest()
+          def verify_guest():
+              origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+              for suffix,data in [('?check=1',None),('',b'{}')]:
+                  req=Request(origin+'/moment/owner-situation.php'+suffix,data=data,headers={'Cache-Control':'no-cache','Content-Type':'application/json'})
+                  try:r=urlopen(req,timeout=25)
+                  except HTTPError as e:r=e
+                  with r:assert r.status==403 and json.loads(r.read()).get('error')=='OWNER_LOGIN_REQUIRED','GUEST_ACCESS'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              p=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              old=read(p)
+              if blob(old)==new_sha:
+                  verify_guest();print('SITUATION_REVIEW_ALREADY_LIVE; GUEST_DENIED');raise SystemExit(0)
+              assert blob(old)==old_sha,'LIVE_FILE_CHANGED: '+blob(old)
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  target=root/'owner-situation.php';target.write_bytes(old)
+                  subprocess.run(['patch','--batch','--forward','--fuzz=0','-p0'],input=patch.encode(),cwd=td,check=True)
+                  new=target.read_bytes()
+                  assert blob(new)==new_sha,'PATCH_MISMATCH: '+blob(new)
+                  assert old.split(b'<!doctype html>',1)[0]==new.split(b'<!doctype html>',1)[0] and old.split(b'<script>',1)[1]==new.split(b'<script>',1)[1],'UNEXPECTED_LOGIC_CHANGE'
+                  assert new.count(b'href="tel:112" target="_blank" rel="noopener"')==1 and new.count(b'href="tel:103" target="_blank" rel="noopener"')==1,'PHONE_LINKS'
+                  subprocess.run(['php','-l',str(target)],check=True)
+                  s=new.decode()
+                  assert 'naTestOwner($account)' in s and "$state['step']>=10" in s and '$review=$audit($answer);' not in s and s.count('niCloudCall(')==2
+                  assert [i for i,(a,b) in enumerate(zip(old.decode().splitlines(),new.decode().splitlines()),1) if a!=b]==[548] and len(old.decode().splitlines())==len(new.decode().splitlines())
+                  assert s.count('if($nextStep===9)$answer=')==1 and 'На шагах с первого по восьмой' in s and 'Какой последний вопрос ты хотела бы мне задать сейчас?' in s
+                  (root/'situation.js').write_text(s.split('<script>',1)[1].split('</script>',1)[0])
+                  subprocess.run(['node','--check',str(root/'situation.js')],check=True)
+                  # Test helper functions without a model call, credentials, or account data.
+                  fixture=s.split('\ntry {',1)[0]
+                  fixture+="""
+          function momLovePeriod($birth,$date){return ['birth'=>$birth,'date'=>$date];}
+          function niProviderNotice($text){return null;}
+          function check($ok){if(!$ok)throw new RuntimeException('EVENT_OR_AUDIT_TEST');}
+          $r=nsEventPeriods(['Разошлись в августе 2024, встретились 15.03.2020.','31.02.2024, 01.01.2028.'],'1986-09-09','1985-01-01','2026-12-14');
+          check(count($r)===2);
+          $month=array_values(array_filter($r,fn($i)=>$i['начало']==='2024-08-01'))[0];
+          check($month['конец']==='2024-08-31'&&$month['клиент']['на_начало']['date']==='2024-08-01'&&$month['другой_человек']['на_конец']['date']==='2024-08-31');
+          check(str_contains(nsSmallTalk('Привет, как тебя зовут?'),'Я Ариэль'));
+          check(str_contains(nsSmallTalk('Ты искусственный интеллект?'),'ИИ помогает'));
+          check(nsSmallTalk('Привет, когда я выйду замуж?')===null);
+          check(nsSmallTalk('Когда я встречу любовь?')===null);
+          check(nsWantsFuture('Когда я выйду замуж?'));
+          $w=nsFutureWindows('1986-09-09','1985-01-01','2026-12-14');
+          check(count($w['клиент']['ближайшие_18_месяцев'])===18);
+          check($w['клиент']['ближайшие_18_месяцев'][0]['начало']==='2026-12-14');
+          check($w['клиент']['ближайшие_18_месяцев'][9]['с_дня_рождения']['дата']==='2027-09-09');
+          check(count($w['клиент']['четыре_календарных_года'])===4);
+          check($w['другой_человек']['четыре_календарных_года'][3]['год']===2029);
+          echo "ANSWER_FIRST_HELPERS_OK".PHP_EOL;
+          """
+                  (root/'test.php').write_text(fixture)
+                  subprocess.run(['php',str(root/'test.php')],check=True)
+              backup=home+'/site-safeguard-backups/situation-emergency-phone-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+              f.mkd(backup);put(backup+'/old.php',old);put(backup+'/new.php',new)
+              assert read(p)==old,'CONCURRENT_FILE_CHANGE'
+              promoted=False
+              try:
+                  f.rename(backup+'/new.php',p);promoted=True
+                  assert read(p)==new,'LIVE_READBACK'
+                  verify_guest()
+                  print('EMERGENCY_PHONE_LIVE_OK; PHP_VALID; JS_VALID; HELPERS_OK; GUEST_DENIED; NO_MODEL_CALL')
+              except Exception:
+                  if promoted:
+                      put(backup+'/restore.php',old);f.rename(backup+'/restore.php',p)
+                  raise
+          PY
