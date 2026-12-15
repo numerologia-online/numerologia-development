@@ -1,0 +1,163 @@
+name: Publish Club 31-day term safeguard
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/club-31-day-cap-20261215.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: numi_club_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Validate isolated payment scenarios and publish reviewed files
+        env:
+          REG_FTP_USER: ${{ secrets.REG_FTP_USER }}
+          REG_FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import json
+          patches=json.loads("{\"account-service/private/club-plans.php\":{\"anchor\":\"        if($remaining<=0\\n          ||$latest['expires_at']!==naClubPlanExpiry($price,$old)){$db->commit();return false;}\",\"repl\":\"        // A verified monthly purchase cannot have more than 31 days left.\\n        // Historical imports can differ from the precise former stacking formula.\\n        // Require two confirmed overlapping purchases, and retain the other\\n        // repair safeguards (no pending order, current source, unexpired term).\\n        $maxRemaining=(new DateTimeImmutable('now',$tz))->add(new DateInterval('P31D'))->format('Y-m-d H:i:s');\\n        $overlong=$latest['expires_at']>$maxRemaining;\\n        if($remaining<=0\\n          ||(!$overlong&&$latest['expires_at']!==naClubPlanExpiry($price,$old))){$db->commit();return false;}\"}}")
+          fixture="<?php\ndeclare(strict_types=1);\n/** Isolated database and simulated YooKassa only; never use production DSN. */\nrequire_once __DIR__.'/../private/core.php';\nrequire_once __DIR__.'/../private/wallet-real-payment.php';\n$dsn=getenv('NUMI_TEST_MYSQL_DSN');\nif(!is_string($dsn)||!preg_match('/^mysql:host=127\\.0\\.0\\.1;port=3306;dbname=numi_(?:club_test|club_merge_test);charset=utf8mb4$/D',$dsn))throw new RuntimeException('TEST_DATABASE_REQUIRED');\n$db=new PDO($dsn,'root','test',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);\n$db->exec(\"SET time_zone='+00:00'\");\n$db->exec(\"CREATE TABLE numi_accounts(id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,email VARCHAR(191),email_verified_at DATETIME) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_orders(id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,\n account_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,product_code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n resource_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,amount_kopeks INT UNSIGNED NOT NULL,currency CHAR(3) DEFAULT 'RUB',\n provider VARCHAR(50),provider_payment_id VARCHAR(191),status ENUM('pending','paid','refunded','cancelled') DEFAULT 'pending',\n verified_at DATETIME,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_entitlements(id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,\n account_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,\n product_code VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,resource_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n status ENUM('active','revoked') DEFAULT 'active',expires_at DATETIME,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_referral_pilot_grants(grant_key VARCHAR(191) PRIMARY KEY,account_id CHAR(36),bonus_kopeks BIGINT,created_at DATETIME) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_referral_rewards(order_id CHAR(36),invitee_id CHAR(36),amount_kopeks INT,reward_kopeks INT,release_at DATETIME) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_referral_bindings(invitee_id CHAR(36),inviter_id CHAR(36),state VARCHAR(20)) ENGINE=InnoDB\");\n$db->exec(\"CREATE TABLE numi_referral_redemptions(order_id CHAR(36),account_id CHAR(36),bonus_kopeks INT) ENGINE=InnoDB\");\nnaRealWalletSchema($db);\n$config=['wallet_mode'=>'live','real_wallet_enabled'=>true,'fiscalization_verified'=>true,'refunds_verified'=>true,\n 'advance_offset_receipts_verified'=>true,'offset_receipt_worker_verified'=>true,'launch_approved'=>true,'provider_test_mode'=>false,\n 'shop_id'=>'1234567','secret_key'=>'live_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789','recurring_merchant_approved'=>true,\n 'subscription_receipts_verified'=>true,'live_recurring_enabled'=>true,'offset_receipt_reviewed'=>true,'offset_receipt_vat_code'=>1,\n 'live_club_plans_enabled'=>true];\nfunction verify(bool $ok,string $label): void {if(!$ok)throw new RuntimeException('CLUB_TEST_FAILED '.$label);echo \"PASS \".$label.\"\\n\";}\nfunction refuses(callable $fn,string $code): void {try{$fn();}catch(Throwable $e){verify($e->getMessage()===$code,$code);return;}throw new RuntimeException('EXPECTED_REFUSAL '.$code);}\nfunction newAccount(PDO $db): array {$id=naUuid();$db->prepare('INSERT INTO numi_accounts(id,email) VALUES(?,?)')->execute([$id,$id.'@example.test']);return ['id'=>$id];}\n$requests=[];$payments=[];\n$send=static function(array $body,string $key)use(&$requests,&$payments):array{\n $id='mock-club-'.(count($requests)+1);$requests[]=$body;\n $p=['id'=>$id,'test'=>false,'status'=>'pending','paid'=>false,'amount'=>$body['amount'],'metadata'=>$body['metadata']];\n if(isset($body['confirmation']))$p['confirmation']=['type'=>'redirect','confirmation_url'=>'https://yookassa.ru/mock'];\n return $payments[$id]=$p;\n};\n$read=static function(string $id)use(&$payments):array{return $payments[$id]??throw new RuntimeException('MISSING_MOCK');};\n$settle=static function(array $checkout,array $account,bool $saved=true)use($db,$config,$read,&$payments):array{\n $id=$checkout['payment_id'];$payments[$id]['status']='succeeded';$payments[$id]['paid']=true;\n $payments[$id]['receipt_registration']='succeeded';$payments[$id]['payment_method']=['type'=>'bank_card','saved'=>$saved,'id'=>'mock-method-'.$id];\n return naLiveSubscriptionSync($db,$config,$checkout['checkout_id'],$account['id'],$read);\n};\n$expire=static function(array $a)use($db):void{$db->prepare(\"UPDATE numi_entitlements SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 SECOND) WHERE account_id=?\")->execute([$a['id']]);};\n$assertExpiry=static function(array $a,bool $day)use($db):void{\n $q=$db->prepare(\"SELECT MAX(expires_at) FROM numi_entitlements WHERE account_id=? AND status='active'\");$q->execute([$a['id']]);\n $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));$want=$day?naClubPlanExpiry(100,$now):naStoreExpiry('club_month',$now);\n verify(abs(strtotime($q->fetchColumn().' UTC')-strtotime($want.' UTC'))<=8,'correct expiry '.$a['id']);\n};\nforeach(['day'=>[100,0,false],'month'=>[49000,49000,true],'max'=>[99000,200000,true]] as $id=>$v){\n [$price,$bonus,$renew]=$v;$a=newAccount($db);$key=naUuid();\n $item=naCatalogResolve(['product_code'=>'club_month','club_plan'=>$id],false);verify($item['price_kopeks']===$price,'server price '.$id);\n if($id==='day')refuses(fn()=>naLiveSubscriptionStart($db,$a,$config,'club_month','day@example.test',naUuid(),$send,'day',true),'CLUB_DAY_NO_RENEWAL');\n $before=count($requests);$order=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',$key,$send,$id,$renew,$read);\n $body=end($requests);verify($body['amount']['value']===naStoreAmount($price)&&$body['save_payment_method']===$renew&&!isset($body['payment_method_id']),'card amount and consent '.$id);\n $same=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',$key,$send,$id,$renew,$read);\n verify($same['checkout_id']===$order['checkout_id']&&count($requests)===$before+1,'idempotent card request '.$id);\n verify(!naRealWalletHasAccess($db,$a,'club_month','club'),'no access before payment '.$id);\n // Cabinet status must reconcile a confirmed existing charge even without the return URL.\n $beforeRead=count($requests);\n $waiting=naLiveClubSyncOwnPending($db,$config,$a,$read);\n verify($waiting['pending_subscriptions']===1&&$waiting['subscription_check']==='pending','cabinet shows pending '.$id);\n $pid=$order['payment_id'];$payments[$pid]['status']='succeeded';$payments[$pid]['paid']=true;\n $payments[$pid]['receipt_registration']='pending';\n $waiting=naLiveClubSyncOwnPending($db,$config,$a,$read);\n verify($waiting['subscription_check']==='pending_receipt'&&!naRealWalletHasAccess($db,$a,'club_month','club'),'cabinet shows receipt pending '.$id);\n $payments[$pid]['receipt_registration']='succeeded';\n $payments[$pid]['payment_method']=['type'=>'bank_card','saved'=>true,'id'=>'mock-method-'.$pid];\n $paid=naLiveClubSyncOwnPending($db,$config,$a,$read);\n verify($paid['subscription_check']==='paid'&&$paid['pending_subscriptions']===0&&count($requests)===$beforeRead,'cabinet reconciles without new charge '.$id);\n $paid=$settle($order,$a,true);\n verify($paid['status']==='paid'&&$paid['auto_renew']===$renew,'paid access and auto renewal '.$id);\n verify(naRealWalletHasAccess($db,$a,'club_month','club'),'common club access '.$id);$assertExpiry($a,$id==='day');\n $settle($order,$a,true);\n verify(nrRedemptionBalance($db,$a['id'])===$bonus,'single bonus award '.$id);\n verify(naRealWalletBalance($db,$a['id'])===0,'card does not alter wallet '.$id);\n $expire($a);\n $intent=naLiveSubscriptionRenewIntent($db,$config,$a['id'],'club_month');\n if(!$renew){\n   verify($intent===null,'day never renews automatically');\n   $again=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',naUuid(),$send,'day',false,$read);\n   verify($again['checkout_id']!==$order['checkout_id'],'day can be bought again after expiry');\n   $settle($again,$a,false);verify(nrRedemptionBalance($db,$a['id'])===0,'repeat day no bonus');\n }else{\n   verify(is_array($intent)&&!$intent['has_payment'],'renewal intent '.$id);\n   $next=naLiveSubscriptionCreatePayment($db,$config,$intent['checkout_id'],$a['id'],$intent['payment_method_id'],$send);\n   $body=end($requests);verify($body['amount']['value']===naStoreAmount($price)&&isset($body['payment_method_id']),'same renewal amount '.$id);\n   $settle($next,$a);verify(nrRedemptionBalance($db,$a['id'])===2*$bonus,'renewal bonus '.$id);\n   $payments[$order['payment_id']]['refunded_amount']=['value'=>naStoreAmount($price),'currency'=>'RUB'];\n   naLiveSubscriptionSync($db,$config,$order['checkout_id'],$a['id'],$read);\n   $q=$db->prepare('SELECT auto_renew FROM numi_subscription_settings WHERE account_id=? AND product_code=?');$q->execute([$a['id'],'club_month']);\n   verify((int)$q->fetchColumn()===1&&nrRedemptionBalance($db,$a['id'])===$bonus,'old refund preserves new renewal and removes old bonus '.$id);\n }\n}\nforeach(['day'=>[100,0],'month'=>[49000,49000],'max'=>[99000,200000]] as $id=>$v){\n [$price,$bonus]=$v;$a=newAccount($db);$cash=150000;\n naRealWalletBalance($db,$a['id']);\n $db->prepare('UPDATE numi_real_wallet_balances SET kopeks=? WHERE account_id=?')->execute([$cash,$a['id']]);\n $db->prepare(\"INSERT INTO numi_real_wallet_topups(id,account_id,request_key,kopeks,receipt_email,provider_payment_id,status,credited_at) VALUES(?,?,?,?,?,?,'credited',UTC_TIMESTAMP())\")\n ->execute([naUuid(),$a['id'],naUuid(),$cash,'test@example.test','mock-topup-'.$a['id']]);\n $item=['product_code'=>'club_month','club_plan'=>$id];$ready=static fn()=>true;$key=naUuid();\n refuses(fn()=>naRealWalletBuy($db,$a,$config,$item+['use_bonus'=>true,'expected_bonus_kopeks'=>$price],naUuid(),$ready,$price),'REAL_PRICE_CHANGED');\n $buy=naRealWalletBuy($db,$a,$config,$item,$key,$ready,$price);\n verify($buy['price_kopeks']===$price&&$buy['balance_kopeks']===$cash-$price,'cash wallet debit '.$id);\n verify(nrRedemptionBalance($db,$a['id'])===$bonus,'wallet bonus '.$id);\n verify(naLiveSubscriptionRenewIntent($db,$config,$a['id'],'club_month')===null,'wallet no auto renewal '.$id);\n $assertExpiry($a,$id==='day');\n $retry=naRealWalletBuy($db,$a,$config,$item,$key,$ready,$price);\n verify($retry['already_purchased']===true&&naRealWalletBalance($db,$a['id'])===$cash-$price,'wallet replay safe '.$id);\n}\n// Early manual upgrade, including a previous automatic renewal preference.\n$a=newAccount($db);\n$first=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',naUuid(),$send,'month',true,$read);\n$settle($first,$a);$q=$db->prepare(\"SELECT MAX(expires_at) FROM numi_entitlements WHERE account_id=? AND product_code='club_month'\");\n$q->execute([$a['id']]);$oldUntil=$q->fetchColumn();\n$upgradeKey=naUuid();$upgrade=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',$upgradeKey,$send,'max',true,$read);\n$q->execute([$a['id']]);verify($q->fetchColumn()===$oldUntil&&nrRedemptionBalance($db,$a['id'])===49000,'pending upgrade preserves existing period and bonuses');\n$pref=$db->prepare(\"SELECT auto_renew,source_order_id FROM numi_subscription_settings WHERE account_id=? AND product_code='club_month'\");\n$pref->execute([$a['id']]);verify((int)$pref->fetch()['auto_renew']===1,'old consent remains until settlement');\nverify(naLiveSubscriptionRenewIntent($db,$config,$a['id'],'club_month')===null,'no early automatic charge');\n$expire($a);verify(naLiveSubscriptionRenewIntent($db,$config,$a['id'],'club_month')===null,'due worker must not charge manual pending order');\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE account_id=? AND product_code='club_month'\")->execute([$oldUntil,$a['id']]);\n$settle($upgrade,$a);$assertExpiry($a,false);\nverify(nrRedemptionBalance($db,$a['id'])===249000,'upgrade adds 2000 bonuses without discarding previous award');\n$settle($upgrade,$a);verify(nrRedemptionBalance($db,$a['id'])===249000,'upgrade reconciliation idempotent');\n$pref->execute([$a['id']]);$p=$pref->fetch();verify((int)$p['auto_renew']===1,'new recurring consent after upgrade');\n$q2=$db->prepare(\"SELECT amount_kopeks FROM numi_orders WHERE id=?\");$q2->execute([$p['source_order_id']]);verify((int)$q2->fetchColumn()===99000,'auto-renew points at new tariff');\n$renew=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',naUuid(),$send,'max',true,$read);\n$settle($renew,$a);$assertExpiry($a,false);verify(nrRedemptionBalance($db,$a['id'])===449000,'early same tariff adds another package without extending prior month');\n$cancel=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',naUuid(),$send,'month',true,$read);\n$payments[$cancel['payment_id']]['status']='canceled';\nnaLiveSubscriptionSync($db,$config,$cancel['checkout_id'],$a['id'],$read);\n$pref->execute([$a['id']]);verify((int)$pref->fetch()['auto_renew']===1&&nrRedemptionBalance($db,$a['id'])===449000,'cancelled replacement keeps previous paid tariff and consent');\n// Upgrade from card Club to one-off Premium using only real wallet rubles.\n$a=newAccount($db);$first=naLiveSubscriptionStart($db,$a,$config,'club_month','test@example.test',naUuid(),$send,'month',true,$read);$settle($first,$a);\nnaRealWalletBalance($db,$a['id']);\n$db->prepare('UPDATE numi_real_wallet_balances SET kopeks=150000 WHERE account_id=?')->execute([$a['id']]);\n$db->prepare(\"INSERT INTO numi_real_wallet_topups(id,account_id,request_key,kopeks,receipt_email,provider_payment_id,status,credited_at) VALUES(?,?,?,?,?,?,'credited',UTC_TIMESTAMP())\")\n ->execute([naUuid(),$a['id'],naUuid(),150000,'test@example.test','mock-topup-'.$a['id']]);\n$item=['product_code'=>'club_month','club_plan'=>'max'];$ready=static fn()=>true;$key=naUuid();\nrefuses(fn()=>naRealWalletBuy($db,$a,$config,$item+['use_bonus'=>true,'expected_bonus_kopeks'=>49000],naUuid(),$ready,99000),'REAL_PRICE_CHANGED');\n$buy=naRealWalletBuy($db,$a,$config,$item,$key,$ready,99000);\n$assertExpiry($a,false);verify($buy['balance_kopeks']===51000&&nrRedemptionBalance($db,$a['id'])===249000,'wallet upgrade charges cash and keeps bonuses');\n$pref->execute([$a['id']]);verify((int)$pref->fetch()['auto_renew']===0,'wallet purchase switches to one-off only after debit');\n$retry=naRealWalletBuy($db,$a,$config,$item,$key,$ready,99000);verify($retry['already_purchased']===true&&nrRedemptionBalance($db,$a['id'])===249000,'wallet upgrade replay safe');\n// Recreate the owner's observed stacked expiry with verified fixture payments.\n$oldOrder=$db->prepare(\"SELECT id FROM numi_orders WHERE account_id=? AND product_code='club_month' AND amount_kopeks=49000 AND status='paid'\");\n$oldOrder->execute([$a['id']]);$oldId=$oldOrder->fetchColumn();\n$newOrder=$db->prepare(\"SELECT id,verified_at FROM numi_orders WHERE account_id=? AND product_code='club_month' AND amount_kopeks=99000 AND status='paid'\");\n$newOrder->execute([$a['id']]);$n=$newOrder->fetch();\n$paid=new DateTimeImmutable($n['verified_at'],new DateTimeZone('UTC'));$oldAt=$paid->modify('+15 days');\n$db->prepare(\"UPDATE numi_orders SET verified_at=? WHERE id=?\")->execute([$paid->modify('-15 days')->format('Y-m-d H:i:s'),$oldId]);\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([$oldAt->format('Y-m-d H:i:s'),$oldId]);\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([naClubPlanExpiry(99000,$oldAt),$n['id']]);\n// The repair applies to any account with a proven stacked period, not an owner ID.\nverify(naClubCorrectStackedPeriod($db,$a['id']),'guarded repair of exact stacked Premium');\nverify(!naClubCorrectStackedPeriod($db,$a['id']),'owner repair idempotent');\n$q->execute([$a['id']]);verify($q->fetchColumn()===naClubPlanExpiry(99000,$paid),'owner expiry from original payment date');\nverify(nrRedemptionBalance($db,$a['id'])===249000&&naRealWalletBalance($db,$a['id'])===51000,'owner repair never changes money or bonuses');\n// A single purchase cannot be shortened.\n$single=newAccount($db);\n$one=naLiveSubscriptionStart($db,$single,$config,'club_month','test@example.test',naUuid(),$send,'max',true,$read);\n$settle($one,$single);\n$q->execute([$single['id']]);$singleUntil=$q->fetchColumn();\nverify(!naClubCorrectStackedPeriod($db,$single['id']),'single purchase untouched');\n$q->execute([$single['id']]);verify($q->fetchColumn()===$singleUntil&&nrRedemptionBalance($db,$single['id'])===200000,'single expiry and bonus unchanged');\n// Same-tariff paid repeat with a former stacked period.\n$repeat=newAccount($db);\n$p1=naLiveSubscriptionStart($db,$repeat,$config,'club_month','test@example.test',naUuid(),$send,'max',true,$read);$settle($p1,$repeat);\n$p2=naLiveSubscriptionStart($db,$repeat,$config,'club_month','test@example.test',naUuid(),$send,'max',true,$read);$settle($p2,$repeat);\n$orders=$db->prepare(\"SELECT id,verified_at FROM numi_orders WHERE account_id=? AND product_code='club_month' AND status='paid' ORDER BY verified_at,id\");\n$orders->execute([$repeat['id']]);$rr=$orders->fetchAll();\n$pref->execute([$repeat['id']]);$latestId=$pref->fetch()['source_order_id'];\n$priorId=$rr[0]['id']===$latestId?$rr[1]['id']:$rr[0]['id'];\n$at=new DateTimeImmutable('now',new DateTimeZone('UTC'));$oldEnd=$at->modify('+14 days');\n$db->prepare(\"UPDATE numi_orders SET verified_at=? WHERE id=?\")->execute([$at->modify('-17 days')->format('Y-m-d H:i:s'),$priorId]);\n$db->prepare(\"UPDATE numi_orders SET verified_at=? WHERE id=?\")->execute([$at->format('Y-m-d H:i:s'),$latestId]);\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([$oldEnd->format('Y-m-d H:i:s'),$priorId]);\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([naClubPlanExpiry(99000,$oldEnd),$latestId]);\nverify(naClubCorrectStackedPeriod($db,$repeat['id']),'same tariff stacked repeat corrected');\n$q->execute([$repeat['id']]);verify($q->fetchColumn()===naClubPlanExpiry(99000,$at)&&nrRedemptionBalance($db,$repeat['id'])===400000,'same tariff period reset; bonuses preserved');\n// A verified overlapping repeat may have an imported 46-day expiry which\n// does not exactly match the old stacking expression.\n$priorEnd=$at->modify('+12 days')->format('Y-m-d H:i:s');\n$invalidEnd=$at->modify('+46 days')->format('Y-m-d H:i:s');\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([$priorEnd,$priorId]);\n$db->prepare(\"UPDATE numi_entitlements SET expires_at=? WHERE order_id=?\")->execute([$invalidEnd,$latestId]);\nverify(naClubCorrectStackedPeriod($db,$repeat['id']),'overlong 46-day repeat corrected from verified purchase');\n$q->execute([$repeat['id']]);verify($q->fetchColumn()===naClubPlanExpiry(99000,$at),'overlong repeat uses real paid date');\nverify(nrRedemptionBalance($db,$repeat['id'])===400000,'overlong correction preserves bonuses');\nverify(!naClubCorrectStackedPeriod($db,$repeat['id']),'overlong correction idempotent');\n// A valid monthly period never exceeds 31 days, including leap years.\nforeach(['2024-01-31 12:00:00','2024-02-29 12:00:00','2026-12-15 12:00:00','2026-04-30 12:00:00'] as $date){\n  $start=new DateTimeImmutable($date,new DateTimeZone('UTC'));\n  $end=new DateTimeImmutable(naClubPlanExpiry(99000,$start),new DateTimeZone('UTC'));\n  verify($end>$start&&$end->getTimestamp()-$start->getTimestamp()<=31*86400,'calendar month cap');\n}\necho \"CLUB_31_DAY_CAP_PASS\\n\";\necho \"CLUB_EARLY_RENEWAL_AND_SCOPED_REPAIR_PASS\\n\";\necho \"CLUB_THREE_PLAN_INTEGRATION_PASS\\n\";\n"
+          import ftplib,ssl,io,os,pathlib,tempfile,subprocess,hashlib,json,time,re
+          from urllib.request import Request,urlopen
+          DOMAIN="xn----8sbhhqijddjgdebdz2c2o.xn--p1ai"
+          def health():
+              req=Request("https://"+DOMAIN+"/api/numi-account.php",data=b'{"action":"health"}',headers={"Origin":"https://"+DOMAIN,"Content-Type":"application/json","Cache-Control":"no-cache"})
+              with urlopen(req,timeout=25) as r:
+                  j=json.loads(r.read(16000))
+                  assert r.status==200 and j.get("database") is True and j.get("club_plans_enabled") is True,"API_HEALTH_FAILED"
+          def http(p):
+              req=Request("https://"+DOMAIN+"/"+p+"?club_period_release="+str(time.time_ns()),headers={"Cache-Control":"no-cache"})
+              with urlopen(req,timeout=25) as r:return r.read(4000001)
+          def blob(b):return hashlib.sha1(("blob "+str(len(b))+"\0").encode()+b).hexdigest()
+          health()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as ftp:
+              ftp.connect("server172.hosting.reg.ru",21);ftp.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);ftp.prot_p();ftp.set_pasv(True)
+              home=ftp.pwd().rstrip("/");priv=home+"/private/numi-account-20261031/"
+              def read(p):
+                  b=io.BytesIO()
+                  def chunk(data):
+                      if b.tell()+len(data)>4000000:raise RuntimeError("FILE_LIMIT")
+                      b.write(data)
+                  ftp.retrbinary("RETR "+p,chunk);return b.getvalue()
+              def put(p,data):
+                  ftp.storbinary("STOR "+p,io.BytesIO(data))
+                  assert read(p)==data,"UPLOAD_READBACK"
+              index=http("index.html");web=None
+              for candidate in (DOMAIN,"xn--c1adkkdfjbp1a4l.online"):
+                  root=home+"/www/"+candidate+"/"
+                  try:
+                      if read(root+"index.html")==index:web=root;break
+                  except ftplib.error_perm:pass
+              assert web is not None,"WEBROOT_NOT_VERIFIED"
+              before={};after={};targets={}
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  pdir=root/"account-service/private";pdir.mkdir(parents=True)
+                  tdir=root/"account-service/tests";tdir.mkdir()
+                  (tdir/"club-three-plans-integration.php").write_text(fixture,encoding="utf-8")
+                  for path,info in patches.items():
+                      name=path.split("/")[-1];target=(priv if path.startswith("account-service/private/") else web)+name
+                      targets[path]=target;old=read(target);before[path]=old
+                      crlf=b"\r\n" in old
+                      if crlf:assert old.count(b"\r\n")==old.count(b"\n"),"MIXED_LINE_ENDINGS"
+                      norm=old.replace(b"\r\n",b"\n")
+                      f=root/name;f.write_bytes(norm)
+                      if path=="index.html":
+                          # Cache version only: unrelated homepage edits must survive.
+                          pattern=rb'(<script\b[^>]*\bsrc="(?:/)?account-browser\.js\?v=)[A-Za-z0-9._-]+(")'
+                          new,count=re.subn(pattern,rb'\g<1>club-new-period-20261215\g<2>',norm)
+                          assert count==1,"ACCOUNT_SCRIPT_ANCHOR"
+                          f.write_bytes(new)
+                      else:
+                          a=info["anchor"].encode();b=info["repl"].encode()
+                          if norm.count(b)!=1:
+                              assert norm.count(a)==1,"LIVE_PATCH_CONFLICT "+path
+                              f.write_bytes(norm.replace(a,b,1))
+                      new=f.read_bytes()
+                      # Exact reviewed hunks only. Preserve unrelated production edits.
+                      after[path]=new.replace(b"\n",b"\r\n") if crlf else new
+                      if path.endswith(".php"):
+                          subprocess.run(["php","-l",str(f)],check=True);(pdir/name).write_bytes(new)
+                      if path.endswith(".js"):
+                          subprocess.run(["node","--input-type=module","--check"],input=new,check=True)
+                      print("PREFLIGHT_OK",path,flush=True)
+                  # Isolated fixtures use the actual merged live source and only explicit source dependencies.
+                  for name in ("core.php","wallet.php","store.php","referral-redemptions.php","referrals.php","fulfillment.php","subscriptions.php","wallet-real.php","wallet-real-payment.php"):
+                      f=pdir/name
+                      if not f.exists():f.write_bytes(read(priv+name))
+                  # Include literal top-level PHP dependencies of the live modules, not configs or account data.
+                  scanned=set()
+                  pending=list(pdir.glob("*.php"))
+                  while pending:
+                      dep=pending.pop()
+                      if dep.name in scanned:continue
+                      scanned.add(dep.name)
+                      source=dep.read_text(encoding="utf-8")
+                      for name in re.findall(r"^require(?:_once)?\s+__DIR__\s*\.\s*['\"]/([a-zA-Z0-9_-]+\.php)['\"]\s*;",source,re.M):
+                          target=pdir/name
+                          if target.is_file():continue
+                          assert not any(word in name.lower() for word in ("config","secret","credential","password","local","db.php")),"REFUSED_CONFIG_DEPENDENCY"
+                          target.write_bytes(read(priv+name))
+                          subprocess.run(["php","-l",str(target)],check=True)
+                          print("LIVE_TEST_DEPENDENCY",name,flush=True)
+                          pending.append(target)
+                  # No production database, configuration, tokens or provider credentials in this fixture.
+                  env={k:v for k,v in os.environ.items() if not k.startswith("REG_FTP_")}
+                  env["NUMI_TEST_MYSQL_DSN"]="mysql:host=127.0.0.1;port=3306;dbname=numi_club_test;charset=utf8mb4"
+                  result=subprocess.run(["php",str(tdir/"club-three-plans-integration.php")],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                  # Fixture logs contain only synthetic accounts; suppress paths and incidental source output.
+                  for line in result.stdout.splitlines():
+                      if line.startswith(("PASS ","CLUB_")):print(line,flush=True)
+                  if result.returncode:
+                      print("FIXTURE_ERROR",result.stderr[-1800:],flush=True)
+                      raise RuntimeError("ISOLATED_CLUB_TEST_FAILED")
+                  assert "CLUB_EARLY_RENEWAL_AND_SCOPED_REPAIR_PASS" in result.stdout,"MISSING_REPAIR_TEST"
+                  assert "CLUB_THREE_PLAN_INTEGRATION_PASS" in result.stdout,"MISSING_INTEGRATION_TEST"
+                  assert "CLUB_31_DAY_CAP_PASS" in result.stdout,"MISSING_CAP_TEST"
+                  print("ALL_PAYMENT_FIXTURES_PASSED",flush=True)
+                  stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+                  backup=home+"/private/numi-club-period-backup-"+stamp;ftp.mkd(backup)
+                  stage={};promoted=[]
+                  try:
+                      for path,data in before.items():
+                          put(backup+"/"+path.replace("/","__")+".bak",data)
+                          if data==after[path]:continue
+                          stage[path]=targets[path]+".club-period-stage-"+stamp;put(stage[path],after[path])
+                      for path in before:assert read(targets[path])==before[path],"CONCURRENT_EDIT "+path
+                      for path,tmp in stage.items():
+                          ftp.rename(tmp,targets[path]);promoted.append(path)
+                          assert read(targets[path])==after[path],"PROMOTED_READBACK "+path
+                          print("PUBLISHED",path,flush=True)
+                      for path in targets:
+                          assert read(targets[path])==after[path],"FINAL_READBACK "+path
+                          if not path.startswith("account-service/private/"):assert http(path)==after[path],"HTTPS_MISMATCH "+path
+                      health()
+                      print("CLUB_31_DAY_CAP_REG_RU_VERIFIED",flush=True)
+                  except BaseException:
+                      for path in reversed(promoted):
+                          tmp=targets[path]+".restore-"+stamp;put(tmp,before[path]);ftp.rename(tmp,targets[path])
+                          assert read(targets[path])==before[path],"ROLLBACK_READBACK "+path
+                          print("ROLLBACK_VERIFIED",path,flush=True)
+                      raise
+                  finally:
+                      for tmp in stage.values():
+                          try:ftp.delete(tmp)
+                          except ftplib.error_perm:pass
+          PY
