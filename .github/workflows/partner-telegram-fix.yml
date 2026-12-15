@@ -43,6 +43,8 @@ jobs:
             index=old['index.html'].decode()
             assert index.count('numi-partner-referral.js?v=1')==1
             index=index.replace('numi-partner-referral.js?v=1','numi-partner-referral.js?v=2',1)
+            assert index.count('account-browser.js?v=club-premium-bonus-20261215')==1
+            index=index.replace('account-browser.js?v=club-premium-bonus-20261215','account-browser.js?v=club-premium-bonus-20261215-partner',1)
             changed={'assets/numi-partner-referral.js':source,'account-browser.js':account.encode(),'index.html':index.encode()}
             with tempfile.TemporaryDirectory() as td:
               for p in ('assets/numi-partner-referral.js','account-browser.js'):
