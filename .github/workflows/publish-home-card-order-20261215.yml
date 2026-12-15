@@ -23,15 +23,12 @@ jobs:
           from urllib.request import Request,urlopen
           origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
           domain=origin.split("//",1)[1]
-          source_url="https://raw.githubusercontent.com/numerologia-online/numerologia-online/54ff0b2b0d24231a9bf42223364fd0328ff25e53/index.html"
           def http(p):
               with urlopen(Request(origin+"/"+p+"?card_order="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=25) as r:return r.read(4000001)
-          with urlopen(source_url,timeout=25) as r:public=r.read().decode("utf-8")
-          marker='<script id="numi-home-card-order-20261215">'
-          assert public.count(marker)==1
-          order=public[public.index(marker):public.index("</script>",public.index(marker))+9]
-          question=next(line for line in public.splitlines(keepends=True) if 'id="horary-section"' in line and '<a ' in line)
-          assistant=next(line for line in public.splitlines(keepends=True) if 'id="owner-situation-entry"' in line and '<a ' in line)
+          marker="<script id=\"numi-home-card-order-20261215\">"
+          order="<script id=\"numi-home-card-order-20261215\">\n(()=>{const host=document.querySelector('.products[aria-label=\"Направления расчётов\"]');if(!host)return;const assistant=document.getElementById('owner-situation-entry'),questions=document.getElementById('horary-section');if(!assistant||!questions||assistant.parentElement!==host||questions.parentElement!==host)return;const order=()=>{const vision=[...host.children].find(el=>el!==assistant&&el!==questions&&(el.matches('a,button')||el.classList.contains('product-card'))&&(el.dataset.approvedVisionArt==='1'||/vision-board/i.test(el.getAttribute('href')||'')||/^Карта желаний(?:\\s|$)/u.test((el.querySelector('.product-title')?.textContent||el.textContent||'').trim())));if(host.firstElementChild!==assistant)host.prepend(assistant);const previous=vision||assistant;if(previous.nextElementSibling!==questions)previous.after(questions);if(vision&&assistant.nextElementSibling!==vision)assistant.after(vision);};new MutationObserver(order).observe(host,{childList:true,subtree:true});window.addEventListener('numi:account-session-changed',order);window.addEventListener('pageshow',order);order();})();\n</script>"
+          question="          <a class=\"product-card horary\" id=\"horary-section\" href=\"./moment/\" data-artwork=\"assets/horary.webp\"><span class=\"product-title\">300 вопросов обо всём</span><span class=\"product-subtitle\">Ответы на то, что волнует прямо сейчас</span><span class=\"product-arrow\" aria-hidden=\"true\">→</span></a>\n"
+          assistant="          <a id=\"owner-situation-entry\" class=\"product-card horary\" href=\"/moment/owner-situation.php\" aria-label=\"Персональный онлайн-помощник\" hidden style=\"display:none;align-items:center;justify-content:center;text-align:center;text-decoration:none!important;padding:0;border:0;background:#f6eee5;box-shadow:none\"><span class=\"product-title\" style=\"margin:0;text-align:center;text-decoration:none!important;color:#174c3d\">Персональный онлайн-помощник</span><img data-src=\"assets/assistant-card-approved-20261215.webp\" alt=\"\" decoding=\"async\" style=\"position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:2;pointer-events:none\"></a>\n"
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
               f.connect("server172.hosting.reg.ru",21);f.login(os.environ["REG_FTP_USER"],os.environ["REG_FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
               home=f.pwd().rstrip("/")
