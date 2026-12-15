@@ -34,7 +34,7 @@ jobs:
                   assert r.status==200 and j.get("database") is True,"API_HEALTH_FAILED"
           def apply_hunks(source,patch,path):
               if path=="pro/index.html":
-                  old=re.findall(r'(?<=:)"pro/pro.js\\?v=[A-Za-z0-9._-]+"',source)
+                  old=re.findall(r'(?<=:)"pro/pro.js\?v=[A-Za-z0-9._-]+"',source)
                   assert len(old)==1,"PRO_SCRIPT_CONFLICT"
                   return source.replace(old[0],'"pro/pro.js?v=native-report-20261215"')
               if path=="child/child.js":
@@ -93,7 +93,7 @@ jobs:
                                       lines[i]=lines[i].replace("'real_wallet','real_subscription'","'real_wallet','real_subscription','referral_bonus'",1)
                                   print("SCOPED_PROVIDER_MERGE",path,fn.group(1),flush=True)
                                   continue
-                      if path=="child/child.js" and len(remove)==3 and remove[0].strip().startswith("if(hasChildPaidAccess()&&purchasedChild"):
+                      if path=="child/child.js" and len(remove)==4 and remove[0].strip().startswith("if(hasChildPaidAccess()&&purchasedChild"):
                           matches=[i for i in range(len(current)-3) if current[i:i+3]==remove]
                           assert len(matches)==1,"CHILD_OFFER_CONFLICT"
                           lines[matches[0]:matches[0]+3]=[x+"\n" for x in add]
