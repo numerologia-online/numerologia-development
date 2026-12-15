@@ -1,0 +1,33 @@
+name: Inspect year input caret (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/year-input-inspect-20261215.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Read public input scripts and styles
+        run: |
+          python3 -u - <<'PY'
+          import re
+          from urllib.request import Request,urlopen
+          origin="https://"+"нумерология-онлайн.рф".encode("idna").decode()
+          def read(p):
+              with urlopen(Request(origin+p+"?caret_inspect=20261215",headers={"Cache-Control":"no-cache"}),timeout=15) as r:
+                  return r.read(2000000).decode("utf-8")
+          for p in ("/assets/numi-date-mask-20261206.js","/moment/numi-date-fields-20261206.js","/install.js"):
+              try:
+                  s=read(p)
+                  print("PUBLIC_SCRIPT",p,len(s),flush=True)
+                  print(s[:18000],flush=True)
+              except Exception as e:print(p,type(e).__name__,flush=True)
+          s=read("/index.html")
+          for m in re.finditer(r'[^{}<>]*\{[^{}<>]*(?:caret-color|user-select|touch-action)[^{}<>]*\}',s):
+              print("CSS",m.group(0)[:1500],flush=True)
+          print("YEAR_FIELDS",*re.findall(r'<input[^>]+id="(?:birth-date|report-year)"[^>]*>',s),sep="\n",flush=True)
+          print("INSPECTION_COMPLETE",flush=True)
+          PY
