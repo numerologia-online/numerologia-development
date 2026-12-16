@@ -1,0 +1,86 @@
+name: Diagnose and fix Ariel shared database lock only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-shared-lock-fix-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Test database lock and fix only if confirmed
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,json,time,hashlib,secrets,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              path=web+'owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              old=read(path);s=old.decode()
+              for name in ['nsConsultState','nsConsultSave']:
+                  m=re.search(r'function '+name+r'\([^\n]+',s)
+                  assert m,'STATE_FUNCTION'
+                  print('STATE_SIGNATURE',m.group(0))
+              anchor="$lockName='ariel:'.hash('sha256',$aid);"
+              assert s.count(anchor)==1,'LOCK_ANCHOR'
+              # Test the real database's lock-name limit without accounts or money operations.
+              key=secrets.token_hex(32);name='ariel-diag-'+secrets.token_hex(16)+'.php'
+              probe="""<?php
+              declare(strict_types=1);
+              header('Cache-Control: no-store');
+              if(!hash_equals('__HASH__',hash('sha256',$_SERVER['HTTP_X_DIAG_KEY']??''))){http_response_code(404);exit;}
+              header('Content-Type: application/json');
+              require dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
+              $db=naDB();$out=[];
+              foreach([70,64] as $len){
+                $lock=substr('ariel:'.hash('sha256',random_bytes(32)),0,$len);
+                try{$q=$db->prepare('SELECT GET_LOCK(?,0)');$q->execute([$lock]);$ok=(int)$q->fetchColumn()===1;$out[(string)$len]=$ok?'ok':'rejected';if($ok){$q=$db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);}}
+                catch(Throwable $e){$out[(string)$len]=get_class($e);}
+              }
+              echo json_encode($out);
+              """.replace('__HASH__',hashlib.sha256(key.encode()).hexdigest()).encode()
+              try:
+                  put(web+name,probe)
+                  with urlopen(Request(origin+'/moment/'+name,headers={'X-Diag-Key':key}),timeout=20) as r:result=json.loads(r.read())
+                  print('LIVE_LOCK_PROBE',json.dumps(result))
+              finally:
+                  try:f.delete(web+name)
+                  except ftplib.error_perm:pass
+              if result.get('70')=='ok':
+                  print('LOCK_NOT_CAUSE_NO_CHANGES');raise SystemExit(0)
+              assert result.get('64')=='ok','SHORT_LOCK_NOT_WORKING'
+              new=s.replace(anchor,"$lockName='ariel:'.substr(hash('sha256',$aid),0,58);",1).encode()
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'owner-situation.php';p.write_bytes(new);subprocess.run(['php','-l',str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID'];backup=home+'/private/numi-ariel-lock-backup-'+tag;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              stage=path+'.lock-stage-'+tag;promoted=False
+              try:
+                  put(stage,new);assert read(path)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,path);promoted=True;assert read(path)==new
+                  with urlopen(Request(origin+'/moment/owner-situation.php?check=1&v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      health=json.loads(r.read());assert health.get('ok') is True and health.get('available') is True,'HEALTH'
+                  print('ARIEL_SHARED_LOCK_FIX_PUBLISHED')
+              except BaseException:
+                  if promoted and read(path)==new:
+                      put(stage,old);f.rename(stage,path);assert read(path)==old
+                  raise
+              finally:
+                  try:f.delete(stage)
+                  except ftplib.error_perm:pass
+          PY
