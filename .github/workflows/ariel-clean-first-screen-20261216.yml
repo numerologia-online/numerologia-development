@@ -1,0 +1,110 @@
+name: Simplify Ariel first screen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-clean-first-screen-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Remove redundant Ariel introductory text on REG.RU
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib,time
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          def http(p):
+              req=Request(origin+'/'+p+'?ariel_verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urlopen(req,timeout=25) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d,'UPLOAD_READBACK'
+              live=http('index.html');web=None
+              for name in ['xn--c1adkkdfjbp1a4l.online',origin.split('//',1)[1]]:
+                  candidate=home+'/www/'+name+'/'
+                  try:
+                      if read(candidate+'index.html')==live:web=candidate;break
+                  except ftplib.error_perm:pass
+              assert web,'WEBROOT_UNVERIFIED'
+              p=web+'moment/owner-situation.php'
+              old=read(p)
+              crlf=b'\r\n' in old
+              if crlf:assert old.count(b'\r\n')==old.count(b'\n'),'MIXED_LINE_ENDINGS'
+              s=old.replace(b'\r\n',b'\n').decode('utf-8')
+              # Operate only on the rendered HTML, not on server prompts or scripts.
+              marker=re.search(r'<header\b[^>]*class=["\x27][^"\x27]*\bhero\b',s)
+              assert marker,'HERO_MISSING'
+              script=s.find('<script>',marker.start())
+              assert script>marker.start(),'SCRIPT_MISSING'
+              prefix=s[:marker.start()];html=s[marker.start():script];suffix=s[script:]
+              def remove_element(src,tag,phrase):
+                  rx=r'<'+tag+r'\b[^>]*>(?:(?!</'+tag+r'>).)*?'+re.escape(phrase)+r'(?:(?!</'+tag+r'>).)*?</'+tag+r'>'
+                  out,n=re.subn(rx,'',src,count=0,flags=re.S|re.I)
+                  assert n==1,'TEXT_ANCHOR '+phrase+' '+str(n)
+                  return out
+              html=remove_element(html,'p','Персональный онлайн-помощник Ариэль')
+              html=remove_element(html,'p','Вместе разберёмся в ситуации и найдём, куда двигаться дальше.')
+              # Remove form title, retaining the field and accessible prompt.
+              html,n=re.subn(r'<(h[2-4])\b[^>]*>\s*Расскажи, что тебя тревожит\s*</\1>','',html)
+              assert n==1,'FORM_HEADING_ANCHOR '+str(n)
+              old_text='Пиши своими словами. Ариэль поможет сформулировать нужные вопросы и найти ответы в твоих персональных нумерологических расчётах.'
+              rx=r'<p\b([^>]*)>\s*'+r'\s+'.join(map(re.escape,old_text.split()))+r'\s*</p>'
+              def intro(m):
+                  attrs=m.group(1)
+                  attrs=re.sub(r'\s+style=(["\x27]).*?\1','',attrs)
+                  return '<p'+attrs+' style="text-align:left;font-size:clamp(12px,3.3vw,14px);line-height:1.35;margin:0 0 8px;padding:0;max-width:none;">Твоя онлайн-помощница Ариэль поможет сформулировать нужные вопросы и найти ответы.</p>'
+              html,n=re.subn(rx,intro,html,flags=re.S)
+              assert n==1,'FORM_INTRO_ANCHOR '+str(n)
+              # Reduce unused hero spacing after removing the two paragraphs.
+              html,n=re.subn(r'(<header\b[^>]*class=["\x27][^"\x27]*\bhero\b[^"\x27]*["\x27])([^>]*>)',lambda m:m.group(1)+' style="padding-top:0;padding-bottom:0;margin-top:8px;margin-bottom:8px;"'+m.group(2) if 'style=' not in m.group(0) else m.group(0),html,count=1)
+              assert n==1,'HERO_STYLE_ANCHOR'
+              assert 'Твоя онлайн-помощница Ариэль поможет сформулировать нужные вопросы и найти ответы.' in html
+              assert 'Расскажи своими словами,' in html,'PLACEHOLDER_MISSING'
+              s=prefix+html+suffix
+              assert "'free_available'=>false" in s and '$free=false;' in s,'FREE_GUARD_MISSING'
+              assert 'Премиум за 990 ₽' in suffix and 'до 100% бонусами' in suffix,'TARIFFS_MISSING'
+              new=s.encode('utf-8')
+              if crlf:new=new.replace(b'\n',b'\r\n')
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  php=root/'owner-situation.php';php.write_bytes(new)
+                  subprocess.run(['php','-l',str(php)],check=True)
+                  scripts=re.findall(r'<script>(.*?)</script>',s,re.S)
+                  assert scripts,'NO_SCRIPT'
+                  for i,script in enumerate(scripts):
+                      js=root/('ariel-'+str(i)+'.js');js.write_text(script,encoding='utf-8')
+                      subprocess.run(['node','--check',str(js)],check=True)
+              print('ARIEL_FIRST_SCREEN_PREFLIGHT_OK',flush=True)
+              stamp=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-first-screen-backup-'+stamp;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              stage=p+'.stage-'+stamp
+              promoted=False
+              try:
+                  put(stage,new)
+                  assert read(p)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,p);promoted=True
+                  assert read(p)==new,'READBACK'
+                  print('ARIEL_FIRST_SCREEN_REG_RU_VERIFIED',flush=True)
+              except BaseException:
+                  if promoted and read(p)==new:
+                      restore=p+'.restore-'+stamp;put(restore,old);f.rename(restore,p);assert read(p)==old
+                      print('ROLLBACK_VERIFIED',flush=True)
+                  raise
+              finally:
+                  try:f.delete(stage)
+                  except ftplib.error_perm:pass
+          PY
