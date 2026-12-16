@@ -23,7 +23,7 @@ jobs:
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
               private=home+'/private/numi-account-20261031/'
-              web=home+'/www/xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
               files={
                   'plans':read(web+'club-plans.js'),
                   'club':read(private+'club-plans.php'),
