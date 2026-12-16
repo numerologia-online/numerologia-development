@@ -1,0 +1,106 @@
+name: Restore original Ariel crisis response delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-restore-original-crisis-delivery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Restore archived response handler and test original protective flow before publishing
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def section(s,a,b):
+              i=s.index(a);return s[i:s.index(b,i)]
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              priv=home+'/private/numi-account-20261031/'
+              owner=web+'moment/owner-situation.php'
+              target=web+'moment/ariel.php'
+              backup=home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              protected={p:read(p) for p in [owner,web+'index.html',priv+'ariel-sales.php']}
+              original=read(backup)
+              assert original==protected[owner]
+              assert sha(original)=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1'
+              ref=original.decode()
+              old=read(target);s=old.decode()
+              # Original wording, classifier and validation are not rewritten.
+              a='        $respond=static function'
+              b="        if($state['mode']==='stopped')"
+              handler=section(ref,a,b)
+              previous=section(s,a,b)
+              assert previous==handler.replace("'test'=>true","'test'=>$owner"),'UNEXPECTED_HANDLER'
+              # The paid page has an owner flag; capture it explicitly instead of emitting an undefined variable.
+              restored=handler.replace('use(&$state,$cid,$aid)','use(&$state,$cid,$aid,$owner)',1).replace("'test'=>true","'test'=>$owner",1)
+              assert restored.replace('use(&$state,$cid,$aid,$owner)','use(&$state,$cid,$aid)',1).replace("'test'=>$owner","'test'=>true",1)==handler
+              s=s.replace(previous,restored,1)
+              assert s.replace(restored,previous,1)==old.decode()
+              for start,end in [('function nsCrisisText','function nsSafetyPrompt'),('$prompt=<<<',"        if(function_exists('set_time_limit'))")]:
+                  assert section(ref,start,end)==section(s,start,end),start
+              assert section(ref,'function showSafety(','function message(')==section(s,'function showSafety(','function message(')
+              assert section(ref,"  if(['safety_check','safety_stop']", '  panel.hidden=true;pending=null;')==section(s,"  if(['safety_check','safety_stop']", '  panel.hidden=true;pending=null;')
+              # Execute the actual restored closure with isolated persistence and error capture.
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)
+                  (p/'ariel.php').write_text(s)
+                  subprocess.run(['php','-l',str(p/'ariel.php')],check=True)
+                  probe="""<?php
+          set_error_handler(static function($severity,$message){throw new ErrorException($message,0,$severity);});
+          class ReplyCaptured extends Exception {public function __construct(public array $reply){parent::__construct('reply');}}
+          function nsConsultSave($cid,$aid,$state){$GLOBALS['saved']=$state;}
+          function nsReply($status,$data):never{if($status!==200)throw new RuntimeException('STATUS');throw new ReplyCaptured($data);}
+          foreach([false,true] as $owner)foreach(['safety_check','safety_stop'] as $kind){
+          $state=['step'=>3,'mode'=>'normal'];$cid='synthetic';$aid='synthetic';
+          """+restored+"""
+          try{$respond($kind,'synthetic protective response');}catch(ReplyCaptured $e){
+          if($e->reply!==['ok'=>true,'kind'=>$kind,'answer'=>'synthetic protective response','step'=>3,'test'=>$owner])throw new RuntimeException('REPLY');
+          if($GLOBALS['saved']['mode']!==($kind==='safety_stop'?'stopped':'check'))throw new RuntimeException('STATE');
+          }
+          }
+          echo 'ORIGINAL_HANDLER_DELIVERS_BOTH_PROTECTIVE_RESPONSES_WITHOUT_WARNING'.PHP_EOL;
+          """
+                  (p/'probe.php').write_text(probe)
+                  subprocess.run(['php',str(p/'probe.php')],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              archive=home+'/private/numi-ariel-crisis-delivery-backup-'+tag
+              f.mkd(archive)
+              put(archive+'/ariel.php.bak',old)
+              stage=archive+'/ariel.php.new';new=s.encode();promoted=False
+              try:
+                  put(stage,new)
+                  assert read(target)==old
+                  for p,data in protected.items():assert read(p)==data
+                  f.rename(stage,target);promoted=True
+                  assert read(target)==new
+                  for p,data in protected.items():assert read(p)==data
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  with urlopen(Request(origin+'/moment/ariel.php?check=1&v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      import json
+                      result=json.load(r);assert result.get('ok') is True and result.get('available') is True
+                  print('LIVE_ORIGINAL_PROTECTIVE_HANDLER_RESTORED; OWNER_PROMPTS_CALCULATIONS_WALLET_UNCHANGED',flush=True)
+              except BaseException:
+                  if promoted and read(target)==new:
+                      put(stage,old);f.rename(stage,target);assert read(target)==old
+                  raise
+          PY
