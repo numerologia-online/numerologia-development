@@ -1,0 +1,57 @@
+name: Check Cloud API model routes and minimal request
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-cloud-model-route-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Query model catalog with existing credentials and test minimal API call
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,tempfile,pathlib,subprocess
+          with tempfile.TemporaryDirectory() as td:
+              d=pathlib.Path(td)
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+                  p=d/'intimacy-live-config.php'
+                  with p.open('wb') as o:f.retrbinary('RETR '+f.pwd().rstrip('/')+'/private/numi-account-20261031/intimacy-live-config.php',o.write)
+                  p.chmod(0o600)
+              php=r"""<?php
+          $cfg=require __DIR__.'/intimacy-live-config.php';
+          $key=$cfg['cloudru_key']??null;
+          if(!is_string($key)||$key===''){echo "KEY_NOT_CONFIGURED\n";exit;}
+          function request(string $path,?array $payload=null):array{
+              global $key;
+              $id=null;$ch=curl_init('https://foundation-models.api.cloud.ru/v1/'.$path);
+              curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>35,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key,'Content-Type: application/json'],CURLOPT_HEADERFUNCTION=>function($h,$l)use(&$id){if(strncasecmp($l,'x-request-id:',13)===0)$id=trim(substr($l,13));return strlen($l);}]);
+              if($payload!==null)curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($payload,JSON_UNESCAPED_UNICODE)]);
+              $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_HTTP_CODE);$err=curl_errno($ch);curl_close($ch);
+              $data=json_decode(is_string($raw)?$raw:'',true);
+              $e=$data['error']??null;$msg=is_array($e)?($e['message']??''):(is_string($e)?$e:'');
+              $tags=[];foreach(['routing','route','upstream','quota','rate limit','balance','billing','permission','unauthorized','invalid','token','unavailable','timeout','internal','model','region','capacity','overload','unsupported'] as $t)if(is_string($msg)&&stripos($msg,$t)!==false)$tags[]=$t;
+              $safe=fn($v)=>is_string($v)&&preg_match('~\A[A-Za-z0-9_.:/-]{1,128}\z~D',$v)?$v:null;
+              echo json_encode(['path'=>$path,'status'=>$status,'curl_errno'=>$err,'model'=>$payload['model']??null,'error_code'=>$safe(is_array($e)?($e['code']??null):null),'error_type'=>$safe(is_array($e)?($e['type']??null):null),'error_tags'=>$tags,'request_id'=>$safe($id),'returned_model'=>$safe($data['model']??null),'finish'=>$safe($data['choices'][0]['finish_reason']??null)],JSON_UNESCAPED_SLASHES).PHP_EOL;
+              return is_array($data)?$data:[];
+          }
+          $models=request('models');
+          $ids=[];foreach($models['data']??[] as $m){$id=$m['id']??'';if(is_string($id)&&preg_match('~\A[A-Za-z0-9_.:/-]{1,128}\z~D',$id)&&stripos($id,'gemini')!==false)$ids[]=$id;}
+          echo 'GEMINI_MODEL_IDS '.json_encode($ids,JSON_UNESCAPED_SLASHES).PHP_EOL;
+          $original='google/gemini-3-flash-preview';
+          $base=['model'=>$original,'messages'=>[['role'=>'user','content'=>'Ответь одним словом: привет.']],'stream'=>false];
+          request('chat/completions',$base+['max_completion_tokens'=>64]);
+          $alternates=array_values(array_filter($ids,fn($id)=>$id!==$original&&stripos($id,'gemini-3-flash-preview')!==false));
+          if($alternates){$base['model']=$alternates[0];request('chat/completions',$base+['max_completion_tokens'=>64]);}
+          """
+              p=d/'probe.php';p.write_text(php);p.chmod(0o600)
+              r=subprocess.run(['php',str(p)],capture_output=True,text=True,timeout=100)
+              print(r.stdout)
+              print('PROBE_EXIT',r.returncode)
+          PY
