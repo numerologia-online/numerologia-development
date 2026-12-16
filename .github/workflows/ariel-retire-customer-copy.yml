@@ -1,0 +1,66 @@
+name: Retire duplicate customer Ariel page
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-retire-customer-copy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  retire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Remove only the duplicate page from the public web root
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,hashlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              target=web+'moment/ariel.php'
+              owner=web+'moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              protected={p:read(p) for p in [owner,web+'index.html',home+'/private/numi-account-20261031/ariel-sales.php']}
+              assert b'href="/moment/owner-situation.php"' in protected[web+'index.html']
+              assert b'href="/moment/ariel.php"' not in protected[web+'index.html']
+              assert hashlib.sha256(protected[owner]).hexdigest()=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1'
+              old=read(target)
+              assert b'function nsConsultState' in old and old!=protected[owner]
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              archive=home+'/private/numi-ariel-retired-customer-copy-'+tag
+              f.mkd(archive)
+              dest=archive+'/ariel.php.bak'
+              f.rename(target,dest)
+              try:
+                  assert read(dest)==old
+                  try:
+                      read(target)
+                  except ftplib.error_perm as e:
+                      assert str(e).startswith('550')
+                  else:raise RuntimeError('DUPLICATE_STILL_PRESENT')
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  try:
+                      with urlopen(Request(origin+'/moment/ariel.php?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=15) as r:
+                          raise RuntimeError('DUPLICATE_URL_STILL_LIVE')
+                  except HTTPError as e:
+                      assert e.code in (404,410),e.code
+                      print('CUSTOMER_DUPLICATE_HTTP_STATUS',e.code)
+                  for p,d in protected.items():assert read(p)==d,p
+                  print('CUSTOMER_COPY_REMOVED_OWNER_HOMEPAGE_PAYMENT_BYTE_IDENTICAL',flush=True)
+              except BaseException:
+                  f.rename(dest,target)
+                  assert read(target)==old
+                  raise
+          PY
