@@ -1,0 +1,37 @@
+name: Snapshot Ariel integration sources
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/snapshot-ariel-integration-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch application code only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          root=pathlib.Path('source')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              private=home+'/private/numi-account-20261031/'
+              for name in ('index.html','account-browser.js','wallet-client.js','moment/owner-situation.php'):
+                  b=io.BytesIO();f.retrbinary('RETR '+web+name,b.write)
+                  p=root/'web'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b.getvalue())
+              for name in ('core.php','wallet-real.php','wallet-real-payment.php','store.php','fulfillment.php','referral-redemptions.php','club-plans.php','subscriptions.php','moment-love001.php'):
+                  b=io.BytesIO();f.retrbinary('RETR '+private+name,b.write)
+                  p=root/'private'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b.getvalue())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ariel-integration-source
+          path: source/
+          retention-days: 1
