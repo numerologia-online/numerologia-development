@@ -1,0 +1,72 @@
+name: Remove unsolicited recent consultation card from Ariel entry screen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-remove-recent-card-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Remove card only, validate and verify actual page
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              old=read(path);s=old.decode()
+              # Remove the homepage card and its renderer only. Preserve all server-side records and resume logic.
+              card='<div id="ariel-recent" class="card" hidden style="margin-bottom:10px"></div>'
+              assert s.count(card)==1,'CARD_ANCHOR'
+              s=s.replace(card,'',1)
+              pattern=r"const recent=get\('ariel-recent'\);recent\.replaceChildren\(\);[^\n]*?else recent\.hidden=true;"
+              s,n=re.subn(pattern,'',s)
+              assert n==1,'RECENT_RENDER_ANCHOR'
+              s,n=re.subn(r"get\('ariel-recent'\)\.hidden=true;",'',s)
+              assert n==1,'RESUME_ANCHOR'
+              assert 'ariel-recent' not in s and 'Продолжить сохранённую консультацию' not in s,'CARD_REMAINS'
+              # PHP code before the HTML document must remain byte-identical.
+              assert old.decode().split('<!doctype html>',1)[0].split('<!DOCTYPE html>',1)[0]==s.split('<!doctype html>',1)[0].split('<!DOCTYPE html>',1)[0],'SERVER_CODE_CHANGED'
+              new=s.encode()
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'owner-situation.php';p.write_bytes(new);subprocess.run(['php','-l',str(p)],check=True)
+                  js=re.findall(r'<script\b[^>]*>(.*?)</script>',s,re.S|re.I)
+                  assert js
+                  for i,j in enumerate(js):
+                      p=pathlib.Path(td)/('script'+str(i)+'.js');p.write_text(j);subprocess.run(['node','--check',str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-remove-recent-backup-'+tag;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              stage=path+'.recent-stage-'+tag;promoted=False
+              try:
+                  put(stage,new);assert read(path)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,path);promoted=True;assert read(path)==new
+                  with urlopen(Request(origin+'/moment/owner-situation.php?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      page=r.read().decode()
+                  assert 'ariel-recent' not in page and 'Продолжить сохранённую консультацию' not in page,'PUBLIC_CARD_STILL_PRESENT'
+                  assert 'ariel-pricing' in page and 'follow-form' in page and 'id="situation"' in page,'PUBLIC_FORM_CHANGED'
+                  print('ARIEL_RECENT_CARD_REMOVED_LIVE_SERVER_CODE_UNCHANGED')
+              except BaseException:
+                  if promoted and read(path)==new:
+                      put(stage,old);f.rename(stage,path)
+                  raise
+              finally:
+                  try:f.delete(stage)
+                  except ftplib.error_perm:pass
+          PY
