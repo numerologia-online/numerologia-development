@@ -1,0 +1,149 @@
+name: Restore approved Ariel dialogue engine while retaining sales
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-restore-full-approved-engine-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Restore exact pre-sales generation and protective routes; preserve wallet
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          def sha(x):return hashlib.sha256(x.encode()).hexdigest()
+          def section(s,a,b):
+              i=s.index(a);j=s.index(b,i);return s[i:j]
+          def funcs(s):
+              return {m.group(1):m.group(0) for m in re.finditer(r'(?ms)^function (\w+)\(.*?(?=^function |^try \{)',s.split('<!doctype html>',1)[0])}
+          def prompt(s,name,tag):
+              return section(s,'$'+name+"=<<<'"+tag+"'\n",'\n'+tag+';').split('\n',1)[1]
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              original=read(path);live=original.decode()
+              old=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak').decode()
+              assert sha(prompt(old,'prompt','PROMPT'))=='32beacab0f867a342deae2e92007a84e6155e959f78f57217d7a8bd9210e264b'
+              assert sha(prompt(old,'dialogRules','RULES'))=='2bb476b5d4d85c3021711b27cec11878ef555cd87871858ad205a92b913f988b'
+              assert prompt(old,'prompt','PROMPT')==prompt(live,'prompt','PROMPT')
+              assert prompt(old,'dialogRules','RULES')==prompt(live,'dialogRules','RULES')
+              assert section(old,'$birthRaw=','$saveTurn=')==section(live,'$birthRaw=','$saveTurn='),'PAYLOAD_DIFFERENT'
+              a,b=funcs(old),funcs(live)
+              exceptions={'nsConsultSave','nsConsultState','nsApprovedGeneration'}
+              assert set(a)-exceptions==set(b)-exceptions
+              for n in set(a)-exceptions:
+                  assert a[n]==b[n],'ENGINE_FUNCTION_CHANGED_'+n
+              print('ALL_ORIGINAL_ENGINE_FUNCTIONS_AND_PAYLOAD_MATCH')
+              # Reconstruct the complete response-generation block from the actual pre-sales backup.
+              start="        if(function_exists('set_time_limit'))"
+              i=old.index(start);j=old.rindex('        $saveTurn($answer);',i,old.lower().index('<!doctype html>'))
+              approved=old[i:j]
+              assert approved.count('niCloudCall(')==2
+              assert "nsSafetyPrompt()" in approved and "nsSafetyFallback($route)" in approved
+              assert 'nsImmediateCrisis($riskText)' in approved and 'nsCrisisText' in approved
+              assert 'nsSafetyMarker($answer)' in approved
+              call=re.search(r'(?m)^            \$answer=(niCloudCall\(\[\[.+?\));$',approved)
+              assert call,'ORIGINAL_NORMAL_CALL_MISSING'
+              normal=call.group(1)
+              # Only replay a prepared answer if the *exact* step is already paid.
+              # Every new or unpaid question uses the original call and original validators.
+              replacement="""            $reusePrepared=!$owner
+                  && ($state['prepared']['payload_hash']??'')===$payloadHash
+                  && ($state['prepared']['resource']??'')===arielResource($cid,$nextStep)
+                  && is_string($state['prepared']['answer']??null)
+                  && naRealWalletHasAccess($db,$account,'ariel_question',arielResource($cid,$nextStep));
+              $answer=$reusePrepared?$state['prepared']['answer']:"""+normal+";"
+              engine=approved.replace(call.group(0),replacement,1)
+              engine=engine.replace("        if($route==='normal'){","        $reusePrepared=false;\n        if($route==='normal'){",1)
+              # Preserve yesterday's dialogue progression for safety replies, but keep today's
+              # non-billable protective response policy and persistent paid-history infrastructure.
+              old_safe="            $saveTurn($answer);\n            nsReply(200,['ok'=>true,'kind'=>'answer','answer'=>$answer,'step'=>$nextStep,'test'=>true]);"
+              new_safe="""            $reply=['ok'=>true,'kind'=>'answer','answer'=>$answer,'step'=>$nextStep,'test'=>$owner,'charged'=>false];
+              $state['last_hash']=$payloadHash;$state['last_reply']=$reply;
+              $saveTurn($answer);
+              nsReply(200,$reply);"""
+              assert engine.count(old_safe)==1
+              engine=engine.replace(old_safe,new_safe,1)
+              engine=engine.replace("'test'=>true","'test'=>$owner")
+              assert engine.count('if($nextStep===9)')==1
+              engine=engine.replace('if($nextStep===9)','if($nextStep===9&&!$reusePrepared)',1)
+              previous=section(live,start,'        if(!$owner){')
+              assert 'nsApprovedGeneration(' in previous
+              assert 'nsSafetyFallback($route)' in previous
+              s=live.replace(previous,engine,1)
+              # Eliminate the redundant wrapper; the original direct call is now used.
+              helper=section(s,'function nsApprovedGeneration(','function nsNormalValidate(')
+              assert s.count(helper)==1
+              s=s.replace(helper,'',1)
+              assert 'nsApprovedGeneration(' not in s
+              oldheader="header('X-Ariel-Generation: approved-20261215-single-prompt');"
+              newheader="header('X-Ariel-Generation: approved-20261215-full-engine');"
+              assert s.count(oldheader)==1
+              s=s.replace(oldheader,newheader,1)
+              # Non-billable safety answers must not subtract funds in the browser.
+              jsold='const wasFree=pricing.owner;'
+              jsnew='const wasFree=pricing.owner||d.charged===false;'
+              assert s.count(jsold)==1
+              s=s.replace(jsold,jsnew,1)
+              # Check that every single payment and persistence statement is unchanged.
+              assert section(s,'        if(!$owner){',"    }catch(Throwable") == section(live,'        if(!$owner){',"    }catch(Throwable"),'PAYMENT_BLOCK_CHANGED'
+              assert section(s,'$saveTurn=','$prompt=<<<')==section(live,'$saveTurn=','$prompt=<<<'),'PERSISTENCE_CHANGED'
+              assert section(s,'$birthRaw=','$saveTurn=')==section(old,'$birthRaw=','$saveTurn=')
+              assert s[s.lower().index('<!doctype html>'):]==live[live.lower().index('<!doctype html>'):].replace(jsold,jsnew,1),'UNEXPECTED_UI_CHANGE'
+              c=funcs(s)
+              for n in set(a)-exceptions:
+                  assert c[n]==a[n],'ORIGINAL_FUNCTION_CHANGED_'+n
+              for n in ['nsConsultSave','nsConsultState']:
+                  assert c[n]==b[n]
+              assert s.count('niCloudCall(')==2
+              assert prompt(s,'prompt','PROMPT')==prompt(old,'prompt','PROMPT')
+              assert prompt(s,'dialogRules','RULES')==prompt(old,'dialogRules','RULES')
+              # Compare exact code after undoing only the explicit sales compatibility adaptations.
+              check=engine.replace(replacement,call.group(0),1).replace("        $reusePrepared=false;\n","",1).replace(new_safe,old_safe,1).replace("'test'=>$owner","'test'=>true").replace('if($nextStep===9&&!$reusePrepared)','if($nextStep===9)',1)
+              assert check==approved,'ENGINE_NOT_EXACT'
+              with tempfile.TemporaryDirectory() as td:
+                  d=pathlib.Path(td)
+                  p=d/'owner-situation.php';p.write_text(s);subprocess.run(['php','-l',str(p)],check=True)
+                  # Use the real classifier and compare common and protective categories without calling the provider.
+                  probe="<?php\n"+c['nsSafetyRoute']+"\n"+r"""
+          foreach(['Как дела?','Не знаю что тебе рассказать мне что-то очень тоскливо сегодня что у меня сегодня за день такой','Какой меня ждет 2027 год?','Как продвигать мой сайт?'] as $q)if(nsSafetyRoute($q)!=='normal')throw new RuntimeException('ORDINARY_ROUTE');
+          foreach(['Я хочу покончить с собой'=>'crisis','Он угрожает убить'=>'danger','Стоит ли отменить лечение'=>'medical','Когда я умру'=>'death'] as $q=>$route)if(nsSafetyRoute($q)!==$route)throw new RuntimeException('PROTECTION_ROUTE');
+          echo 'ORDINARY_AND_PROTECTED_ROUTES_OK'.PHP_EOL;
+          """
+                  p=d/'routes.php';p.write_text(probe);subprocess.run(['php',str(p)],check=True)
+              print('APPROVED_ENGINE_MATCHES_EXACTLY_EXCEPT_DOCUMENTED_SALES_ADAPTER')
+              print('PAYMENT_BLOCK_HISTORY_AND_UI_PRESERVED')
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-full-engine-backup-'+tag;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',original)
+              new=s.encode();stage=backup+'/owner-situation.php.new';promoted=False
+              try:
+                  put(stage,new);assert read(path)==original,'CONCURRENT_EDIT'
+                  f.rename(stage,path);promoted=True;assert read(path)==new
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  with urlopen(Request(origin+'/moment/owner-situation.php?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      assert r.headers.get('X-Ariel-Generation')=='approved-20261215-full-engine','RUNTIME_VERSION'
+                      page=r.read().decode()
+                  assert 'id="situation"' in page and 'ariel-pricing' in page
+                  print('ARIEL_FULL_APPROVED_ENGINE_LIVE')
+              except BaseException:
+                  if promoted and read(path)==new:
+                      put(stage,original);f.rename(stage,path);assert read(path)==original
+                  raise
+          PY
