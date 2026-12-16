@@ -35,15 +35,20 @@ jobs:
                       if 'niCloudCall(' in l or 'nsSmallTalk(' in l or 'function nsDialogValidate(' in l:print('ANCHOR',l[:400])
               current=read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php')
               show('LIVE',current)
-              root=home+'/site-safeguard-backups'
-              names=sorted([n for n in ls(root) if n.startswith('situation-')])
-              print('BACKUP_NAMES',names[-35:])
-              for n in names[-25:]:
-                  folder=root+'/'+n
-                  for file in ls(folder):
-                      if 'owner-situation.php' in file and not file.endswith('.sha256'):
-                          try:show(n+'/'+file,read(folder+'/'+file))
+              for folder in ['numi-ariel-release-backup-49750743109-1','numi-ariel-paid-backup-49751927210-1','numi-ariel-lock-backup-49778019579']:
+                  root=home+'/private/'+folder
+                  files=ls(root);print('FILES',folder,files)
+                  for name in files:
+                      if 'owner-situation.php' in name and not name.endswith('.sha256'):
+                          try:
+                              saved=read(root+'/'+name);show(folder+'/'+name,saved)
+                              for fn in ['nsData','nsSmallTalk','nsRequestedCalendar','nsDialogValidate','nsNormalValidate','nsFollowValidate']:
+                                  def extract(src):
+                                      m=re.search(r'(?m)^function '+fn+r'\(',src)
+                                      if not m:return ''
+                                      end=re.search(r'(?m)^function \w+\(',src[m.end():])
+                                      return src[m.start():m.end()+end.start()] if end else ''
+                                  print('FUNCTION_MATCH',fn,extract(saved)==extract(current))
                           except (ValueError,UnicodeError,ftplib.Error):pass
                           break
-              print('PRIVATE_BACKUP_NAMES',[n for n in ls(home+'/private') if 'ariel' in n and 'backup' in n][-25:])
           PY
