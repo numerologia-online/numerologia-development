@@ -1,0 +1,113 @@
+name: Apply approved Ariel appearance to the sole active page
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-compact-ui-final.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  appearance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Transfer presentation only from the archived approved interface
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              target=web+'moment/owner-situation.php'
+              source=home+'/private/numi-ariel-retired-customer-copy-49835014842-1/ariel.php.bak'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              def one(p,s):
+                  matches=list(re.finditer(p,s,re.S));assert len(matches)==1,(p,len(matches));return matches[0].group()
+              old=read(target)
+              assert hashlib.sha256(old).hexdigest()=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1'
+              ref=read(source).decode()
+              s=old.decode()
+              protected={p:read(p) for p in [web+'index.html',home+'/private/numi-account-20261031/ariel-sales.php']}
+              for path in [web+'moment/ariel.php',web+'moment/ariel-original.php']:
+                  try:read(path)
+                  except ftplib.error_perm as e:assert str(e).startswith('550')
+                  else:raise RuntimeError('DUPLICATE_PAGE_EXISTS')
+              changes=[]
+              def swap(before,after):
+                  global s
+                  assert s.count(before)==1, before[:120]
+                  s=s.replace(before,after,1);changes.append((before,after))
+              header='<header class="hero"><h1 class="plain-title">10 шагов к решению<span>проблемы</span></h1><div class="hero-rule" aria-hidden="true"></div></header>'
+              assert 'Персональный онлайн-помощник' not in header and 'Вместе разберёмся' not in header and '10 шагов к решению' in header and '<?' not in header
+              swap(one(r'<header class="hero">.*?</header>',s),header)
+              intro='<p class="ariel-form-intro">Твоя онлайн-помощница Ариэль поможет сформулировать нужные вопросы и найти ответы.</p>'
+              assert 'Твоя онлайн-помощница Ариэль поможет сформулировать нужные вопросы и найти ответы.' in intro and '<?' not in intro
+              swap(one(r'<label for="situation"[^>]*>Расскажи, что тебя тревожит</label><p class="ariel-form-intro"[^>]*>.*?</p>',s),intro)
+              # A static tariff reference only. The owner is still free; no paid code is imported.
+              progress=one(r'<div class="progress" id="progress">.*?</div></div>',s)
+              rates='<div class="card ariel-approved-rates" aria-label="Тарифы для покупателей"><div><span>Без подписки</span><strong>100 ₽</strong><span>без бонусов</span></div><div><span>Пробная за 1 ₽</span><strong>49 ₽</strong><span>без бонусов</span></div><div><span>Клуб за 490 ₽</span><strong>49 ₽</strong><span>до 100% бонусами</span></div><div><span>Премиум за 990 ₽</span><strong>29 ₽</strong><span>до 100% бонусами</span></div></div>'
+              swap(progress,progress+'\n'+rates)
+              # CSS is taken only from the approved archived presentation, never PHP or JS.
+              css=one(r'<style>.*?</style>',s)
+              assert '<?' not in css and '<script' not in css.lower()
+              css=css.replace('</style>',"""
+          .ariel-approved-rates{padding:9px 12px;margin:0 0 5px;color:#754a60;font-size:12px;line-height:1.45}
+          .ariel-approved-rates{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;column-gap:6px;align-items:baseline}
+          .ariel-approved-rates>div{display:contents}
+          .ariel-approved-rates strong{text-align:right;font-weight:750}
+          .ariel-form-intro{text-align:left;margin:0 0 9px;max-width:none}
+          @media(max-width:350px){.ariel-approved-rates{font-size:11px;padding:8px 9px}.ariel-approved-rates{column-gap:4px}}
+          </style>""")
+              swap(one(r'<style>.*?</style>',s),css)
+              swap('<button id="submit" type="submit">Поговорить с Ариэль</button>','<button id="submit" type="submit">Получить ответ</button>')
+              swap("btn.textContent='Поговорить с Ариэль'","btn.textContent='Получить ответ'")
+              # Reverse the six presentation edits and demand exact equality with the approved original.
+              undo=s
+              for before,after in reversed(changes):
+                  assert undo.count(after)==1
+                  undo=undo.replace(after,before,1)
+              assert undo.encode()==old
+              assert s.split('<!doctype html>',1)[0]==old.decode().split('<!doctype html>',1)[0]
+              js=one(r'<script>.*?</script>',s)
+              assert js.replace("btn.textContent='Получить ответ'","btn.textContent='Поговорить с Ариэль'")==one(r'<script>.*?</script>',old.decode())
+              assert one(r'<section id="safety-panel".*?</section>',s)==one(r'<section id="safety-panel".*?</section>',old.decode())
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)
+                  (p/'owner-situation.php').write_text(s)
+                  subprocess.run(['php','-l',str(p/'owner-situation.php')],check=True)
+                  (p/'ui.js').write_text(js[8:-9])
+                  subprocess.run(['node','--check',str(p/'ui.js')],check=True)
+              print('ONLY_PRESENTATION_CHANGED; PHP_AND_SAFETY_MARKUP_EXACT; JS_ONLY_BUTTON_LABEL_CHANGED',flush=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              archive=home+'/private/numi-ariel-appearance-backup-'+tag
+              f.mkd(archive);put(archive+'/owner-situation.php.bak',old)
+              stage=archive+'/owner-situation.php.new';new=s.encode();promoted=False
+              try:
+                  put(stage,new);assert read(target)==old
+                  for p,d in protected.items():assert read(p)==d
+                  f.rename(stage,target);promoted=True
+                  assert read(target)==new
+                  for p,d in protected.items():assert read(p)==d
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  try:
+                      with urlopen(Request(origin+'/moment/owner-situation.php?check=1&v='+tag),timeout=15):raise RuntimeError('OWNER_GATE_MISSING')
+                  except HTTPError as e:assert e.code==403
+                  print('APPROVED_APPEARANCE_LIVE_ONLY_OWNER_PAGE; NO_PAYMENT_OR_ENGINE_CHANGES',flush=True)
+              except BaseException:
+                  if promoted and read(target)==new:
+                      put(stage,old);f.rename(stage,target);assert read(target)==old
+                  raise
+          PY
