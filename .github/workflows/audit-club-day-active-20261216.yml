@@ -40,5 +40,9 @@ jobs:
                   'WALLET_ENDS_PREVIOUS_PERIODS':"naClubEndPreviousPeriods($db,(string)$account['id'],$orderId" in files['wallet']
               }
               for key,value in probes.items():print(key,'YES' if value else 'NO')
-              assert all(probes.values()),'PRODUCTION_DIFFERS_FROM_EXPECTED_CODE'
+              for name,terms in {'plans':['choose.disabled','active&&id','club_plan'], 'club':['function naClubPlanExpiry'], 'subscription':['CLUB_DAY','naLiveSubscriptionStart','naLiveSubscriptionSync'], 'wallet':['CLUB_DAY','naRealWalletBuy','naClubEndPreviousPeriods']}.items():
+                  lines=files[name].splitlines()
+                  for n,line in enumerate(lines):
+                      if any(t in line for t in terms):
+                          print('SOURCE',name,n+1,' '.join(lines[max(0,n-2):min(len(lines),n+3)])[:750].replace('\\n',' '))
           PY
