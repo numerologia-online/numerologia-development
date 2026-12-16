@@ -1,0 +1,73 @@
+name: Retire temporary Ariel preview only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-retire-temporary-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  retire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Archive temporary preview without changing public or owner Ariel
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,hashlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              private=home+'/private/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def opt(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              protected={p:read(web+p) for p in ['index.html','moment/owner-situation.php','moment/ariel.php']}
+              assert hashlib.sha256(protected['moment/owner-situation.php']).hexdigest()=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1'
+              for p,b in protected.items():
+                  assert b'ariel-original.php' not in b and b'ariel-original-transport.php' not in b and b'numi-ariel-original-20261215' not in b,p
+              preview=web+'moment/ariel-original.php'
+              transport=web+'moment/ariel-original-transport.php'
+              old=read(preview);module=read(transport)
+              assert b'numi_ariel_original_20261215' in old and b'naTestOwner' in old
+              assert b'function nsArielTransport(' in module
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              archive=private+'numi-ariel-retired-preview-'+tag
+              f.mkd(archive)
+              moves=[(preview,archive+'/ariel-original.php.bak'),(transport,archive+'/ariel-original-transport.php.bak'),(private+'numi-ariel-original-20261215',archive+'/isolated-libraries')]
+              done=[]
+              try:
+                  for src,dst in moves:
+                      f.rename(src,dst);done.append((src,dst))
+                  assert opt(preview) is None and opt(transport) is None
+                  assert read(moves[0][1])==old and read(moves[1][1])==module
+                  for p,b in protected.items():assert read(web+p)==b,p
+                  print('TEMPORARY_PREVIEW_ARCHIVED; ALL_THREE_PROTECTED_FILES_BYTE_IDENTICAL',flush=True)
+              except BaseException:
+                  for src,dst in reversed(done):f.rename(dst,src)
+                  raise
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          try:
+              with urlopen(Request(origin+'/moment/ariel-original.php?check=retired',headers={'Cache-Control':'no-cache'}),timeout=15) as r:
+                  body=r.read()
+                  assert b'"owner":true' not in body and b'id="situation"' not in body
+                  print('RETIRED_HTTP_FALLBACK',r.status)
+          except HTTPError as e:
+              print('RETIRED_HTTP_STATUS',e.code)
+              assert e.code in [403,404,410]
+          print('RETIREMENT_VERIFIED',flush=True)
+          PY
