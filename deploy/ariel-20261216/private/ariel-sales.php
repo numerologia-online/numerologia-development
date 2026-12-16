@@ -60,6 +60,15 @@ function arielPurchase(PDO $db,array $account,string $cid,int $step,int $expecte
     $accountId=(string)$account['id'];$resource=arielResource($cid,$step);
     if(!arielReady($db,$accountId,$resource))throw new RuntimeException('REAL_MATERIAL_NOT_READY');
     $already=naRealWalletHasAccess($db,$account,'ariel_question',$resource);
+    if($already){
+        $q=$db->prepare("SELECT e.id FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
+          WHERE e.account_id=? AND e.product_code='ariel_question' AND e.resource_id=? AND e.status='active'
+          AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP()) AND o.status='paid' AND o.verified_at IS NOT NULL
+          AND o.provider IN ('real_wallet','referral_bonus') LIMIT 1");
+        $q->execute([$accountId,$resource]);$entitlement=$q->fetchColumn();
+        if(!$entitlement)throw new RuntimeException('REAL_MATERIAL_NOT_READY');
+        return ['already_purchased'=>true,'entitlement_id'=>$entitlement,'balance_kopeks'=>naRealWalletBalance($db,$accountId)];
+    }
     $plan=arielPlan($db,$accountId);$price=arielPrice($plan);
     if(!$already&&$expected!==$price)throw new RuntimeException('REAL_PRICE_CHANGED');
     if(!$already&&($bonus<0||$bonus>$price||($bonus>0&&!in_array($plan,['month','max'],true))))throw new RuntimeException('REAL_PRICE_CHANGED');
