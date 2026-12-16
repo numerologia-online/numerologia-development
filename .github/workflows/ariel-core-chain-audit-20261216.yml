@@ -1,0 +1,37 @@
+name: Check core change reachability for Ariel preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-core-chain-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Compare changed shared code without modifying website
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,difflib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              priv=home+'/private/numi-account-20261031/'
+              snap=home+'/private/numi-ariel-release-backup-49750743109-1/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              for n in ['core.php','wallet-real-worker.php','referral-redemptions.php']:
+                  a=read(snap+'private__'+n+'.bak').splitlines();b=read(priv+n).splitlines()
+                  sm=difflib.SequenceMatcher(None,a,b,autojunk=False)
+                  for op,i,j,k,l in sm.get_opcodes():
+                      if op=='equal':continue
+                      fn=[v.strip() for v in b[:k+1] if re.match(r'\s*function \w+\(',v)]
+                      print('CHANGED_FUNCTION',n,fn[-1][:160] if fn else 'TOP_LEVEL',op)
+                      for line in b[max(0,k-4):min(len(b),l+4)]:
+                          if not re.search(r'password|secret|api.key|authorization|token|credential',line,re.I):print('CONTEXT',line[:250])
+              print('READ_ONLY_COMPLETE')
+          PY
