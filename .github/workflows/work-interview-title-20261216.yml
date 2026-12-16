@@ -1,0 +1,90 @@
+name: Rename interview question only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/work-interview-title-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish title only and verify
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,re,time,copy,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          oldtitle='Благоприятен ли момент для собеседования?'
+          newtitle='Благоприятен ли день для собеседования?'
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()+'/moment/'
+          def http(p):
+              with urlopen(Request(origin+p+'?verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'}),timeout=25) as r:return r.read()
+          def patch(raw,php=False):
+              s=raw.decode()
+              data=s.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0] if php else s
+              obj=json.loads(data);expected=copy.deepcopy(obj)
+              rows=expected if php else expected['questions']
+              q=[q for q in rows if q['id']=='work-002']
+              assert len(q)==1 and q[0]['title']==oldtitle
+              q[0]['title']=newtitle
+              assert s.count(oldtitle)==1
+              s=s.replace(oldtitle,newtitle)
+              result=s.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0] if php else s
+              assert json.loads(result)==expected,'NON_TITLE_CHANGE'
+              return s.encode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              base=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              paths=[base+'moment-work25.php',web+'questions.json',web+'moment.js',web+'index.html']
+              before={p:read(p) for p in paths}
+              assert http('questions.json')==before[paths[1]]
+              status=json.loads(http('sales-status.php'));assert status.get('work25') is True
+              after={paths[0]:patch(before[paths[0]],True),paths[1]:patch(before[paths[1]])}
+              js,n=re.subn(r'questions\.json\?v=[\w-]+','questions.json?v=work-interview-day-20261216',before[paths[2]].decode())
+              assert n==1,'CATALOG_CACHE'
+              after[paths[2]]=js.encode()
+              html=before[paths[3]].decode()
+              assert html.count(oldtitle)<=1
+              html=html.replace(oldtitle,newtitle)
+              html,n=re.subn(r'(src="\./moment\.js\?v=)[^"]+(")',r'\g<1>work-interview-day-20261216\2',html)
+              assert n==1,'JS_CACHE'
+              after[paths[3]]=html.encode()
+              with tempfile.TemporaryDirectory() as td:
+                  for i,cmd in [(0,['php','-l']),(2,['node','--check'])]:
+                      p=pathlib.Path(td)/paths[i].rsplit('/',1)[1];p.write_bytes(after[paths[i]])
+                      subprocess.run(cmd+[str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-work-title-backup-'+tag;f.mkd(backup)
+              for p in paths:put(backup+'/'+p.rsplit('/',1)[1],before[p])
+              staged={};done=[]
+              try:
+                  for p in paths:
+                      staged[p]=backup+'/'+p.rsplit('/',1)[1]+'.new'
+                      put(staged[p],after[p])
+                  for p in paths:assert read(p)==before[p],'CONCURRENT_EDIT'
+                  for p in paths:
+                      assert read(p)==before[p],'CONCURRENT_EDIT'
+                      f.rename(staged[p],p);done.append(p);assert read(p)==after[p]
+                  for p in paths[1:]:assert http(p.rsplit('/',1)[1])==after[p],'PUBLIC_READBACK'
+                  assert json.loads(http('sales-status.php'))==status,'STATUS_CHANGED'
+                  print('WORK_INTERVIEW_TITLE_PUBLIC_OK; POINTS_PROMPT_AND_SALES_UNCHANGED')
+              except BaseException:
+                  for p in reversed(done):
+                      if read(p)==after[p]:
+                          put(staged[p]+'.restore',before[p]);f.rename(staged[p]+'.restore',p)
+                  raise
+          PY

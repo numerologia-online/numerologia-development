@@ -25,7 +25,7 @@ function momWorkQuestions(): array {
   {
     "id": "work-002",
     "category": "work",
-    "title": "Благоприятен ли момент для собеседования?",
+    "title": "Благоприятен ли день для собеседования?",
     "mode": "self",
     "indicators": [
       "day",
