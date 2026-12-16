@@ -1,0 +1,30 @@
+name: Compare every function in Ariel dependencies
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-dependency-symbol-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Hash function definitions only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              for name in ['moment-love001.php','intimacy-live.php']:
+                  b=io.BytesIO();f.retrbinary('RETR '+home+'/private/numi-account-20261031/'+name,b.write)
+                  t=b.getvalue().decode()
+                  print('FILE_SHA',name,hashlib.sha256(b.getvalue()).hexdigest())
+                  for m in re.finditer(r'^function (\w+)\(.*?(?=^function |\Z)',t,re.M|re.S):
+                      print('SYMBOL_SHA',m[1],hashlib.sha256(m[0].encode()).hexdigest())
+              print('READ_ONLY_COMPLETE')
+          PY
