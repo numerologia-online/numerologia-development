@@ -84,11 +84,21 @@ jobs:
               dst=(dst*(1-a[...,None])+cv2.GaussianBlur(dst,(0,0),7)*a[...,None]).round().astype(np.uint8)
               out=Image.fromarray(dst);d=ImageDraw.Draw(out)
               gap=round(h*.022)
+              if heart is not None:
+                  hh=round(h*.22)
+                  heart=heart.resize((round(heart.width*hh/heart.height),hh),Image.Resampling.LANCZOS)
+                  reserve=heart.width+round(w*.012)+2
+                  maxw=min(maxw,(w*protect-w*.035-reserve)/w)
+              else:
+                  reserve=0
               for size in range(round(target*w/1440),39,-1):
                   f=ImageFont.truetype(FONT,size)
                   boxes=[d.textbbox((0,0),t,font=f) for t in lines]
                   total=sum(z[3]-z[1] for z in boxes)+gap*(len(lines)-1)
-                  if max(z[2]-z[0] for z in boxes)<=w*maxw and total<=h*.72:break
+                  if max(z[2]-z[0] for z in boxes)<=w*maxw and total<=h*.72:
+                      if heart is not None:
+                          cx=(w*.035+w*protect-reserve)/(2*w)
+                      break
               else:raise RuntimeError('TITLE_FIT '+mode)
               y=cy*h-total/2
               for t,z in zip(lines,boxes):
@@ -97,7 +107,6 @@ jobs:
                   d.text((x,y-z[1]),t,font=f,fill=(10,65,47))
                   y+=z[3]-z[1]+gap
               if heart is not None:
-                  hh=round(h*.22);heart=heart.resize((round(heart.width*hh/heart.height),hh),Image.Resampling.LANCZOS)
                   hx=round(cx*w+(boxes[0][2]-boxes[0][0])/2+w*.012);hy=round(cy*h-hh/2)
                   assert hx+heart.width<=round(w*protect)
                   out.paste(heart,(hx,hy),heart)
