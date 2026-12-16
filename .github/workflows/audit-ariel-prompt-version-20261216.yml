@@ -1,0 +1,49 @@
+name: Compare Ariel live prompt with yesterday's backups
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-ariel-prompt-version-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Compare prompt hashes only, no paid requests
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode()
+              def ls(p):
+                  try:return [n.rsplit('/',1)[-1] for n in f.nlst(p)]
+                  except ftplib.all_errors:return []
+              def parts(s):
+                  return {k:re.findall(r"\$"+k+r"=<<<'([A-Z]+)'\n(.*?)\n\1;",s,re.S) for k in ['prompt','dialogRules']}
+              def show(label,s):
+                  print('VERSION',label)
+                  for k,values in parts(s).items():
+                      for _,v in values:print('HASH',k,hashlib.sha256(v.encode()).hexdigest(),'LENGTH',len(v))
+                  for l in s.splitlines():
+                      if 'niCloudCall(' in l or 'nsSmallTalk(' in l or 'function nsDialogValidate(' in l:print('ANCHOR',l[:400])
+              current=read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php')
+              show('LIVE',current)
+              root=home+'/site-safeguard-backups'
+              names=sorted([n for n in ls(root) if n.startswith('situation-')])
+              print('BACKUP_NAMES',names[-35:])
+              for n in names[-25:]:
+                  folder=root+'/'+n
+                  for file in ls(folder):
+                      if 'owner-situation.php' in file and not file.endswith('.sha256'):
+                          try:show(n+'/'+file,read(folder+'/'+file))
+                          except (ValueError,UnicodeError,ftplib.Error):pass
+                          break
+              print('PRIVATE_BACKUP_NAMES',[n for n in ls(home+'/private') if 'ariel' in n and 'backup' in n][-25:])
+          PY
