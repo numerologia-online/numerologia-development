@@ -1,0 +1,60 @@
+name: Compare two original December 15 Ariel versions on identical ordinary question
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-historical-style-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Test original historical variants in isolation
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,tempfile,pathlib,subprocess
+          with tempfile.TemporaryDirectory() as td:
+              d=pathlib.Path(td)
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+                  home=f.pwd().rstrip('/')
+                  priv=home+'/private/numi-account-20261031/'
+                  def read(p):
+                      b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+                  for n in ['intimacy-live.php','intimacy-live-config.php','moment-love001.php']:
+                      p=d/n;p.write_bytes(read(priv+n));p.chmod(0o600)
+                      try:print('DEPENDENCY_MTIME',n,f.sendcmd('MDTM '+priv+n).split()[-1])
+                      except ftplib.all_errors:pass
+                  live=read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php')
+                  evening=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak')
+                  earlier=read(home+'/site-safeguard-backups/situation-ariel-role-20261215T090948Z/old.php')
+                  print('LIVE_EQUALS_EVENING',live==evening)
+              for label,source in [('EVENING',evening),('EARLIER',earlier)]:
+                  src=source.decode()
+                  def section(a,b):
+                      start=src.index(a);return src[start:src.index(b,start)]
+                  funcs=section('function nsReply(','try {\n    require dirname(__DIR__,3)')
+                  fixture=r"""
+          require_once __DIR__.'/moment-love001.php';
+          $today='2026-12-15';$s='Я долго готовлю свой сайт и боюсь начать продвижение. Как мне его продвигать?';$body=['birth'=>'01.02.1990','other'=>''];$final=false;$nextStep=1;$state=['cleared'=>false];$isFollow=false;$history=[];$clarification='';$previous='';$riskText=$s;$route='normal';
+          """
+                  script="<?php\n"+funcs+"\n"+fixture+"\n"+section('$birthRaw=','$saveTurn=')+"\n"+section('$prompt=<<<',"        if(function_exists('set_time_limit'))")+r"""
+          $messages=[['role'=>'system','content'=>$prompt."\n\n".$dialogRules],['role'=>'user','content'=>json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];
+          try{
+              $text=niCloudCall($messages,2800,'google/gemini-3-flash-preview','nsDialogValidate');
+              echo 'SAMPLE '.json_encode($text,JSON_UNESCAPED_UNICODE).PHP_EOL;
+          }catch(Throwable $e){
+              echo 'RESULT '.(preg_match('/\A[A-Z_0-9]{2,100}\z/D',$e->getMessage())?$e->getMessage():get_class($e)).PHP_EOL;
+          }
+          """
+                  p=d/'probe.php';p.write_text(script);p.chmod(0o600)
+                  result=subprocess.run(['php',str(p)],capture_output=True,text=True,timeout=105)
+                  for l in result.stdout.splitlines():
+                      if l.startswith(('SAMPLE ','RESULT ')):print(label,l)
+                  print('EXIT',label,result.returncode)
+              print('PRODUCTION_UNCHANGED')
+          PY
