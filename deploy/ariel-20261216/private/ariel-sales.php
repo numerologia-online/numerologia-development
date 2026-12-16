@@ -64,7 +64,7 @@ function arielPurchase(PDO $db,array $account,string $cid,int $step,int $expecte
     if(!$already&&$expected!==$price)throw new RuntimeException('REAL_PRICE_CHANGED');
     if(!$already&&($bonus<0||$bonus>$price||($bonus>0&&!in_array($plan,['month','max'],true))))throw new RuntimeException('REAL_PRICE_CHANGED');
     if(!$already&&($bonus>nrAvailable($db,$accountId)||$price-$bonus>naRealWalletBalance($db,$accountId)))throw new RuntimeException('REAL_INSUFFICIENT_BALANCE');
-    $GLOBALS['numi_ariel_internal']=['account'=>$accountId,'db'=>$db];
+    $GLOBALS['numi_ariel_internal']=['account'=>$accountId,'db'=>$db,'expected'=>$expected];
     try{
         $input=['product_code'=>'ariel_question','consultation_id'=>$cid,'ariel_step'=>$step,'use_bonus'=>$bonus>0,'expected_bonus_kopeks'=>$bonus];
         return naRealWalletBuy($db,$account,naRealWalletConfig(),$input,'ariel-'.$cid.'-'.$step,
