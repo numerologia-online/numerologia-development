@@ -33,5 +33,18 @@ jobs:
               for i,l in enumerate(lines):
                   if any(k in l for k in ['expected_bonus_kopeks','REAL_PRICE_CHANGED','REAL_INSUFFICIENT_BALANCE','arielPurchase($db','arielPricing($db','bonus_kopeks','Не удалось получить ответ','catch(Throwable','nsReply(409','arielPlan(']):
                       if not any(k in l.lower() for k in ['api_key','secret_key','password','token=']):print('LINE',i+1,l[:700])
+              for i,l in enumerate(lines):
+                  if (i<100 and ('require' in l or 'include' in l)) or 520<=i<=557:
+                      if not any(k in l.lower() for k in ['api_key','secret_key','password','token=']):print('SERVER',i+1,l[:1200])
+              private=home+'/private/numi-account-20261031/'
+              for name in f.nlst(private):
+                  if re.search(r'ariel[^/]*\.php
+          PY
+,name,re.I):
+                      print('ARIEL_MODULE',name.rsplit('/',1)[-1])
+                      if re.search(r'config|secret|credential',name,re.I):continue
+                      code=read(private+name.rsplit('/',1)[-1])
+                      for i,l in enumerate(code.splitlines()):
+                          if not any(k in l.lower() for k in ['api_key','secret_key','password','token=']):print('MODULE',i+1,l[:1200])
               print('ARIEL_BONUS_READ_ONLY_COMPLETE')
           PY
