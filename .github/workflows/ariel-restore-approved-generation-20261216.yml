@@ -1,0 +1,94 @@
+name: Restore approved December 15 Ariel generation without touching payments
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-restore-approved-generation-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Restore exact approved sections and verify runtime
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              old=read(path);live=old.decode()
+              approved=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak').decode()
+              def section(s,a,b):
+                  i=s.index(a);j=s.index(b,i);return s[i:j]
+              def sha(s):return hashlib.sha256(s.encode()).hexdigest()
+              def replace_section(s,a,b,source):
+                  return s.replace(section(s,a,b),section(source,a,b),1)
+              def prompt(s,name,tag):
+                  return section(s,'$'+name+"=<<<'"+tag+"'\n",'\n'+tag+';') .split('\n',1)[1]
+              assert sha(prompt(approved,'prompt','PROMPT'))=='32beacab0f867a342deae2e92007a84e6155e959f78f57217d7a8bd9210e264b','UNEXPECTED_BACKUP'
+              assert sha(prompt(approved,'dialogRules','RULES'))=='2bb476b5d4d85c3021711b27cec11878ef555cd87871858ad205a92b913f988b','UNEXPECTED_RULES'
+              # Restore the exact approved calculation, payload and validation code, without replacing authentication, payment or storage.
+              parts=[('function nsData(','function nsConsultState('),('function nsNormalValidate(','try {\n    require dirname(__DIR__,3)'),('$birthRaw=','$saveTurn='),('$prompt=<<<', "        if(function_exists('set_time_limit'))")]
+              s=live
+              for a,b in parts:
+                  print('APPROVED_SECTION',a,section(live,a,b)==section(approved,a,b))
+                  s=replace_section(s,a,b,approved)
+              # Use the exact original invocation through one shared function for all new answers.
+              call=re.search(r"(?m)^\s*\$answer=(niCloudCall\(\[\['role'=>'system'.+?\));$",approved)
+              assert call,'APPROVED_CALL_MISSING'
+              expression=call.group(1)
+              assert s.count(expression)==1,'LIVE_CALL_AMBIGUOUS'
+              helper="function nsApprovedGeneration(array $data,string $prompt,string $dialogRules,bool $isFollow,bool $final): string {\n    return "+expression+";\n}\n"
+              s=s.replace(expression,"nsApprovedGeneration($data,$prompt,$dialogRules,$isFollow,$final)",1)
+              anchor='function nsNormalValidate('
+              assert s.count(anchor)==1
+              s=s.replace(anchor,helper+anchor,1)
+              # Verify live execution of this revision by a harmless response header, not just file upload.
+              header="    header('X-Robots-Tag: noindex, nofollow');"
+              assert s.count(header)==1
+              s=s.replace(header,header+"\n    header('X-Ariel-Generation: approved-20261215-r1');",1)
+              # Prove changes are confined to the generation section and the revision header.
+              assert section(live,'        if(!$owner){','        $state[\'last_hash\']')==section(s,'        if(!$owner){','        $state[\'last_hash\']'),'PAYMENT_CHANGED'
+              assert live[live.lower().index('<!doctype html>'):]==s[s.lower().index('<!doctype html>'):],'INTERFACE_CHANGED'
+              assert prompt(s,'prompt','PROMPT')==prompt(approved,'prompt','PROMPT')
+              assert prompt(s,'dialogRules','RULES')==prompt(approved,'dialogRules','RULES')
+              assert section(s,'$birthRaw=','$saveTurn=')==section(approved,'$birthRaw=','$saveTurn=')
+              # No model call: compare the arguments of the old invocation and restored function using a stub.
+              with tempfile.TemporaryDirectory() as td:
+                  d=pathlib.Path(td)
+                  file=d/'owner-situation.php';file.write_text(s);subprocess.run(['php','-l',str(file)],check=True)
+                  probe=d/'test.php'
+                  fixture="<?php\nfunction niCloudCall(...$args): string {return json_encode($args,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);}\n"+helper+"\n$prompt='approved';$dialogRules='rules';$data=['главный_запрос'=>'Тест','показатели_клиента'=>['все_31_точки_матрицы_22'=>range(1,31)]];\nforeach([[false,false],[false,true],[true,true]] as [$isFollow,$final]){if("+expression+"!==nsApprovedGeneration($data,$prompt,$dialogRules,$isFollow,$final))throw new RuntimeException('REQUEST_MISMATCH');}\necho 'APPROVED_REQUEST_ARGS_MATCH_3_MODES'.PHP_EOL;\n"
+                  probe.write_text(fixture);subprocess.run(['php',str(probe)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-approved-generation-backup-'+tag;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              new=s.encode();stage=backup+'/owner-situation.php.new';promoted=False
+              try:
+                  put(stage,new);assert read(path)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,path);promoted=True;assert read(path)==new
+                  with urlopen(Request(origin+'/moment/owner-situation.php?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      assert r.headers.get('X-Ariel-Generation')=='approved-20261215-r1','RUNTIME_VERSION_NOT_CONFIRMED'
+                      page=r.read().decode()
+                  assert 'id="situation"' in page and 'ariel-pricing' in page and 'ariel-recent' not in page
+                  print('ARIEL_APPROVED_GENERATION_PUBLISHED_RUNTIME_VERIFIED')
+              except BaseException:
+                  if promoted and read(path)==new:
+                      put(stage,old);f.rename(stage,path);assert read(path)==old
+                  raise
+          PY
