@@ -1,0 +1,78 @@
+name: Publish separate owner-only original Ariel preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-isolated-original-preview-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Stage original approved code in separate preview, retain existing authorization
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,hashlib,subprocess,tempfile
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              priv=home+'/private/numi-account-20261031/'
+              isolated=home+'/private/numi-ariel-original-20261215/'
+              target=web+'ariel-original.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              def opt(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def syntax(b):
+                  with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+                      tmp.write(b);tmp.flush();subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+              old=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak')
+              assert hashlib.sha256(old).hexdigest()=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1'
+              current=read(web+'owner-situation.php')
+              source=old.decode()
+              replacements=[('/private/numi-account-20261031/moment-love001.php','/private/numi-ariel-original-20261215/moment-love001.php'),("$_SESSION['numi_situation']","$_SESSION['numi_ariel_original_20261215']"),("session_name('numi_situation_preview')","session_name('numi_ariel_original_20261215')"),("fetch('./owner-situation.php'","fetch('./ariel-original.php'")]
+              for a,b in replacements:
+                  assert a in source
+                  source=source.replace(a,b)
+              assert "if(!naTestOwner($account))" in source and "ORIGIN_DENIED" in source
+              assert "nsSafetyPrompt()" in source and "nsSafetyRoute(" in source
+              assert source[source.index('$prompt=<<<'):source.index("        if(function_exists('set_time_limit'))")]==old.decode()[old.decode().index('$prompt=<<<'):old.decode().index("        if(function_exists('set_time_limit'))")]
+              data=source.encode();syntax(data)
+              libs={}
+              for n in ['moment-love001.php','intimacy-live.php','intimacy-practical-engine.php','intimacy-comic-verdict.php']:
+                  libs[n]=read(priv+n);syntax(libs[n])
+              assert hashlib.sha256(libs['moment-love001.php']).hexdigest()=='c832615f8164af944df52d799837884e13776eddf1acbc8adfe3051419fa0427'
+              assert hashlib.sha256(libs['intimacy-live.php']).hexdigest()=='c7b375de15a7147d6d078ec2ab02d6846c70418487d3120274370ffe6f826a62'
+              # Use existing provider configuration without copying credentials.
+              libs['intimacy-live-config.php']=b"<?php\nreturn require dirname(__DIR__).'/numi-account-20261031/intimacy-live-config.php';\n"
+              syntax(libs['intimacy-live-config.php'])
+              assert opt(target) is None,'PREVIEW_ALREADY_EXISTS'
+              f.mkd(isolated.rstrip('/'))
+              for n,b in libs.items():put(isolated+n,b)
+              put(target,data)
+              assert read(web+'owner-situation.php')==current
+              print('ORIGINAL_PROMPT_UNCHANGED_OWNER_AUTH_AND_SAFETY_RETAINED',flush=True)
+              print('ISOLATED_GENERATION_LIBRARIES_AND_SESSION_PUBLISHED',flush=True)
+              print('EXISTING_PAGE_AND_PAYMENTS_UNCHANGED',flush=True)
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          try:
+              with urlopen(Request(origin+'/moment/ariel-original.php?check=1',headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as r:
+                  print('UNEXPECTED_GUEST_STATUS',r.status)
+                  raise RuntimeError('GUEST_ACCESS_NOT_DENIED')
+          except HTTPError as e:
+              print('GUEST_STATUS',e.code)
+              assert e.code==403
+          print('OWNER_ONLY_PREVIEW_READY',flush=True)
+          PY
