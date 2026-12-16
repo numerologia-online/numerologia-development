@@ -1,0 +1,65 @@
+name: Audit actual Ariel HTTP route and duplicate copies
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-ariel-runtime-route-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Compare browser route with server copies, no model calls
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,json
+          from urllib.request import urlopen,Request
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def ls(p):
+                  try:return [n.rsplit('/',1)[-1] for n in f.nlst(p) if n.rsplit('/',1)[-1] not in ('.','..')]
+                  except ftplib.all_errors:return []
+              origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+              req=Request(origin+'/moment/owner-situation.php?ariel-audit=20261216',headers={'Cache-Control':'no-cache'})
+              with urlopen(req,timeout=20) as r:
+                  html=r.read().decode();print('HTTP_FINAL_URL',r.url)
+              # Compare browser script, not only the FTP file.
+              def scripts(s):return re.findall(r'<script\b[^>]*>(.*?)</script>',s,re.S|re.I)
+              livejs=scripts(html)
+              print('HTTP_SCRIPT_HASHES',[digest(x.encode()) for x in livejs])
+              for s in livejs:
+                  for i,l in enumerate(s.splitlines()):
+                      if 'fetch(' in l or 'function request(' in l or 'function send(' in l:
+                          print('HTTP_REQUEST',i+1,l[:450])
+              roots=ls(home+'/www');print('WWW_ROOTS',roots)
+              for n in roots:
+                  folder=home+'/www/'+n
+                  for file in ['moment/owner-situation.php','moment/situation.php','moment/ariel.php','index.html']:
+                      try:
+                          b=read(folder+'/'+file);s=b.decode()
+                      except (UnicodeError,*ftplib.all_errors):continue
+                      if file=='index.html':
+                          print('HOME_LINKS',n,re.findall(r'href=["\x27]([^"\x27]*(?:situation|ariel)[^"\x27]*)["\x27]',s,re.I)[:15]);continue
+                      print('ENDPOINT',n,file,digest(b))
+                      print('SCRIPT_MATCH',n,file,[digest(x.encode()) in [digest(y.encode()) for y in livejs] for x in scripts(s)])
+                      for tag in re.finditer(r"\$(\w+)\s*=\s*<<<'([A-Z]+)'\n(.*?)\n\2;",s,re.S):
+                          if 'prompt' in tag.group(1).lower() or 'rules' in tag.group(1).lower():print('PROMPT_HASH',n,file,tag.group(1),digest(tag.group(3).encode()),len(tag.group(3)))
+                      for l in s.splitlines():
+                          if any(k in l for k in ['niCloudCall(','require_once','include_once','fetch(','$prompt=','$dialogRules=','function nsFollowValidate','function nsDialogValidate']):
+                              if not any(k in l.lower() for k in ['password','api_key','secret_key','authorization','token=']):print('ROUTE',n,l[:500])
+                  for name in ['.htaccess','moment/.htaccess']:
+                      try:
+                          s=read(folder+'/'+name).decode()
+                          for l in s.splitlines():
+                              if re.search('rewrite|redirect|handler|proxy|php|ariel|situation',l,re.I) and not re.search('password|secret|token',l,re.I):print('REWRITE',n,name,l[:350])
+                      except (UnicodeError,*ftplib.all_errors):pass
+              print('ROUTE_AUDIT_DONE')
+          PY
