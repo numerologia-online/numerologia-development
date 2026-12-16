@@ -1,0 +1,61 @@
+name: Audit live Club periods read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-live-club-periods-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Query aggregate subscription periods without account changes
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,secrets,hashlib,urllib.request,urllib.error,json
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()+'/'
+          token=secrets.token_hex(32)
+          name='moment/club-period-audit-'+secrets.token_hex(18)+'.php'
+          php="""<?php
+          declare(strict_types=1);
+          header('Cache-Control: no-store');
+          header('Content-Type: application/json');
+          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}
+          try{
+              require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
+              $db=naDB();
+              $db->exec('START TRANSACTION READ ONLY');
+              $aggregate=$db->query("SELECT
+                  COUNT(DISTINCT CASE WHEN e.expires_at>UTC_TIMESTAMP() THEN e.account_id END) AS active_accounts,
+                  COUNT(CASE WHEN e.expires_at>UTC_TIMESTAMP() THEN 1 END) AS active_entitlements,
+                  COUNT(CASE WHEN e.expires_at>UTC_TIMESTAMP() AND e.expires_at>DATE_ADD(UTC_TIMESTAMP(),INTERVAL 31 DAY) THEN 1 END) AS beyond_31_days,
+                  COUNT(CASE WHEN e.expires_at>UTC_TIMESTAMP() AND e.expires_at>DATE_ADD(UTC_TIMESTAMP(),INTERVAL 40 DAY) THEN 1 END) AS beyond_40_days,
+                  MAX(CASE WHEN e.expires_at>UTC_TIMESTAMP() THEN TIMESTAMPDIFF(HOUR,UTC_TIMESTAMP(),e.expires_at) END) AS longest_remaining_hours,
+                  COUNT(CASE WHEN e.expires_at>UTC_TIMESTAMP() AND o.verified_at IS NOT NULL AND e.expires_at>DATE_ADD(o.verified_at,INTERVAL 32 DAY) THEN 1 END) AS expiry_over_32_days_from_payment
+                  FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
+                  WHERE e.product_code='club_month' AND e.status='active' AND o.product_code='club_month' AND o.status='paid' AND o.provider IN ('real_wallet','real_subscription','referral_bonus')")->fetch(PDO::FETCH_ASSOC);
+              $db->rollBack();
+              echo json_encode(['ok'=>true,'aggregate'=>$aggregate],JSON_THROW_ON_ERROR);
+          }catch(Throwable $e){if(isset($db)&&$db->inTransaction())$db->rollBack();http_response_code(503);echo json_encode(['ok'=>false,'error'=>get_class($e)]);}
+          """.replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/'+name
+              try:
+                  f.storbinary('STOR '+path,io.BytesIO(php))
+                  req=urllib.request.Request(origin+name,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
+                  try:r=urllib.request.urlopen(req,timeout=30)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:
+                      d=json.load(r)
+                      print('CLUB_PERIOD_AGGREGATE',json.dumps(d,ensure_ascii=True))
+                      assert r.status==200 and d.get('ok') is True,'AGGREGATE_FAILED'
+              finally:
+                  f.delete(path)
+          print('DIAGNOSTIC_ROUTE_REMOVED')
+          PY
