@@ -33,5 +33,5 @@ jobs:
                       if any(x in line for x in ('owner-situation-entry','owner-situation.php?check','naTestOwner','nsOwner','owner_only','ownerOnly','OWNER_ONLY','SITUATION_OWNER','check=1','data-owner','/moment/owner-situation.php','submit','price_kopeks')):
                           print('MATCH',name,n,line[:750])
                   if name=='page':
-                      for n,line in enumerate(lines[:105],1):print('PAGE_HEAD',n,line[:700])
+                      for n,line in enumerate(lines[325:405],326):print('PAGE_GATE',n,line[:800])
           PY
