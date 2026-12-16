@@ -1,0 +1,87 @@
+name: Restore exact December 15 Ariel owner preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-exact-dec15-restore.yml']
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Restore pinned December 15 source to isolated owner-only page
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,hashlib,subprocess,tempfile
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          url='https://raw.githubusercontent.com/numerologia-online/numerologia-online/f4a56b4e0216aacf2ff728edf40a2303f3afb37e/moment/owner-situation.php'
+          raw=urlopen(Request(url,headers={'User-Agent':'Ariel-restore'}),timeout=20).read()
+          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()=='293de8b9c8b807b9bc55386d0953cd98a4ad5ac8'
+          original=raw.decode()
+          replacements=[
+              ('/private/numi-account-20261031/moment-love001.php','/private/numi-ariel-original-20261215/moment-love001.php'),
+              ("$_SESSION['numi_situation']","$_SESSION['numi_ariel_exact_20261215']"),
+              ("session_name('numi_situation_preview')","session_name('numi_ariel_exact_20261215')"),
+              ("fetch('./owner-situation.php'","fetch('./ariel-original.php'")
+          ]
+          source=original
+          for a,b in replacements:
+              assert a in source
+              source=source.replace(a,b)
+          reverse=source
+          for a,b in reversed(replacements):reverse=reverse.replace(b,a)
+          assert reverse==original
+          assert "if(!naTestOwner($account))" in source and "ORIGIN_DENIED" in source
+          assert "nsSafetyPrompt()" in source and "nsSafetyRoute(" in source
+          assert source.count('$answer=niCloudCall(')==2
+          data=source.encode()
+          with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+              tmp.write(data);tmp.flush()
+              subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+          def prompt(s):
+              return s[s.index('$prompt=<<<'):s.index("        if(function_exists('set_time_limit'))")]
+          assert prompt(original)==prompt(source)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              target=web+'ariel-original.php'
+              backup=home+'/private/numi-ariel-before-exact-dec15-restore.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def opt(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              previous=read(target)
+              main=read(web+'owner-situation.php')
+              print('PREVIOUS_PREVIEW_PROMPT_EQUALS_PINNED',prompt(previous.decode())==prompt(original),flush=True)
+              for n in ['moment-love001.php','intimacy-live.php']:
+                  b=read(home+'/private/numi-ariel-original-20261215/'+n)
+                  print('ISOLATED_LIBRARY_SHA256',n,hashlib.sha256(b).hexdigest(),flush=True)
+              if previous!=data:
+                  saved=opt(backup)
+                  assert saved is None or saved==previous
+                  if saved is None:put(backup,previous)
+                  put(target,data)
+              assert read(target)==data
+              assert read(web+'owner-situation.php')==main
+              print('EXACT_DEC15_GIT_SOURCE_PUBLISHED_WITH_ONLY_ISOLATION_RENAMES',flush=True)
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          try:
+              with urlopen(Request(origin+'/moment/ariel-original.php?check=dec15',headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as r:
+                  raise RuntimeError('GUEST_ACCESS_NOT_DENIED')
+          except HTTPError as e:
+              assert e.code==403
+          print('OWNER_ONLY_ACCESS_VERIFIED',flush=True)
+          PY
