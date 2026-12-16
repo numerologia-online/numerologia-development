@@ -1,0 +1,67 @@
+name: Check PHP opcode cache for Ariel without resetting anything
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-php-cache-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare live PHP cache metadata and deployed file
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,secrets,hashlib,json,re
+          from urllib.request import Request,urlopen
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          token=secrets.token_hex(32)
+          name='ariel-cache-check-'+secrets.token_hex(16)+'.php'
+          script=r'''<?php
+          if(!hash_equals('TOKEN',$_SERVER['HTTP_X_CACHE_CHECK']??'')){http_response_code(404);exit;}
+          header('Content-Type: application/json');header('Cache-Control: no-store');
+          $out=['php_sapi'=>PHP_SAPI,'opcache_enabled'=>ini_get('opcache.enable'),'validate_timestamps'=>ini_get('opcache.validate_timestamps'),'revalidate_freq'=>ini_get('opcache.revalidate_freq'),'file_update_protection'=>ini_get('opcache.file_update_protection')];
+          $status=function_exists('opcache_get_status')?@opcache_get_status(true):false;
+          $out['status_available']=is_array($status);
+          $out['restart_pending']=is_array($status)?($status['restart_pending']??null):null;
+          $root=dirname(__DIR__,3).'/private/numi-account-20261031/';
+          foreach(['endpoint'=>__DIR__.'/owner-situation.php','generation'=>$root.'intimacy-live.php','calculations'=>$root.'moment-love001.php','core'=>$root.'core.php'] as $label=>$file){
+            clearstatcache(true,$file);$path=realpath($file);$mtime=@filemtime($file);
+            $row=is_array($status)&&$path?($status['scripts'][$path]??null):null;
+            $out[$label]=['file_exists'=>is_file($file),'file_mtime'=>$mtime?:null,'cached'=>is_array($row),'cached_timestamp'=>$row['timestamp']??null,'timestamp_matches'=>isset($row['timestamp'])&&$mtime?((int)$row['timestamp']===(int)$mtime):null];
+          }
+          echo json_encode($out);
+          '''.replace('TOKEN',token)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              buf=io.BytesIO();f.retrbinary('RETR '+root+'owner-situation.php',buf.write)
+              source=buf.getvalue().decode()
+              print('DISK_SHA',hashlib.sha256(buf.getvalue()).hexdigest())
+              try:
+                  request=Request(origin+'/moment/owner-situation.php?v='+secrets.token_hex(8),headers={'Cache-Control':'no-cache','User-Agent':'Ariel release check'})
+                  with urlopen(request,timeout=20) as r:
+                      html=r.read().decode('utf-8','replace')
+                      print('HTTP_STATUS',r.status)
+                      print('HTTP_OLD_CLIENT', 'function newId(){return Array.from(crypto.getRandomValues' in html and 'expected_price_kopeks:pricing' not in html)
+                      print('HTTP_SALES_CLIENT','expected_price_kopeks:pricing' in html)
+                      print('HTTP_INLINE_JS_MATCH',source.rsplit('<script>',1)[-1].split('</script>',1)[0] in html)
+              except Exception as e: print('HTTP_CHECK_FAILED',type(e).__name__)
+              try:
+                  f.storbinary('STOR '+root+name,io.BytesIO(script.encode()))
+                  req=Request(origin+'/moment/'+name,headers={'X-Cache-Check':token,'Cache-Control':'no-cache'})
+                  with urlopen(req,timeout=20) as r:
+                      v=json.loads(r.read())
+                      allowed=['php_sapi','opcache_enabled','validate_timestamps','revalidate_freq','file_update_protection','status_available','restart_pending','endpoint','generation','calculations','core']
+                      print('CACHE_METADATA',json.dumps({k:v.get(k) for k in allowed}))
+              except Exception as e:print('CACHE_CHECK_FAILED',type(e).__name__)
+              finally:
+                  try:f.delete(root+name);print('TEMP_CHECK_REMOVED')
+                  except ftplib.all_errors:print('TEMP_CHECK_CLEANUP_UNCONFIRMED')
+              print('NO_CACHE_RESET_NO_PRODUCTION_CODE_CHANGES')
+          PY
