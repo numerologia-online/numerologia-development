@@ -1,0 +1,93 @@
+name: Publish compact Ariel tariff card
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-compact-tariffs-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Update only the Ariel tariff presentation on REG.RU
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib,time
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          def http(p):
+              req=Request(origin+'/'+p+'?ariel_verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urlopen(req,timeout=25) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d,'UPLOAD_READBACK'
+              live=http('index.html');web=None
+              for name in ['xn--c1adkkdfjbp1a4l.online',origin.split('//',1)[1]]:
+                  candidate=home+'/www/'+name+'/'
+                  try:
+                      if read(candidate+'index.html')==live:web=candidate;break
+                  except ftplib.error_perm:pass
+              assert web,'WEBROOT_UNVERIFIED'
+              p=web+'moment/owner-situation.php'
+              old=read(p)
+              crlf=b'\r\n' in old
+              if crlf:assert old.count(b'\r\n')==old.count(b'\n'),'MIXED_LINE_ENDINGS'
+              s=old.replace(b'\r\n',b'\n').decode('utf-8')
+              anchor=" get('ariel-pricing').textContent=free?'Режим проверки владельца':`Ответ ${pricing.price_kopeks/100} ₽ · бонусы ${bonus/100} ₽ · денежный баланс ${cash/100} ₽. На счёте ${pricing.cash_kopeks/100} ₽.`;"
+              replacement=""" const tariffCard=get('ariel-pricing');
+           tariffCard.innerHTML='<div style="font-weight:750;color:#51273e;margin-bottom:9px;font-size:1.04em">Стоимость одного ответа</div><div style="display:grid;gap:7px;line-height:1.32"><div style="padding-bottom:7px;border-bottom:1px solid #ac809a30"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Без подписки</span><strong style="color:#51273e;white-space:nowrap">100 ₽</strong></div><div style="font-size:.82em;opacity:.85">Оплата бонусами недоступна</div></div><div style="padding-bottom:7px;border-bottom:1px solid #ac809a30"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Пробная подписка за 1 ₽</span><strong style="color:#51273e;white-space:nowrap">49 ₽</strong></div><div style="font-size:.82em;opacity:.85">Оплата бонусами недоступна</div></div><div style="padding-bottom:7px;border-bottom:1px solid #ac809a30"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Клуб за 490 ₽</span><strong style="color:#51273e;white-space:nowrap">49 ₽</strong></div><div style="font-size:.82em;color:#70475e">Можно оплатить до 100% бонусами</div></div><div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Премиум за 990 ₽</span><strong style="color:#51273e;white-space:nowrap">29 ₽</strong></div><div style="font-size:.82em;color:#70475e">Можно оплатить до 100% бонусами</div></div></div>';
+           if(free||bonus>0){const note=document.createElement('div');note.style.cssText='font-size:.82em;margin-top:8px;color:#70475e';note.textContent=free?'Режим проверки владельца':`К списанию: ${bonus/100} ₽ бонусами и ${cash/100} ₽ с баланса.`;tariffCard.append(note);}"""
+              assert s.count(anchor)==1,'PRICING_ANCHOR_MISMATCH'
+              assert "'free_available'=>false" in s and '$free=false;' in s,'FREE_GUARD_MISSING'
+              server=s.split('<script>',1)[0]
+              s=s.replace(anchor,replacement,1)
+              assert s.split('<script>',1)[0]==server,'SERVER_CHANGED'
+              assert "pricing.owner||step===0&&pricing.free_available" not in s
+              private=home+'/private/numi-account-20261031/'
+              sales=read(private+'ariel-sales.php').decode('utf-8')
+              assert "return $plan==='max'?2900:($plan==='none'?10000:4900);" in sales,'SERVER_PRICE_MISMATCH'
+              assert "($bonus>0&&!in_array($plan,['month','max'],true))" in sales,'SERVER_BONUS_MISMATCH'
+              assert "get('ariel-bonus-wrap').hidden=free||!pricing.bonus_allowed" in s,'BONUS_CONTROL_MISSING'
+              new=s.encode('utf-8')
+              if crlf:new=new.replace(b'\n',b'\r\n')
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  php=root/'owner-situation.php';php.write_bytes(new)
+                  subprocess.run(['php','-l',str(php)],check=True)
+                  scripts=re.findall(r'<script>(.*?)</script>',s,re.S)
+                  assert scripts,'NO_SCRIPT'
+                  for i,script in enumerate(scripts):
+                      js=root/('ariel-'+str(i)+'.js');js.write_text(script,encoding='utf-8')
+                      subprocess.run(['node','--check',str(js)],check=True)
+              print('ARIEL_TARIFFS_PREFLIGHT_OK',flush=True)
+              stamp=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-tariffs-backup-'+stamp;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              stage=p+'.stage-'+stamp
+              promoted=False
+              try:
+                  put(stage,new)
+                  assert read(p)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,p);promoted=True
+                  assert read(p)==new,'READBACK'
+                  print('ARIEL_COMPACT_TARIFFS_REG_RU_VERIFIED',flush=True)
+              except BaseException:
+                  if promoted and read(p)==new:
+                      restore=p+'.restore-'+stamp;put(restore,old);f.rename(restore,p);assert read(p)==old
+                      print('ROLLBACK_VERIFIED',flush=True)
+                  raise
+              finally:
+                  try:f.delete(stage)
+                  except ftplib.error_perm:pass
+          PY
