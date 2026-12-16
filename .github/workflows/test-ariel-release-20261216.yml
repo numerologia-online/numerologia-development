@@ -1,0 +1,38 @@
+name: Validate Ariel public release
+on:
+  push:
+    branches: [ariel-release-20261216]
+    paths: ['deploy/ariel-20261216/**', '.github/workflows/test-ariel-release-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP syntax
+        run: |
+          for f in deploy/ariel-20261216/private/*.php deploy/ariel-20261216/web/moment/*.php; do php -l "$f"; done
+      - name: Client syntax
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('deploy/ariel-20261216/web/moment/owner-situation.php').read_text()
+          Path('/tmp/ariel-client.js').write_text(s.rsplit('<script>',1)[1].split('</script>',1)[0])
+          PY
+          node --check /tmp/ariel-client.js
+      - name: Payment boundaries
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('deploy/ariel-20261216/private/core.php').read_text()
+          s=Path('deploy/ariel-20261216/private/ariel-sales.php').read_text()
+          e=Path('deploy/ariel-20261216/web/moment/owner-situation.php').read_text()
+          i=Path('deploy/ariel-20261216/web/index.html').read_text()
+          assert "numi_ariel_internal" in p and "UNKNOWN_PRODUCT" in p
+          assert "naRealWalletBuy(" in s and "arielReady(" in s
+          assert "numi_ariel_free_claims" in s and "account_id,consultation_id" in s
+          assert "arielPurchase(" in e and "LOGIN_REQUIRED" in e
+          assert "d?.owner===true" not in i
+          PY
