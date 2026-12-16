@@ -12,12 +12,15 @@ foreach(['none'=>10000,'day'=>4900,'month'=>4900,'gift'=>4900,'max'=>2900] as $p
     eq(arielLaunchAccess(true,false,$plan,false,0)['reason'],'FIRST_FREE');
     eq(arielLaunchAccess(true,false,$plan,true,0)['reason'],'PAID_ANSWER');
     eq(arielLaunchAccess(true,false,$plan,true,10)['reason'],'CONSULTATION_COMPLETE');
-    eq(arielLaunchAccess(true,false,$plan,true,1)['bonus_allowed'],$plan==='max');
+    eq(arielLaunchAccess(true,false,$plan,true,1)['bonus_allowed'],in_array($plan,['month','max'],true));
     eq(arielPaymentSplit($plan,$price,0,200000,$price)['cash_kopeks'],$price);
-    if($plan!=='max')fails(fn()=>arielPaymentSplit($plan,$price,1,200000,$price),'ARIEL_BONUS_PREMIUM_ONLY');
+    if(!in_array($plan,['month','max'],true))fails(fn()=>arielPaymentSplit($plan,$price,1,200000,$price),'ARIEL_BONUS_MONTHLY_CLUB_ONLY');
 }
 eq(arielLaunchAccess(false,false,'none',false,0)['reason'],'LOGIN_REQUIRED');
 eq(arielLaunchAccess(true,true,'none',true,9)['kopeks'],0);
+eq(arielPaymentSplit('month',4900,4900,49000,0),['gross_kopeks'=>4900,'cash_kopeks'=>0,'bonus_kopeks'=>4900]);
+eq(arielPaymentSplit('month',4900,1900,1900,3000)['cash_kopeks'],3000);
+fails(fn()=>arielPaymentSplit('month',4900,4900,4899,0),'REAL_PRICE_CHANGED');
 eq(arielPaymentSplit('max',2900,2900,200000,0),['gross_kopeks'=>2900,'cash_kopeks'=>0,'bonus_kopeks'=>2900]);
 eq(arielPaymentSplit('max',2900,1900,1900,1000)['cash_kopeks'],1000);
 fails(fn()=>arielPaymentSplit('max',2500,0,0,2500),'REAL_PRICE_CHANGED');

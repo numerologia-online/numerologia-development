@@ -37,7 +37,7 @@ function arielVerifiedPlan(PDO $db, string $accountId): string {
 function arielLaunchAccess(bool $authenticated,bool $owner,string $plan,bool $freeUsed,int $step): array {
     if($step<0||$step>10)throw new InvalidArgumentException('INVALID_CONSULTATION_STEP');
     $price=arielLaunchPrice($plan);
-    $base=['plan'=>$plan,'price_kopeks'=>$price,'bonus_allowed'=>$plan==='max','temporary_price'=>$plan==='max'];
+    $base=['plan'=>$plan,'price_kopeks'=>$price,'bonus_allowed'=>in_array($plan,['month','max'],true),'temporary_price'=>$plan==='max'];
     if($step===10)return $base+['allowed'=>false,'reason'=>'CONSULTATION_COMPLETE','kopeks'=>0];
     if(!$authenticated)return $base+['allowed'=>false,'reason'=>'LOGIN_REQUIRED','kopeks'=>0];
     if($owner)return $base+['allowed'=>true,'reason'=>'OWNER_TEST','kopeks'=>0];
@@ -50,7 +50,7 @@ function arielPaymentSplit(string $plan,int $confirmedPrice,int $confirmedBonus,
     $gross=arielLaunchPrice($plan);
     if($confirmedPrice!==$gross)throw new RuntimeException('REAL_PRICE_CHANGED');
     if($confirmedBonus<0||$confirmedBonus>$gross||$availableBonus<0||$cashBalance<0)throw new InvalidArgumentException('ARIEL_INVALID_SPLIT');
-    if($confirmedBonus>0&&$plan!=='max')throw new RuntimeException('ARIEL_BONUS_PREMIUM_ONLY');
+    if($confirmedBonus>0&&!in_array($plan,['month','max'],true))throw new RuntimeException('ARIEL_BONUS_MONTHLY_CLUB_ONLY');
     if($confirmedBonus>$availableBonus)throw new RuntimeException('REAL_PRICE_CHANGED');
     $cash=$gross-$confirmedBonus;
     if($cash>$cashBalance)throw new RuntimeException('REAL_INSUFFICIENT_BALANCE');
