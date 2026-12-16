@@ -38,9 +38,7 @@ jobs:
                       if not any(k in l.lower() for k in ['api_key','secret_key','password','token=']):print('SERVER',i+1,l[:1200])
               private=home+'/private/numi-account-20261031/'
               for name in f.nlst(private):
-                  if re.search(r'ariel[^/]*\.php
-          PY
-,name,re.I):
+                  if 'ariel' in name.rsplit('/',1)[-1].lower() and name.endswith('.php'):
                       print('ARIEL_MODULE',name.rsplit('/',1)[-1])
                       if re.search(r'config|secret|credential',name,re.I):continue
                       code=read(private+name.rsplit('/',1)[-1])
