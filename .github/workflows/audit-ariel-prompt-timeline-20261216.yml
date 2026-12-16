@@ -1,0 +1,52 @@
+name: Inventory historical Ariel prompt versions and actual model calls
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-ariel-prompt-timeline-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Hash prompt versions only without customer data or provider calls
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib
+          def sha(x):return hashlib.sha256(x).hexdigest()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def ls(p):
+                  try:return [n.rsplit('/',1)[-1] for n in f.nlst(p) if n.rsplit('/',1)[-1] not in ('.','..')]
+                  except ftplib.all_errors:return []
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def show(label,p):
+                  try:b=read(p);s=b.decode()
+                  except (UnicodeError,*ftplib.all_errors):return
+                  parts=re.findall(r"\$(\w+)\s*=\s*<<<'([A-Z]+)'\n(.*?)\n\2;",s,re.S)
+                  for k,tag,v in parts:
+                      if k in ('prompt','dialogRules'):print('PROMPT_VERSION',label,k,sha(v.encode()),len(v))
+                  for l in s.splitlines():
+                      if ('niCloudCall(' in l or 'nsApprovedGeneration(' in l) and '$answer' in l:print('MODEL_CALL',label,l.strip()[:360])
+              show('LIVE',home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php')
+              for n in sorted(ls(home+'/private')):
+                  if not re.search(r'^numi-(ariel|assistant).*backup-',n):continue
+                  folder=home+'/private/'+n
+                  for file in ls(folder):
+                      if 'owner-situation.php' in file and not file.endswith('.sha256'):
+                          show(n,folder+'/'+file)
+              folder=home+'/site-safeguard-backups'
+              for n in sorted(ls(folder)):
+                  if not n.startswith('situation-'):continue
+                  for file in ['old.php','new.php']:
+                      if file in ls(folder+'/'+n):show(n+'/'+file,folder+'/'+n+'/'+file)
+              private=home+'/private/numi-account-20261031/'
+              print('RELATED_PRIVATE_FILENAMES',[n for n in ls(private) if re.search('ariel|situation|prompt|consult',n,re.I)])
+              print('PROMPT_TIMELINE_DONE')
+          PY
