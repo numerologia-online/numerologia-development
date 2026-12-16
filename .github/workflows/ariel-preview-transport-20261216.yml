@@ -1,0 +1,83 @@
+name: Publish prepared Ariel transport to owner preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-preview-transport-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Apply prepared module to existing isolated owner preview
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,subprocess,tempfile
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          module="<?php\ndeclare(strict_types=1);\n// Isolated transport for Ariel. The original consultation engine still selects\n// messages, safety routes and validators. No fallback model or cached answers.\nfunction nsArielTransport(array $messages,int $tokens,string $model,?callable $validator=null): string {\n    if($model!=='google/gemini-3-flash-preview'||$tokens!==2800||$validator===null)\n        throw new RuntimeException('ARIEL_TRANSPORT_PARAMETERS');\n    if(count($messages)!==2||($messages[0]['role']??null)!=='system'||($messages[1]['role']??null)!=='user'\n        ||!is_string($messages[0]['content']??null)||!is_string($messages[1]['content']??null))\n        throw new RuntimeException('ARIEL_TRANSPORT_MESSAGES');\n    $cfg=require dirname(__DIR__,3).'/private/numi-account-20261031/intimacy-live-config.php';\n    $key=$cfg['cloudru_key']??null;\n    unset($cfg);\n    if(!is_string($key)||$key==='')throw new RuntimeException('KEY_NOT_CONFIGURED');\n    $payload=json_encode(['model'=>$model,'messages'=>$messages,'max_tokens'=>$tokens,'stream'=>false],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);\n    $requestId=null;\n    $handle=curl_init('https://foundation-models.api.cloud.ru/v1/chat/completions');\n    if($handle===false)niCloudFailure('PROVIDER_NETWORK_ERROR',$model,0);\n    try {\n        $ok=curl_setopt_array($handle,[\n            CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,\n            CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>95,\n            CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,\n            CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$key],\n            CURLOPT_POSTFIELDS=>$payload,\n            CURLOPT_HEADERFUNCTION=>static function($h,string $line)use(&$requestId):int {\n                if(strncasecmp($line,'x-request-id:',13)===0)$requestId=niProviderTag(trim(substr($line,13)));\n                return strlen($line);\n            }\n        ]);\n        if(!$ok)throw new RuntimeException('ARIEL_TRANSPORT_SETUP');\n        unset($key);\n        $body=curl_exec($handle);\n        $status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);\n        $errno=curl_errno($handle);\n    } finally {curl_close($handle);}\n    if($errno===28)niCloudFailure('PROVIDER_TIMEOUT',$model,$status,[],$requestId);\n    if($errno!==0||$body===false)niCloudFailure('PROVIDER_NETWORK_ERROR',$model,$status,[],$requestId);\n    // Keep the original refusal checks, response decoding and selected validator.\n    return niCloudAnswer($body,$status,$model,$requestId,$validator);\n}\n".encode()
+          def syntax(data):
+              with tempfile.NamedTemporaryFile(suffix='.php') as tmp:
+                  tmp.write(data);tmp.flush()
+                  subprocess.run(['php','-l',tmp.name],check=True,capture_output=True)
+          syntax(module)
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              target=web+'ariel-original.php'
+              transport=web+'ariel-original-transport.php'
+              backup=home+'/private/numi-ariel-preview-transport-backup-20261216.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def opt(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data))
+                  assert read(p)==data
+              old=read(target)
+              main=read(web+'owner-situation.php')
+              source=old.decode()
+              assert 'if(!naTestOwner($account))' in source and 'ORIGIN_DENIED' in source
+              assert 'numi-ariel-original-20261215/moment-love001.php' in source
+              assert 'nsSafetyPrompt()' in source and 'nsSafetyRoute(' in source
+              include="require_once dirname(__DIR__,3).'/private/numi-ariel-original-20261215/moment-love001.php';"
+              new_include=include+"\n        require_once __DIR__.'/ariel-original-transport.php';"
+              if new_include not in source:
+                  assert source.count(include)==1
+                  assert source.count('$answer=niCloudCall(')==2
+                  updated=source.replace(include,new_include).replace('$answer=niCloudCall(','$answer=nsArielTransport(')
+                  assert updated.replace(new_include,include).replace('$answer=nsArielTransport(','$answer=niCloudCall(')==source
+                  data=updated.encode()
+              else:
+                  assert source.count('$answer=nsArielTransport(')==2
+                  data=old
+              syntax(data)
+              existing=opt(transport)
+              assert existing is None or existing==module
+              if data!=old:
+                  saved=opt(backup)
+                  assert saved is None or saved==old
+                  if saved is None:put(backup,old)
+              if existing is None:put(transport,module)
+              if data!=old:put(target,data)
+              assert read(target)==data and read(transport)==module
+              assert read(web+'owner-situation.php')==main
+              print('PREVIEW_TRANSPORT_PUBLISHED; MAIN_PAGE_UNCHANGED',flush=True)
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          try:
+              with urlopen(Request(origin+'/moment/ariel-original.php?check=1',headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as r:
+                  raise RuntimeError('GUEST_ACCESS_NOT_DENIED')
+          except HTTPError as e:
+              assert e.code==403
+          print('OWNER_ONLY_ACCESS_VERIFIED',flush=True)
+          PY
