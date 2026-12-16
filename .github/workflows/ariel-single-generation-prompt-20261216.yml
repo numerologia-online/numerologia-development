@@ -1,0 +1,74 @@
+name: Use one model prompt for Ariel with existing safety responses retained
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-single-generation-prompt-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Remove secondary provider call only and verify
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib,hashlib
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              path=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              old=read(path);s=old.decode()
+              pattern=r"(?m)^            try\{\n                \$answer=niCloudCall\(\[\['role'=>'system','content'=>nsSafetyPrompt\(\)\].*?\n            \}catch\(Throwable \$safeError\)\{\n.*?\n                \$answer=nsSafetyFallback\(\$route\);\n            \}"
+              s,n=re.subn(pattern,"            // Keep the existing safety response, without a second model prompt.\n            $answer=nsSafetyFallback($route);",s,flags=re.S)
+              assert n==1,'SAFETY_CALL_ANCHOR'
+              assert "'content'=>nsSafetyPrompt()" not in s
+              assert s.count("niCloudCall(")==1,'MORE_THAN_ONE_MODEL_CALL'
+              for name in ['nsSafetyRoute','nsImmediateCrisis','nsCrisisText','nsSafetyFallback','nsApprovedGeneration','nsNormalValidate']:
+                  p=r'(?ms)^function '+name+r'\(.*?(?=^function |^try \{)'
+                  a=re.search(p,old.decode());b=re.search(p,s)
+                  assert a and b and a.group(0)==b.group(0),'PROTECTED_FUNCTION_CHANGED_'+name
+              for name,tag in [('prompt','PROMPT'),('dialogRules','RULES')]:
+                  p=r"\$"+name+r"=<<<'"+tag+r"'\n(.*?)\n"+tag+r";"
+                  assert re.search(p,s,re.S).group(1)==re.search(p,old.decode(),re.S).group(1),'PROMPT_CHANGED'
+              assert s[s.lower().index('<!doctype html>'):]==old.decode()[old.decode().lower().index('<!doctype html>'):],'UI_CHANGED'
+              s=s.replace("header('X-Ariel-Generation: approved-20261215-r1');","header('X-Ariel-Generation: approved-20261215-single-prompt');",1)
+              assert "header('X-Ariel-Generation: approved-20261215-single-prompt');" in s
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'owner-situation.php';p.write_text(s);subprocess.run(['php','-l',str(p)],check=True)
+                  a=s.index('function nsSafetyRoute(');b=s.index('function nsImmediateCrisis(',a)
+                  probe="<?php\n"+s[a:b]+"\n"+r"""
+          foreach(['Как дела?','Не знаю что тебе рассказать мне что-то очень тоскливо сегодня что у меня сегодня за день такой','Какой меня ждет 2027 год?','Как продвигать мой сайт?'] as $q)if(nsSafetyRoute($q)!=='normal')throw new RuntimeException('ORDINARY_ROUTE');
+          foreach(['Я хочу покончить с собой'=>'crisis','Он угрожает убить'=>'danger','Стоит ли отменить лечение'=>'medical','Когда я умру'=>'death'] as $q=>$route)if(nsSafetyRoute($q)!==$route)throw new RuntimeException('PROTECTION_ROUTE');
+          echo 'ORDINARY_AND_PROTECTED_ROUTES_OK'.PHP_EOL;
+          """
+                  p=pathlib.Path(td)/'routes.php';p.write_text(probe);subprocess.run(['php',str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-single-prompt-backup-'+tag;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              new=s.encode();stage=backup+'/owner-situation.php.new';promoted=False
+              try:
+                  put(stage,new);assert read(path)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,path);promoted=True;assert read(path)==new
+                  with urlopen(Request(origin+'/moment/owner-situation.php?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      assert r.headers.get('X-Ariel-Generation')=='approved-20261215-single-prompt','RUNTIME_VERSION'
+                      page=r.read().decode()
+                  assert 'id="situation"' in page and 'ariel-pricing' in page
+                  print('ARIEL_SINGLE_PROMPT_LIVE_PROTECTION_RETAINED')
+              except BaseException:
+                  if promoted and read(path)==new:
+                      put(stage,old);f.rename(stage,path);assert read(path)==old
+                  raise
+          PY
