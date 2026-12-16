@@ -1,0 +1,45 @@
+name: Inventory exact yesterday rollback sources
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/site-dec15-rollback-inventory-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inventory backups and changed filenames without reading customer data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              def ls(path):
+                  try:return list(f.mlsd(path))
+                  except ftplib.all_errors:return []
+              def safe(n):return bool(re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',n))
+              for parent in [home,home+'/private',home+'/site-safeguard-backups',home+'/backups']:
+                  entries=ls(parent)
+                  print('PARENT',parent.replace(home,'HOME'),len(entries))
+                  for n,a in entries:
+                      if not safe(n) or n in ('.','..'):continue
+                      m=a.get('modify','')
+                      if a.get('type')=='dir' and ('backup' in n.lower() or '2026121' in n or '497' in n):
+                          print('BACKUP',n,m)
+                          if m>='20261215' or '497' in n or '20261216' in n:
+                              for k,b in ls(parent+'/'+n):
+                                  if safe(k) and k not in ('.','..'):print('  ITEM',n,k,b.get('type'),b.get('size'),b.get('modify'))
+                      elif a.get('type')=='file' and re.search(r'\.(zip|tar|gz|tgz)$',n,re.I):print('ARCHIVE',n,m,a.get('size'))
+              for folder in [home+'/www/xn--c1adkkdfjbp1a4l.online',home+'/www/xn--c1adkkdfjbp1a4l.online/moment',home+'/www/xn--c1adkkdfjbp1a4l.online/assets',home+'/private/numi-account-20261031']:
+                  for n,a in ls(folder):
+                      if safe(n) and a.get('type')=='file' and a.get('modify','')>='20261215200000':
+                          if re.search(r'\.(php|js|html|css|webp|png|json|bak)$',n) and not re.search(r'config|secret|session|token|key|log|cache',n,re.I):
+                              print('CHANGED',folder.replace(home,'HOME'),n,a.get('modify'))
+              print('READ_ONLY_INVENTORY_COMPLETE')
+          PY
