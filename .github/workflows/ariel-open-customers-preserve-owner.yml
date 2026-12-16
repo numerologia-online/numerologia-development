@@ -1,0 +1,161 @@
+name: Open Ariel to customers without modifying owner consultation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-open-customers-preserve-owner.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Compare original generation and publish previously approved paid access only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib,json
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          def section(s,a,b):
+              i=s.index(a);return s[i:s.index(b,i)]
+          def funcs(s):
+              return {m.group(1):m.group(0) for m in re.finditer(r'(?ms)^function (\w+)\(.*?(?=^function |^try \{)',s.split('<!doctype html>',1)[0])}
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def http(p,expected=200,data=None):
+              req=Request(origin+p,data=data,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0','Accept':'application/json' if '?' in p or data is not None else 'text/html','Origin':origin,'Content-Type':'application/json'})
+              try:
+                  with urlopen(req,timeout=20) as r:
+                      assert r.status==expected
+                      return r.read()
+              except HTTPError as e:
+                  assert e.code==expected,(p,e.code,expected)
+                  return e.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              priv=home+'/private/numi-account-20261031/'
+              owner=web+'moment/owner-situation.php'
+              target=web+'moment/ariel.php'
+              index=web+'index.html'
+              historical=home+'/private/numi-ariel-before-rollback-49793294940-1/owner-situation.php.bak'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def opt(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              owner_bytes=read(owner)
+              assert sha(owner_bytes)=='26c6f710cd321bcdfbe3b9cf18cd2fc2b4ab2be3ca549a68be06bb5afbf2deb1','OWNER_SOURCE_CHANGED'
+              a=owner_bytes.decode()
+              paid=read(historical).decode()
+              assert 'approved-20261215-full-engine' in paid
+              for x,y in [('$birthRaw=','$saveTurn='),('$saveTurn=','$prompt=<<<'),('$prompt=<<<',"        if(function_exists('set_time_limit'))")]:
+                  assert section(a,x,y)==section(paid,x,y),'GENERATION_INPUT_CHANGED'
+              fa,fp=funcs(a),funcs(paid)
+              excepted={'nsConsultSave','nsConsultState'}
+              assert set(fa)-excepted==set(fp)-excepted,'FUNCTION_SET_CHANGED'
+              for n in set(fa)-excepted:
+                  assert fa[n]==fp[n],'ENGINE_FUNCTION_CHANGED_'+n
+              assert section(a,'$riskText=','$birthRaw=').replace("'test'=>true","'test'=>$owner")==section(paid,'$riskText=','$birthRaw='),'ROUTING_CHANGED'
+              start="        if(function_exists('set_time_limit'))"
+              original=section(a,start,'        $saveTurn($answer);\n        nsReply(200')
+              engine=section(paid,start,'        if(!$owner){')
+              call=re.search(r'(?m)^            \$answer=(niCloudCall\(\[\[.+?\));$',original)
+              assert call
+              expected=original.replace(call.group(0),"""            $reusePrepared=!$owner
+                  && ($state['prepared']['payload_hash']??'')===$payloadHash
+                  && ($state['prepared']['resource']??'')===arielResource($cid,$nextStep)
+                  && is_string($state['prepared']['answer']??null)
+                  && naRealWalletHasAccess($db,$account,'ariel_question',arielResource($cid,$nextStep));
+              $answer=$reusePrepared?$state['prepared']['answer']:"""+call.group(1)+";",1)
+              expected=expected.replace("        if($route==='normal'){","        $reusePrepared=false;\n        if($route==='normal'){",1)
+              old_safe="            $saveTurn($answer);\n            nsReply(200,['ok'=>true,'kind'=>'answer','answer'=>$answer,'step'=>$nextStep,'test'=>true]);"
+              new_safe="""            $reply=['ok'=>true,'kind'=>'answer','answer'=>$answer,'step'=>$nextStep,'test'=>$owner,'charged'=>false];
+              $state['last_hash']=$payloadHash;$state['last_reply']=$reply;
+              $saveTurn($answer);
+              nsReply(200,$reply);"""
+              expected=expected.replace(old_safe,new_safe,1).replace("'test'=>true","'test'=>$owner").replace('if($nextStep===9)','if($nextStep===9&&!$reusePrepared)',1)
+              def tokens(s):
+                  p=subprocess.run(['php','-r',r'$s=stream_get_contents(STDIN);$a=token_get_all("<?php\n".$s);foreach($a as $t){if(is_array($t)&&$t[0]===T_WHITESPACE)continue;echo json_encode(is_array($t)?[$t[0],$t[1]]:$t,JSON_UNESCAPED_UNICODE),"\n";}'],input=s.encode(),capture_output=True,check=True)
+                  return p.stdout
+              assert tokens(expected)==tokens(engine),'GENERATION_BLOCK_CHANGED'
+              assert "'free_available'=>false" in paid and '$free=false;' in paid
+              assert 'arielPurchase($db,$account,$cid,$nextStep' in paid
+              assert 'naRealWalletHasAccess(' in paid and 'GET_LOCK(' in paid
+              assert "function bonusKopeks(){return pricing?.bonus_allowed&&!pricing.owner" in paid
+              assert 'ariel-recent' not in paid
+              sales=read(priv+'ariel-sales.php')
+              assert b"arielPrice(" in sales and b'2900' in sales and b'4900' in sales and b'10000' in sales
+              assert b'ariel_question' in read(priv+'core.php')
+              assert b'ariel_question' in read(priv+'referral-redemptions.php')
+              marker="    $method=$_SERVER['REQUEST_METHOD']??'';"
+              assert paid.count(marker)==1
+              redirect="\n    if($method==='GET'&&!isset($_GET['check'])&&!isset($_GET['status'])&&$account&&naTestOwner($account)){header('Location: /moment/owner-situation.php',true,302);exit;}"
+              s=paid.replace(marker,marker+redirect,1)
+              assert s.count('./owner-situation.php')>=2
+              s=s.replace('./owner-situation.php','./ariel.php')
+              new=s.encode()
+              assert opt(target) is None,'PUBLIC_PATH_ALREADY_EXISTS'
+              oldindex=read(index);html=oldindex.decode()
+              pattern=r'<a\b[^>]*\bid="owner-situation-entry"[^>]*>.*?</a>\s*<script\b[^>]*>.*?</script>'
+              matches=list(re.finditer(pattern,html,re.S))
+              assert len(matches)==1
+              m=matches[0];block=m.group()
+              assert 'd?.owner===true' in block and 'href="/moment/owner-situation.php"' in block
+              card=block.split('</a>',1)[0]+'</a>'
+              card=card.replace('href="/moment/owner-situation.php"','href="/moment/ariel.php"',1)
+              card=card.replace(' hidden style="display:none;',' style="',1)
+              assert ' hidden ' not in card and 'display:none;' not in card.split('>',1)[0]
+              js="""(()=>{const el=document.getElementById('owner-situation-entry');if(!el)return;const art=el.querySelector('img[data-src]');if(art&&!art.hasAttribute('src'))art.src=art.dataset.src;el.hidden=false;el.style.display='';})();"""
+              newindex=(html[:m.start()]+card+'\n<script>'+js+'</script>'+html[m.end():]).encode()
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)
+                  (p/'ariel.php').write_bytes(new)
+                  subprocess.run(['php','-l',str(p/'ariel.php')],check=True)
+                  scripts=re.findall(r'<script\b[^>]*>(.*?)</script>',s,re.S|re.I)+[js]
+                  for i,script in enumerate(scripts):
+                      path=p/f'check{i}.js';path.write_text(script);subprocess.run(['node','--check',str(path)],check=True)
+              print('OWNER_CODE_EXACT; CUSTOMER_GENERATION_AND_SAFETY_MATCH; PAYMENT_ADAPTER_PRESERVED',flush=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-customer-access-backup-'+tag
+              f.mkd(backup)
+              put(backup+'/index.html.bak',oldindex)
+              stage=backup+'/ariel.php.new';indexstage=backup+'/index.html.new'
+              published=False;opened=False
+              try:
+                  put(stage,new);put(indexstage,newindex)
+                  assert read(owner)==owner_bytes and read(index)==oldindex and opt(target) is None
+                  f.rename(stage,target);published=True;assert read(target)==new
+                  check=json.loads(http('/moment/ariel.php?check=1&v='+tag))
+                  assert check.get('ok') is True and check.get('available') is True
+                  assert json.loads(http('/moment/ariel.php?status=1&v='+tag,401)).get('error')=='LOGIN_REQUIRED'
+                  assert json.loads(http('/moment/ariel.php',401,b'{}')).get('error')=='LOGIN_REQUIRED'
+                  assert b'id="situation"' in http('/moment/ariel.php')
+                  assert read(index)==oldindex and read(owner)==owner_bytes
+                  f.rename(indexstage,index);opened=True
+                  assert read(index)==newindex and read(owner)==owner_bytes
+                  landing=http('/?ariel_access='+tag)
+                  assert b'href="/moment/ariel.php"' in landing and b'id="owner-situation-entry"' in landing
+                  http('/moment/owner-situation.php?check=1&v='+tag,403)
+                  assert read(priv+'ariel-sales.php')==sales
+                  print('CUSTOMER_ACCESS_LIVE_OWNER_FILE_AND_SALES_MODULE_UNCHANGED',flush=True)
+              except BaseException:
+                  if opened and read(index)==newindex:
+                      put(indexstage,oldindex);f.rename(indexstage,index)
+                  if published and read(target)==new:f.delete(target)
+                  assert read(owner)==owner_bytes
+                  raise
+          PY
