@@ -218,6 +218,10 @@ function nrAvailable(PDO $db,string $account): int {
 function nrCheckoutSplit(PDO $db,string $account,array $input,int $gross): array {
     if(($input['use_bonus']??false)!==true)return nrRedemptionSplit($gross,0,false);
     if(!nrDiscountsEnabled())throw new RuntimeException('REAL_PRICE_CHANGED');
+    if(($input['product_code']??'')==='ariel_question'){
+        require_once __DIR__.'/ariel-sales.php';
+        if(!in_array(arielPlan($db,$account),['month','max'],true))throw new RuntimeException('REAL_PRICE_CHANGED');
+    }
     $bonus=$input['expected_bonus_kopeks']??null;
     if(!is_int($bonus)||$bonus<=0||$bonus>$gross)throw new InvalidArgumentException('REF_BAD_SPLIT');
     if(!in_array($input['product_code']??'',NR_BONUS_PRODUCTS,true)||nrAvailable($db,$account)<$bonus)
