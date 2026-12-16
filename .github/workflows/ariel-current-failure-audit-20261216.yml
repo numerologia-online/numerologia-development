@@ -1,0 +1,65 @@
+name: Identify actual Ariel request rejection after engine restoration
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-current-failure-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Read sanitized PHP error identifiers and current rejection branches
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              private=home+'/private/numi-account-20261031/'
+              def read(p,tail=None):
+                  b=io.BytesIO();start=max(0,(f.size(p) or 0)-tail) if tail else None
+                  f.retrbinary('RETR '+p,b.write,rest=start);return b.getvalue().decode(errors='replace')
+              def listing(p):
+                  try:return [(n,a) for n,a in f.mlsd(p) if n not in ('.','..')]
+                  except ftplib.all_errors:return []
+              live=read(web+'moment/owner-situation.php')
+              for i,l in enumerate(live.splitlines()):
+                  if any(k in l for k in ['catch(Throwable','error_log(','reusePrepared','payloadHash','arielState(','nsConsultState(','nsApprovedGeneration','nsReply(503','nsReply(500','nsReply(409','nsReply(400','nsReply(403','d.error===','catch(_){restore']):
+                      if not re.search(r'password|secret_key|api_key|authorization',l,re.I):print('BRANCH',i+1,l[:850])
+              for n in ['ariel-sales.php','intimacy-live.php']:
+                  s=read(private+n)
+                  for i,l in enumerate(s.splitlines()):
+                      if any(k in l for k in ['function arielState','function arielSave','function niCloudFailure','error_log(','throw new RuntimeException','throw new LogicException']):
+                          if not re.search(r'password|secret_key|api_key|authorization',l,re.I):print('LIBRARY_BRANCH',n,i+1,l[:450])
+              folders=[home,home+'/logs',home+'/log',home+'/private',private,web,web+'moment']
+              candidates=set()
+              for folder in folders:
+                  for n,a in listing(folder):
+                      if a.get('type')=='dir' and re.search(r'log|error',n,re.I) and folder+'/'+n not in folders:folders.append(folder+'/'+n)
+                      if a.get('type')=='file' and re.search(r'error|php.*log|\\.log$',n,re.I) and not re.search(r'access|\\.gz$',n,re.I):candidates.add(folder+'/'+n)
+              print('LOG_FILES_FOUND',len(candidates))
+              for p in sorted(candidates)[:30]:
+                  try:
+                      s=read(p,180000)
+                      for l in s.splitlines()[-600:]:
+                          if not re.search(r'NUMI_.*(SITUATION|ARIEL|CLOUD|INTIMACY)|owner-situation\.php|ariel-sales\.php',l,re.I):continue
+                          tags=re.findall(r'\b(?:NUMI_[A-Z_]+|PROVIDER_[A-Z_]+|SQLSTATE|PDOException|TypeError|RuntimeException|ErrorException|ArgumentCountError|ValueError|INVALID_[A-Z_]+|FINAL_ANSWER_REQUIRED|UNEXPECTED_DATE_REQUEST|CONSULTATION_BUSY|REAL_[A-Z_]+|Undefined variable|Undefined array key|Call to undefined function|Uncaught Error)\b',l)
+                          ts=re.search(r'(?:\d{4}-\d\d-\d\d|\d\d-[A-Za-z]{3}-\d{4})[T ]\d\d:\d\d:\d\d',l)
+                          loc=re.search(r'(?:owner-situation|ariel-sales|intimacy-live)\.php(?: on line |:)(\d+)',l)
+                          if tags:print('RECENT_ERROR',ts.group(0) if ts else '',','.join(tags),'LINE',loc.group(1) if loc else '')
+                  except ftplib.all_errors:pass
+              origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+              for suffix in ['?check=1','?status=1']:
+                  try:
+                      with urlopen(Request(origin+'/moment/owner-situation.php'+suffix,headers={'Cache-Control':'no-cache'}),timeout=15) as r:print('HTTP',suffix,r.status,r.headers.get('X-Ariel-Generation'))
+                  except HTTPError as e:print('HTTP',suffix,e.code,e.headers.get('X-Ariel-Generation'))
+              print('AUDIT_COMPLETE')
+          PY
