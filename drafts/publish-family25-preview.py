@@ -40,12 +40,13 @@ with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
     assert opt(base+'moment-family-sales-enabled.json') is None,'FAMILY_ALREADY_OPEN'
     livecat=http('questions.json')
     web=None
-    for candidate in [origin.split('//',1)[1],'xn--c1adkkdfjbp1a4l.online']:
+    for candidate in ['xn--c1adkkdfjbp1a4l.online',origin.split('//',1)[1]]:
         root=home+'/www/'+candidate+'/moment/'
         if opt(root+'questions.json')==livecat:web=root;break
     assert web,'WEBROOT_UNVERIFIED'
     cat=json.loads(livecat)
     assert [(q['id'],q['title'],q['mode']) for q in cat['questions'] if q['category']=='family']==[(q['id'],q['title'],q['mode']) for q in rows]
+    print('FAMILY_LIVE_CATALOG_CONFIRMED',flush=True)
     original_status=json.loads(http('sales-status.php'))
     assert original_status.get('ok') is True and not original_status.get('family_ids'),'STATUS_BEFORE'
     old={base+n:read(base+n) for n in ['moment-love-paid.php','store.php','fulfillment.php']}
@@ -141,7 +142,10 @@ with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
     backup=home+'/private/numi-family25-backup-'+stamp;f.mkd(backup)
     for p in new:
         if old[p] is not None:put(backup+'/'+p.rsplit('/',1)[1]+'.bak',old[p])
-    staged={};promoted=[]
+    marker=base+'moment-family-sales-enabled.json'
+    activation=(json.dumps([q['id'] for q in rows])+'\n').encode()
+    marker_tmp=marker+'.family-stage-'+stamp
+    staged={};promoted=[];activated=False
     try:
         for p,data in new.items():
             staged[p]=p+'.family-stage-'+stamp;put(staged[p],data)
@@ -157,8 +161,15 @@ with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
         guest=json.loads(http('owner-ai.php',403))
         assert guest.get('ok') is False and guest.get('error')=='OWNER_LOGIN_REQUIRED','OWNER_GATE'
         assert opt(base+'moment-family-sales-enabled.json') is None
-        print('FAMILY_OWNER_PREVIEW_DEPLOYED_25_PUBLIC_SALES_OFF',flush=True)
+        put(marker_tmp,activation)
+        assert opt(marker) is None,'ACTIVATION_CONFLICT'
+        f.rename(marker_tmp,marker);activated=True
+        assert read(marker)==activation,'ACTIVATION_READBACK'
+        live=json.loads(http('sales-status.php'))
+        assert live==dict(original_status,family_ids=[q['id'] for q in rows]),'PUBLIC_ACTIVATION_MISMATCH'
+        print('FAMILY_ALL_25_PUBLIC_OK',flush=True)
     except BaseException:
+        if activated and opt(marker)==activation:f.delete(marker)
         for p in reversed(promoted):
             if read(p)!=new[p]:
                 print('ROLLBACK_SKIPPED_CONCURRENT_EDIT',p.rsplit('/',1)[1]);continue
@@ -168,6 +179,6 @@ with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
                 assert read(p)==old[p]
         raise
     finally:
-        for p in staged.values():
+        for p in [*staged.values(),marker_tmp]:
             try:f.delete(p)
             except ftplib.error_perm:pass
