@@ -1,0 +1,57 @@
+name: Compare restored Ariel and all relevant server dependencies
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-offline-chain-diff-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read-only source comparison, no model calls and no customer data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,difflib
+          from urllib.request import urlopen
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              priv=home+'/private/numi-account-20261031/'
+              snap=home+'/private/numi-ariel-release-backup-49750743109-1/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def digest(x):return hashlib.sha256(x).hexdigest()
+              live=read(root+'moment/owner-situation.php')
+              before=read(snap+'web__moment__owner-situation.php.bak')
+              print('ENDPOINT_EXACT_MATCH',live==before,digest(live))
+              ref='4947777c9872bc44f2aaf91688043ccd4589db13'
+              for name in ['moment-love001.php','intimacy-live.php']:
+                  current=read(priv+name)
+                  url='https://raw.githubusercontent.com/numerologia-online/numerologia-online/'+ref+'/account-service/private/'+name
+                  try:
+                      with urlopen(url,timeout=12) as r:expected=r.read()
+                      print('LIBRARY_MATCH_YESTERDAY',name,current==expected,digest(current),digest(expected))
+                      if current!=expected:
+                          for line in difflib.unified_diff(expected.decode().splitlines(),current.decode().splitlines(),n=0):
+                              if line.startswith('@@'):print('LIBRARY_DIFF_RANGE',name,line)
+                  except Exception as e:print('REFERENCE_UNAVAILABLE',name,type(e).__name__)
+              for name in ['core.php','wallet-real-worker.php','referral-redemptions.php']:
+                  a=read(snap+'private__'+name+'.bak').decode();b=read(priv+name).decode()
+                  print('SHARED_FILE_MATCH',name,a==b)
+                  for l in difflib.unified_diff(a.splitlines(),b.splitlines(),n=0):
+                      if l.startswith('@@'):print('SHARED_DIFF_RANGE',name,l)
+                      elif l.startswith(('+','-')) and re.search(r'\b(?:require|include)(?:_once)?\b|function\s+\w+\s*\(',l):
+                          if not re.search(r'password|secret|token|key|authorization',l,re.I):print('SHARED_DIFF_SYMBOL',name,l[:250])
+              for label,p in [('live',root+'moment/owner-situation.php'),('yesterday_morning',home+'/private/numi-ariel-name-backup-49568023583-1/moment__owner-situation.php.bak')]:
+                  t=read(p).decode()
+                  print('MODEL_CALLS',label,len(re.findall(r'\bniCloudCall\s*\(',t)))
+                  for l in t.splitlines():
+                      if 'niCloudCall(' in l:print('CALL',label,l.strip()[:400])
+              print('READ_ONLY_CHAIN_COMPARISON_COMPLETE')
+          PY
