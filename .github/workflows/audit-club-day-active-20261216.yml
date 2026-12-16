@@ -1,0 +1,44 @@
+name: Audit live Club day purchase eligibility
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-club-day-active-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read current production code without account or payment changes
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
+              private=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+              files={
+                  'plans':read(web+'club-plans.js'),
+                  'club':read(private+'club-plans.php'),
+                  'subscription':read(private+'subscriptions.php'),
+                  'wallet':read(private+'wallet-real.php')
+              }
+              probes={
+                  'DAY_BUTTON_DISABLED_WHEN_ACTIVE':"choose.disabled=id==='day'&&active" in files['plans'],
+                  'NEW_DAY_PERIOD_FUNCTION':"function naClubPlanExpiry" in files['club'],
+                  'END_PREVIOUS_PERIODS_FUNCTION':"function naClubEndPreviousPeriods" in files['club'],
+                  'CARD_STARTS_NOW_FOR_CLUB':"$code!=='club_month' && is_string($oldUntil)" in files['subscription'],
+                  'CARD_ENDS_PREVIOUS_PERIODS':"naClubEndPreviousPeriods($db,$accountId,$fresh['order_id']" in files['subscription'],
+                  'WALLET_STARTS_NOW_FOR_CLUB':"$item['kind']==='subscription'&&$item['product_code']!=='club_month'" in files['wallet'],
+                  'WALLET_ENDS_PREVIOUS_PERIODS':"naClubEndPreviousPeriods($db,(string)$account['id'],$orderId" in files['wallet']
+              }
+              for key,value in probes.items():print(key,'YES' if value else 'NO')
+              assert all(probes.values()),'PRODUCTION_DIFFERS_FROM_EXPECTED_CODE'
+          PY
