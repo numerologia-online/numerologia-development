@@ -60,13 +60,21 @@ jobs:
               try:
                   f.storbinary('STOR '+path,io.BytesIO(php))
                   req=urllib.request.Request(origin+name,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
-                  try:r=urllib.request.urlopen(req,timeout=30)
-                  except urllib.error.HTTPError as e:r=e
-                  with r:
-                      d=json.load(r)
-                      print('CLUB_PERIOD_AGGREGATE',json.dumps(d,ensure_ascii=True))
-                      assert r.status==200 and d.get('ok') is True,'AGGREGATE_FAILED'
+                  for attempt in range(4):
+                      try:
+                          try:r=urllib.request.urlopen(req,timeout=30)
+                          except urllib.error.HTTPError as e:r=e
+                          with r:
+                              d=json.load(r)
+                              print('CLUB_PERIOD_AGGREGATE',json.dumps(d,ensure_ascii=True))
+                              assert r.status==200 and d.get('ok') is True,'AGGREGATE_FAILED'
+                          break
+                      except (TimeoutError,urllib.error.URLError):
+                          if attempt==3:raise
+                          time.sleep(attempt+2)
               finally:
-                  f.delete(path)
+                  try:f.delete(path)
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
           print('DIAGNOSTIC_ROUTE_REMOVED')
           PY
