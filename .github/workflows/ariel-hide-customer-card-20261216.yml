@@ -1,0 +1,74 @@
+name: Hide Ariel card from customers only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-hide-customer-card-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  hide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Restore only the original owner-only card on the homepage
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              index=web+'index.html'
+              previous=home+'/private/numi-ariel-customer-access-backup-49817291170-1/index.html.bak'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              protected={p:read(p) for p in [web+'moment/owner-situation.php',web+'moment/ariel.php',home+'/private/numi-account-20261031/ariel-sales.php']}
+              old=read(index);html=old.decode()
+              archived=read(previous).decode()
+              pattern=r'<a\b[^>]*\bid="owner-situation-entry"[^>]*>.*?</a>\s*<script\b[^>]*>.*?</script>'
+              current=list(re.finditer(pattern,html,re.S));saved=list(re.finditer(pattern,archived,re.S))
+              assert len(current)==len(saved)==1,'CARD_ANCHOR'
+              m=current[0];block=saved[0].group()
+              assert 'href="/moment/ariel.php"' in m.group()
+              assert 'href="/moment/owner-situation.php"' in block and 'd?.owner===true' in block
+              assert re.search(r'<a\b[^>]*\bhidden\b[^>]*>',block) and 'display:none' in block
+              new=(html[:m.start()]+block+html[m.end():]).encode()
+              assert new.decode().replace(block,m.group(),1)==html
+              script=re.search(r'<script\b[^>]*>(.*?)</script>',block,re.S).group(1)
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'card.js';p.write_text(script);subprocess.run(['node','--check',str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-hide-card-backup-'+tag;f.mkd(backup)
+              put(backup+'/index.html.bak',old)
+              stage=backup+'/index.html.new';promoted=False
+              try:
+                  put(stage,new);assert read(index)==old
+                  for p,d in protected.items():assert read(p)==d
+                  f.rename(stage,index);promoted=True
+                  assert read(index)==new
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  with urlopen(Request(origin+'/?ariel_hidden='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                      landing=r.read().decode()
+                  assert block in landing,'LIVE_CARD_MISMATCH'
+                  try:
+                      with urlopen(Request(origin+'/moment/owner-situation.php?check=1&v='+tag),timeout=15) as r:raise RuntimeError('OWNER_GATE_MISSING')
+                  except HTTPError as e:assert e.code==403
+                  for p,d in protected.items():assert read(p)==d
+                  print('LIVE_CARD_HIDDEN_FOR_CUSTOMERS_OWNER_CARD_RESTORED; CONSULTATION_AND_PAYMENT_FILES_BYTE_IDENTICAL',flush=True)
+              except BaseException:
+                  if promoted and read(index)==new:
+                      put(stage,old);f.rename(stage,index);assert read(index)==old
+                  raise
+          PY
