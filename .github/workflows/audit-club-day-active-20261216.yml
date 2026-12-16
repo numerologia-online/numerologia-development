@@ -28,7 +28,9 @@ jobs:
                   'plans':read(web+'club-plans.js'),
                   'club':read(private+'club-plans.php'),
                   'subscription':read(private+'subscriptions.php'),
-                  'wallet':read(private+'wallet-real.php')
+                  'wallet':read(private+'wallet-real.php'),
+                  'accountjs':read(web+'account-browser.js'),
+                  'index':read(web+'index.html')
               }
               probes={
                   'DAY_BUTTON_DISABLED_WHEN_ACTIVE':"choose.disabled=id==='day'&&active" in files['plans'],
@@ -40,6 +42,9 @@ jobs:
                   'WALLET_ENDS_PREVIOUS_PERIODS':"naClubEndPreviousPeriods($db,(string)$account['id'],$orderId" in files['wallet']
               }
               for key,value in probes.items():print(key,'YES' if value else 'NO')
+              for name in ('accountjs','index'):
+                  for n,line in enumerate(files[name].splitlines(),1):
+                      if 'club-plans.js' in line or 'account-browser.js?v=' in line:print('CACHE',name,n,line[:400])
               for name,lo,hi in [('subscription',300,420),('wallet',490,535),('plans',105,185),('subscription',600,675),('wallet',555,600)]:
                   for n,line in enumerate(files[name].splitlines()[lo-1:hi],lo):print('DETAIL',name,n,line[:400])
               for name,terms in {'plans':['choose.disabled','active&&id','club_plan'], 'club':['function naClubPlanExpiry'], 'subscription':['CLUB_DAY','naLiveSubscriptionStart','naLiveSubscriptionSync'], 'wallet':['CLUB_DAY','naRealWalletBuy','naClubEndPreviousPeriods']}.items():
