@@ -32,33 +32,45 @@ jobs:
               def blocks(s):
                   return re.findall(r"(?m)^\s*\$(prompt|dialogRules)=<<<'([A-Z]+)'\n(.*?)\n\2;",s,re.S)
               print('PROMPTS_IDENTICAL',blocks(live)==blocks(old))
-              for label,s in [('PRE_RELEASE',old),('LIVE',live)]:
-                  print('VERSION',label)
-                  for i,l in enumerate(s.splitlines()):
-                      if any(k in l for k in ["$data=","$data[","$history=","$history[]","$firstAnswer=","$final=","$isFollow=","$payloadHash=","$state['context']","niCloudCall(","function nsConsultState","function nsConsultSave","function nsFollowValidate","function nsNormalValidate","function nsDialogValidate","$birthRaw=","$otherRaw=","$s=$ctx","$saveTurn=","function nsData","function nsPair","const payload=","basePayload=","history.push","function resume("]):
-                          if not any(k in l.lower() for k in ['secret_key','password','api_key','token=']):print('FLOW',i+1,l[:1200])
-              diff=list(difflib.unified_diff(old.splitlines(),live.splitlines(),n=1))
-              print('DIFF_LINES',len(diff))
-              for l in diff:
-                  if l.startswith(('+','-','@@')) and not any(k in l.lower() for k in ['secret_key','password','api_key','token=']) and len(l)<1700:
-                      print('DIFF',l)
+              from urllib.request import urlopen
+              def raw(path,ref='main'):
+                  url='https://raw.githubusercontent.com/numerologia-online/numerologia-online/'+ref+'/'+path
+                  with urlopen(url,timeout=20) as r:return r.read().decode()
+              def sha(s):return hashlib.sha256(s.encode()).hexdigest()
+              def compare(label,a,b):
+                  print('COMPARE',label,a==b,sha(a),sha(b))
+              approved=raw('moment/owner-situation.php','4947777c9872bc44f2aaf91688043ccd4589db13')
+              compare('APPROVED_PRE_SALES_PROMPT',str(blocks(approved)),str(blocks(old)))
+              for label,s in [('APPROVED',approved),('PRE_SALES',old),('LIVE',live)]:
+                  print('STYLE_RULES',label)
+                  for _,_,b in blocks(s):
+                      for match in re.finditer(r'[^.!?\n]*(?:абзац|знаков|предложени)[^.!?\n]*[.!?]?',b,re.I):
+                          if len(match.group(0))<550:print('STYLE',match.group(0).strip())
+              def extract(s,a,b):
+                  return s[s.index(a):s.index(b,s.index(a))]
+              compare('MATRIX_AND_CALENDAR_FUNCTIONS',extract(old,'function nsData(','function nsConsultState('),extract(live,'function nsData(','function nsConsultState('))
+              compare('PAYLOAD_ASSEMBLY',extract(old,'$birthRaw=','$saveTurn='),extract(live,'$birthRaw=','$saveTurn='))
               for n in ['moment-love001.php','intimacy-live.php']:
-                  s=read(private+n)
-                  print('LIBRARY',n,hashlib.sha256(s.encode()).hexdigest())
-                  if n=='intimacy-live.php':
-                      for i,l in enumerate(s.splitlines()):
-                          if any(k in l for k in ['function niCloudCall','temperature','top_p','max_tokens','max_completion_tokens','reasoning','model','messages','finish_reason','validator','attempt']) and not any(k in l.lower() for k in ['secret_key','password','api_key','token=','authorization:']):print('MODEL',i+1,l[:800])
-              for n in ['numi-ariel-release-backup-49750743109-1','numi-ariel-paid-backup-49751927210-1']:
-                  print('BACKUP_FILES',n,ls(home+'/private/'+n))
-              for n in ls(home+'/site-safeguard-backups'):
-                  if n.startswith(('situation-ariel-role-','situation-calendar-periods-','situation-last-question-')):
-                      folder=home+'/site-safeguard-backups/'+n
-                      names=ls(folder);print('OLDER_FILES',n,names)
-                      for name in names:
-                          if 'owner-situation' in name and not name.endswith('.sha256'):
-                              try:
-                                  s=read(folder+'/'+name)
-                                  print('OLDER_PROMPT_MATCH',n,blocks(s)==blocks(live))
-                              except (UnicodeError,ftplib.Error):pass
-              print('CHAIN_AUDIT_DONE')
+                  current=read(private+n);reference=raw('account-service/private/'+n)
+                  compare('LIBRARY_'+n,current,reference)
+                  if n=='moment-love001.php':
+                      for fn in ['momLoveMatrix','momLovePeriod','momLoveValidate']:
+                          pattern=r'(?ms)^function '+fn+r'\(.*?(?=^function |\Z)'
+                          a=re.search(pattern,current);b=re.search(pattern,reference)
+                          if a and b:compare(fn,a.group(0),b.group(0))
+                  else:
+                      for fn in ['niCloudCall','niCloudAnswer']:
+                          pattern=r'(?ms)^function '+fn+r'\(.*?(?=^function |\Z)'
+                          a=re.search(pattern,current);b=re.search(pattern,reference)
+                          if a and b:
+                              compare(fn,a.group(0),b.group(0))
+                              for l in difflib.unified_diff(b.group(0).splitlines(),a.group(0).splitlines(),n=0):
+                                  if l.startswith(('+','-')) and not any(k in l.lower() for k in ['secret','password','api_key','token=','authorization','httpheader']):print('PROVIDER_DIFF',l[:400])
+              print('ENTRY_LINKS')
+              for l in re.findall(r'[^<>]{0,80}owner-situation\.php[^<>]{0,80}',read(root+'index.html')):
+                  print('LINK',l[:170])
+              for n in ['situation-ariel-role-20261215T090948Z','situation-calendar-periods-20261215T090620Z','situation-last-question-20261214T214527Z']:
+                  s=read(home+'/site-safeguard-backups/'+n+'/old.php')
+                  print('OLDER_PROMPT',n,sha(str(blocks(s))),blocks(s)==blocks(live))
+              print('CHAIN_COMPARE_COMPLETE_NO_GENERATION')
           PY
