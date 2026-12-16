@@ -38,6 +38,7 @@ jobs:
                    "if(!in_array($price,[49000,99000],true)||!in_array($latest['provider'],['real_wallet','real_subscription'],true)\n          ||!in_array((int)$previous['amount_kopeks'],[0,100,49000,99000],true)\n          ||((int)$previous['amount_kopeks']===0 && $previous['provider']!=='referral_bonus')")
               ]
               for before,after in changes:
+                  if s.count(after)==1:continue
                   assert s.count(before)==1,'REPAIR_ANCHOR_CHANGED'
                   s=s.replace(before,after,1)
               new=s.encode('utf-8')
@@ -60,6 +61,7 @@ jobs:
               try{
                   require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
                   require_once dirname(__DIR__,3).'/private/numi-account-20261031/club-plans.php';
+                  require_once dirname(__DIR__,3).'/private/numi-account-20261031/store.php';
                   $db=naDB();
                   $q=$db->prepare("SELECT DISTINCT e.account_id
                     FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
