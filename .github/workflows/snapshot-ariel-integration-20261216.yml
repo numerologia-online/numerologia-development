@@ -26,7 +26,8 @@ jobs:
               for name in ('index.html','account-browser.js','wallet-client.js','moment/owner-situation.php'):
                   b=io.BytesIO();f.retrbinary('RETR '+web+name,b.write)
                   p=root/'web'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b.getvalue())
-              for name in ('core.php','wallet-real.php','wallet-real-payment.php','store.php','fulfillment.php','referral-redemptions.php','club-plans.php','subscriptions.php','moment-love001.php','moment-love-paid.php'):
+              print('PRIVATE_WORKERS',*[x for x in f.nlst(private) if 'worker' in x or 'fiscal' in x])
+              for name in ('core.php','wallet-real.php','wallet-real-payment.php','store.php','fulfillment.php','referral-redemptions.php','club-plans.php','subscriptions.php','moment-love001.php','moment-love-paid.php','question-repeat.php'):
                   b=io.BytesIO();f.retrbinary('RETR '+private+name,b.write)
                   p=root/'private'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b.getvalue())
           PY
