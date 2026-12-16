@@ -759,6 +759,8 @@ function naCatalogResolve(array $input,bool $club): array {
         require_once __DIR__.'/ariel-sales.php';
         $resource=arielResource($cid,$step);
         $price=arielPrice(arielPlan($internal['db'],$internal['account']));
+        if($price!==($internal['expected']??null)&&!naRealWalletHasAccess($internal['db'],['id'=>$internal['account']],'ariel_question',$resource))
+            throw new RuntimeException('REAL_PRICE_CHANGED');
         $kind='question';
         $availability=arielReady($internal['db'],$internal['account'],$resource)?'FULFILLMENT_NOT_CONNECTED':'NOT_LAUNCHED';
     } elseif ($code==='club_month') {
