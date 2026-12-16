@@ -40,6 +40,8 @@ jobs:
                   'WALLET_ENDS_PREVIOUS_PERIODS':"naClubEndPreviousPeriods($db,(string)$account['id'],$orderId" in files['wallet']
               }
               for key,value in probes.items():print(key,'YES' if value else 'NO')
+              for name,lo,hi in [('subscription',300,420),('wallet',490,535),('plans',105,185)]:
+                  for n,line in enumerate(files[name].splitlines()[lo-1:hi],lo):print('DETAIL',name,n,line[:400])
               for name,terms in {'plans':['choose.disabled','active&&id','club_plan'], 'club':['function naClubPlanExpiry'], 'subscription':['CLUB_DAY','naLiveSubscriptionStart','naLiveSubscriptionSync'], 'wallet':['CLUB_DAY','naRealWalletBuy','naClubEndPreviousPeriods']}.items():
                   lines=files[name].splitlines()
                   for n,line in enumerate(lines):
