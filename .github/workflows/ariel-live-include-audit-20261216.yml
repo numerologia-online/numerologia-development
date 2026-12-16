@@ -1,0 +1,61 @@
+name: Audit live Ariel include chain and fresh consultation state
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-live-include-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Read-only PHP include and reset audit on REG.RU
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,posixpath
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              root=home+'/private/numi-account-20261031/'
+              entry=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              pending=[entry];seen=set();unresolved=[];missing=[]
+              while pending and len(seen)<70:
+                  p=pending.pop(0)
+                  if p in seen:continue
+                  seen.add(p)
+                  try:s=read(p).decode('utf-8-sig')
+                  except Exception as e:missing.append(posixpath.basename(p));continue
+                  print('FILE',posixpath.basename(p),hashlib.sha256(s.encode()).hexdigest())
+                  # Static includes, including those inside functions and branches.
+                  for m in re.finditer(r'\b(?:require|include)(?:_once)?\s*(?:\(\s*)?([^;\n]+)',s):
+                      expr=m.group(1).strip().rstrip(')')
+                      match=re.match(r"""(__DIR__|dirname\s*\(\s*__DIR__\s*(?:,\s*(\d+))?\s*\))\s*\.\s*['"]([^'"]+)['"]""",expr)
+                      if match:
+                          base=posixpath.dirname(p)
+                          if match[1]!='__DIR__':
+                              for _ in range(int(match[2] or 1)):base=posixpath.dirname(base)
+                          dest=posixpath.normpath(base+match[3])
+                          print('EDGE',posixpath.basename(p),posixpath.basename(dest))
+                          if dest.startswith(home+'/'):pending.append(dest)
+                      else:
+                          lit=re.search(r"""['"]([^'"]+\.php)['"]""",expr)
+                          if lit:
+                              dest=posixpath.join(posixpath.dirname(p),lit[1])
+                              print('POSSIBLE_EDGE',posixpath.basename(p),posixpath.basename(dest))
+                              if dest.startswith(home+'/'):pending.append(dest)
+                          else:unresolved.append((posixpath.basename(p),m.start()))
+                  if re.search(r'ariel-sales\.php|\barielState\s*\(|\barielSave\s*\(|numi_ariel_consultations',s):
+                      print('ARIEL_SALES_REFERENCE',posixpath.basename(p))
+                  if p==entry:
+                      print('LIVE_ENTRY_SHA',hashlib.sha256(s.encode()).hexdigest())
+                      for label,pat in [('session_state',r"\$_SESSION\['numi_situation'\]"),('db_state',r'\barielState\s*\('),('replay_last',r'last_reply'),('prepared_cache',r"\['prepared'\]"),('fresh_random_id',r'function newId\(\).*crypto\.getRandomValues'),('reset_clears_history',r'function reset\(\).*history=\[\].*cid=newId\(\)'),('initial_random_id',r'let initial=.*history=\[\].*cid=newId\(\)')]:
+                          print('ENTRY_CHECK',label,bool(re.search(pat,s)))
+              print('SCANNED',len(seen),'UNRESOLVED',unresolved,'MISSING',missing,'REMAINING',len(pending))
+              print('READ_ONLY_COMPLETE')
+          PY
