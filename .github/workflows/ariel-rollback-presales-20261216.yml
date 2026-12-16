@@ -1,0 +1,85 @@
+name: Restore exact pre-sales Ariel and owner-only access
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-rollback-presales-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Back up current files and restore Ariel without database rollback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,hashlib,subprocess,tempfile,pathlib
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              endpoint=root+'moment/owner-situation.php';index=root+'index.html'
+              source=home+'/private/numi-ariel-release-backup-49750743109-1/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+              approved=read(source+'web__moment__owner-situation.php.bak')
+              oldindex=read(source+'web__index.html.bak').decode()
+              current={endpoint:read(endpoint),index:read(index)}
+              s=approved.decode()
+              assert 'if(!naTestOwner($account))' in s and 'OWNER_LOGIN_REQUIRED' in s,'NOT_OWNER_PREVIEW'
+              assert 'arielPurchase(' not in s and 'ariel-sales.php' not in s,'NOT_PRESALES'
+              p=re.search(r"\$prompt=<<<'PROMPT'\n(.*?)\nPROMPT;",s,re.S)
+              assert p and hashlib.sha256(p.group(1).encode()).hexdigest()=='32beacab0f867a342deae2e92007a84e6155e959f78f57217d7a8bd9210e264b','BACKUP_PROMPT'
+              card=r'<a\b[^>]*\bid="owner-situation-entry"[^>]*>.*?</a>'
+              pattern=card+r'\s*<script\b[^>]*>.*?</script>'
+              old=re.search(pattern,oldindex,re.S)
+              assert old and 'd?.owner===true' in old.group() and 'hidden' in old.group(),'BACKUP_CARD_GUARD'
+              live=current[index].decode()
+              assert len(re.findall(card,live,re.S))==1,'LIVE_CARD_ANCHOR'
+              # Remove only the existing card and any immediate script specifically controlling it.
+              m=re.search(pattern,live,re.S)
+              if m and 'owner-situation-entry' in m.group().split('<script',1)[1]:
+                  newindex=live[:m.start()]+old.group()+live[m.end():]
+              else:
+                  newindex=re.sub(card,lambda _:old.group(),live,count=1,flags=re.S)
+              assert len(re.findall(card,newindex,re.S))==1
+              assert 'd?.owner===true' in newindex
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'owner-situation.php';p.write_bytes(approved);subprocess.run(['php','-l',str(p)],check=True)
+              tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-before-rollback-'+tag;f.mkd(backup)
+              for k,v in current.items():put(backup+'/'+k.rsplit('/',1)[1]+'.bak',v)
+              after={index:newindex.encode(),endpoint:approved}
+              staged={k:backup+'/'+k.rsplit('/',1)[1]+'.new' for k in after}
+              promoted=[]
+              try:
+                  for k,v in after.items():put(staged[k],v)
+                  for k,v in current.items():assert read(k)==v,'CONCURRENT_EDIT'
+                  for k,v in after.items():
+                      f.rename(staged[k],k);promoted.append(k);assert read(k)==v
+                  origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                  try:
+                      with urlopen(Request(origin+'/moment/owner-situation.php?check=1&v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:
+                          status=r.status
+                  except HTTPError as e:status=e.code
+                  assert status==403,'OWNER_GATE_NOT_CONFIRMED'
+                  with urlopen(Request(origin+'/?v='+tag,headers={'Cache-Control':'no-cache'}),timeout=20) as r:page=r.read().decode()
+                  assert 'owner-situation-entry' in page and 'd?.owner===true' in page,'HOME_GATE_NOT_CONFIRMED'
+                  print('EXACT_PRE_SALES_ARIEL_LIVE')
+                  print('PUBLIC_ARIEL_SALES_DISABLED_OWNER_PREVIEW_ONLY')
+                  print('CURRENT_FILES_BACKED_UP_NO_DATABASE_OR_WALLET_CHANGES')
+              except BaseException:
+                  for k in reversed(promoted):
+                      restore=backup+'/'+k.rsplit('/',1)[1]+'.restore';put(restore,current[k]);f.rename(restore,k);assert read(k)==current[k]
+                  raise
+          PY
