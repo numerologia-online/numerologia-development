@@ -62,8 +62,14 @@ jobs:
               a=owner_bytes.decode()
               paid=read(historical).decode()
               assert 'approved-20261215-full-engine' in paid
-              for x,y in [('$birthRaw=','$saveTurn='),('$saveTurn=','$prompt=<<<'),('$prompt=<<<',"        if(function_exists('set_time_limit'))")]:
-                  assert section(a,x,y)==section(paid,x,y),'GENERATION_INPUT_CHANGED'
+              for x,y in [('$birthRaw=','$saveTurn='),('$prompt=<<<',"        if(function_exists('set_time_limit'))")]:
+                  assert section(a,x,y)==section(paid,x,y),'GENERATION_INPUT_CHANGED_'+x
+              # Paid history stores the same turn in the account's existing consultation record.
+              old_save=section(a,'$saveTurn=','$prompt=<<<')
+              paid_save=section(paid,'$saveTurn=','$prompt=<<<')
+              history_line="$state['step']=$nextStep;$state['turns'][]=['question'=>$isFollow?trim($follow):trim($s),'answer'=>$answer];nsConsultSave($cid,$aid,$state);"
+              assert old_save.replace("$state['step']=$nextStep;nsConsultSave($cid,$aid,$state);",history_line)==paid_save,'UNEXPECTED_HISTORY_DIFFERENCE'
+              print('INPUT_PROMPT_IDENTICAL; ONLY_APPROVED_PAID_HISTORY_STORAGE_DIFFERS',flush=True)
               fa,fp=funcs(a),funcs(paid)
               excepted={'nsConsultSave','nsConsultState'}
               assert set(fa)-excepted==set(fp)-excepted,'FUNCTION_SET_CHANGED'
