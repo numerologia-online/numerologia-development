@@ -1,0 +1,96 @@
+name: Repair verified stacked Club period from referral bonus
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repair-club-referral-stack-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  repair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Patch guarded correction and verify exactly one legacy period
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,secrets,hashlib,urllib.request,urllib.error,json,subprocess,tempfile,pathlib
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()+'/'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              target=home+'/private/numi-account-20261031/club-plans.php'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d,'READBACK'
+              old=read(target);s=old.decode('utf-8')
+              changes=[
+                  ("o.id AS order_id,o.amount_kopeks,o.verified_at","o.id AS order_id,o.amount_kopeks,o.provider,o.verified_at"),
+                  ("AND o.currency='RUB' AND o.provider IN ('real_wallet','real_subscription')","AND o.currency='RUB' AND o.provider IN ('real_wallet','real_subscription','referral_bonus')"),
+                  ("if(!in_array($price,[49000,99000],true)||!in_array((int)$previous['amount_kopeks'],[100,49000,99000],true)",
+                   "if(!in_array($price,[49000,99000],true)||!in_array($latest['provider'],['real_wallet','real_subscription'],true)\n          ||!in_array((int)$previous['amount_kopeks'],[0,100,49000,99000],true)\n          ||((int)$previous['amount_kopeks']===0 && $previous['provider']!=='referral_bonus')")
+              ]
+              for before,after in changes:
+                  assert s.count(before)==1,'REPAIR_ANCHOR_CHANGED'
+                  s=s.replace(before,after,1)
+              new=s.encode('utf-8')
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'club-plans.php';p.write_bytes(new)
+                  subprocess.run(['php','-l',str(p)],check=True)
+              stamp=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-referral-period-backup-'+stamp;f.mkd(backup);put(backup+'/club-plans.php.bak',old)
+              stage=target+'.stage-'+stamp
+              put(stage,new);assert read(target)==old,'CONCURRENT_EDIT'
+              f.rename(stage,target);assert read(target)==new,'CODE_PROMOTION_FAILED'
+              print('GUARDED_REPAIR_CODE_PUBLISHED',flush=True)
+              # The ephemeral route checks exact order evidence and adjusts only confirmed entitlement expiry.
+              token=secrets.token_hex(32);name='moment/club-period-fix-'+secrets.token_hex(18)+'.php'
+              php="""<?php
+              declare(strict_types=1);
+              header('Cache-Control: no-store');
+              header('Content-Type: application/json');
+              if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||time()>__DEADLINE__||!hash_equals('__TOKEN_HASH__',hash('sha256',$_SERVER['HTTP_X_NUMI_DIAGNOSTIC']??''))){http_response_code(404);exit;}
+              try{
+                  require_once dirname(__DIR__,3).'/private/numi-account-20261031/core.php';
+                  require_once dirname(__DIR__,3).'/private/numi-account-20261031/club-plans.php';
+                  $db=naDB();
+                  $q=$db->prepare("SELECT DISTINCT e.account_id
+                    FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
+                    WHERE e.product_code='club_month' AND e.status='active' AND e.expires_at>DATE_ADD(UTC_TIMESTAMP(),INTERVAL 31 DAY)
+                      AND o.product_code='club_month' AND o.status='paid' AND o.provider='real_subscription' AND o.amount_kopeks=99000
+                      AND o.verified_at='2026-12-15 09:16:21' AND e.expires_at='2027-01-30 16:05:33'");
+                  $q->execute();$ids=$q->fetchAll(PDO::FETCH_COLUMN);
+                  if(count($ids)!==1)throw new RuntimeException('TARGET_NOT_UNIQUE');
+                  if(!naClubCorrectStackedPeriod($db,$ids[0]))throw new RuntimeException('NOT_ELIGIBLE_FOR_SCOPED_REPAIR');
+                  $check=$db->prepare("SELECT MAX(e.expires_at) AS latest,COUNT(*) AS active_late
+                    FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
+                    WHERE e.account_id=? AND e.product_code='club_month' AND e.status='active' AND o.status='paid'
+                      AND e.expires_at>UTC_TIMESTAMP()");
+                  $check->execute([$ids[0]]);$row=$check->fetch(PDO::FETCH_ASSOC);
+                  $want=naClubPlanExpiry(99000,new DateTimeImmutable('2026-12-15 09:16:21',new DateTimeZone('UTC')));
+                  if($row['latest']!==$want || (int)$row['active_late']!==1)throw new RuntimeException('CORRECTION_VERIFY_FAILED');
+                  echo json_encode(['ok'=>true,'corrected_expiry'=>$row['latest'],'active_entitlements'=>(int)$row['active_late']],JSON_THROW_ON_ERROR);
+              }catch(Throwable $e){http_response_code(503);echo json_encode(['ok'=>false,'error'=>$e->getMessage()]);}
+              """.replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
+              path=web+name
+              try:
+                  f.storbinary('STOR '+path,io.BytesIO(php))
+                  req=urllib.request.Request(origin+name,data=b'{}',headers={'X-Numi-Diagnostic':token,'Content-Type':'application/json'})
+                  try:r=urllib.request.urlopen(req,timeout=30)
+                  except urllib.error.HTTPError as e:r=e
+                  with r:
+                      d=json.load(r);print('SCOPED_REPAIR_RESULT',json.dumps(d,ensure_ascii=True))
+                      assert r.status==200 and d.get('ok') is True,'SCOPED_REPAIR_FAILED'
+              finally:
+                  try:f.delete(path)
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+              print('SCOPED_REPAIR_VERIFIED_ROUTE_REMOVED')
+          PY
