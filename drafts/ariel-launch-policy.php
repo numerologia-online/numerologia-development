@@ -41,7 +41,6 @@ function arielLaunchAccess(bool $authenticated,bool $owner,string $plan,bool $fr
     if($step===10)return $base+['allowed'=>false,'reason'=>'CONSULTATION_COMPLETE','kopeks'=>0];
     if(!$authenticated)return $base+['allowed'=>false,'reason'=>'LOGIN_REQUIRED','kopeks'=>0];
     if($owner)return $base+['allowed'=>true,'reason'=>'OWNER_TEST','kopeks'=>0];
-    if(!$freeUsed&&$step===0)return $base+['allowed'=>true,'reason'=>'FIRST_FREE','kopeks'=>0];
     return $base+['allowed'=>true,'reason'=>'PAID_ANSWER','kopeks'=>$price];
 }
 // Verify the confirmed split; never increase cash silently or spend bonus without consent.
