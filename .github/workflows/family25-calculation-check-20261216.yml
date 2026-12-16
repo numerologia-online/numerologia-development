@@ -1,0 +1,50 @@
+name: Validate family 25 calculations on current REG.RU source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/family25-calculation-check-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate existing calculation functions and inspect integration anchors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,json,tempfile,pathlib,subprocess,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              private=home+'/private/numi-account-20261031/'
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              cat=json.loads(read(web+'questions.json'))
+              rows=[q for q in cat['questions'] if q['category']=='family']
+              src=pathlib.Path('drafts/moment-family25.php').read_text()
+              expected=json.loads(src.split("<<<'JSON'\n",1)[1].split('\nJSON;',1)[0])
+              assert [(q['id'],q['title'],q['mode']) for q in rows]==[(q['id'],q['title'],q['mode']) for q in expected],'CATALOG_CHANGED'
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  for name in ['moment-love001.php','intimacy-live.php']:
+                      (root/name).write_bytes(read(private+name))
+                  for name in ['moment-family25.php','moment-family25-test.php']:
+                      (root/name).write_bytes(pathlib.Path('drafts',name).read_bytes())
+                      subprocess.run(['php','-l',str(root/name)],check=True)
+                  subprocess.run(['php',str(root/'moment-family25-test.php')],check=True)
+              print('PROVIDER_CONFIG_EXISTS',f.size(private+'intimacy-live-config.php')>0)
+              for scope,name in [('private','moment-love-paid.php'),('private','store.php'),('private','fulfillment.php'),('web','owner-ai.php'),('web','sales-status.php'),('web','moment.js')]:
+                  data=read((private if scope=='private' else web)+name).decode()
+                  print('ANCHORS',name)
+                  for line in data.splitlines():
+                      if any(x in line for x in ['momMen','menSaleIds','men_ids','moment:men-','category===\'men\'','===\'men\'','(?:love|men','question_date','localQuestionMoment()','momPaidParse(','function momPaidResource','function momPaidTitle','function toggleLoveAnswer','function togglePairAnswer']) and not any(x in line.lower() for x in ['secret','token','password','api_key']):
+                          print(line.strip()[:500])
+              print('FAMILY_PREFLIGHT_COMPLETE_NO_WRITES_NO_MODEL_CALLS')
+          PY
