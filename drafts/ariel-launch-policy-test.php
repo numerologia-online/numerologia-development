@@ -9,7 +9,11 @@ function fails(callable $fn,string $message): void {
 foreach(['none'=>10000,'day'=>4900,'month'=>4900,'gift'=>4900,'max'=>2900] as $plan=>$price){
     eq(arielLaunchPrice($plan),$price);
     eq(arielLaunchAccess(true,false,$plan,true,1)['kopeks'],$price);
-    eq(arielLaunchAccess(true,false,$plan,false,0)['reason'],'FIRST_FREE');
+    foreach([false,true] as $used)for($step=0;$step<10;$step++){
+        $access=arielLaunchAccess(true,false,$plan,$used,$step);
+        eq($access['reason'],'PAID_ANSWER');
+        eq($access['kopeks'],$price);
+    }
     eq(arielLaunchAccess(true,false,$plan,true,0)['reason'],'PAID_ANSWER');
     eq(arielLaunchAccess(true,false,$plan,true,10)['reason'],'CONSULTATION_COMPLETE');
     eq(arielLaunchAccess(true,false,$plan,true,1)['bonus_allowed'],in_array($plan,['month','max'],true));
