@@ -84,6 +84,7 @@ jobs:
               dst=(dst*(1-a[...,None])+cv2.GaussianBlur(dst,(0,0),7)*a[...,None]).round().astype(np.uint8)
               out=Image.fromarray(dst);d=ImageDraw.Draw(out)
               gap=round(h*.022)
+              maxw=min(maxw,2*(cx-.035)-.008,2*(protect-cx)-.008)
               if heart is not None:
                   hh=round(h*.22)
                   heart=heart.resize((round(heart.width*hh/heart.height),hh),Image.Resampling.LANCZOS)
