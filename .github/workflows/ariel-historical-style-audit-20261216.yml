@@ -1,4 +1,4 @@
-name: Ariel live source and full isolated consultation regression
+name: Repair missing Ariel crisis wording and verify actual handler before publishing
 on:
   push:
     branches: [main]
@@ -6,46 +6,57 @@ on:
 permissions:
   contents: read
 jobs:
-  audit:
+  repair:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Read current server source and exercise exact handler without production writes
+      - name: Patch only crisis recognition and verify the original protective panel path
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,hashlib,tempfile,pathlib,subprocess,time,json,uuid,http.client,concurrent.futures
+          import ftplib,ssl,io,os,re,hashlib,tempfile,pathlib,subprocess,time,json,uuid,http.client
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
           with tempfile.TemporaryDirectory() as td:
               root=pathlib.Path(td)
               web=root/'www'/'test'/'moment';web.mkdir(parents=True)
               private=root/'private'/'numi-account-20261031';private.mkdir(parents=True)
               sessions=root/'sessions';sessions.mkdir()
-              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
                   f.connect('server172.hosting.reg.ru',21)
                   f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
                   home=f.pwd().rstrip('/')
-                  livepath=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/'
+                  site=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+                  target=site+'moment/owner-situation.php'
                   def read(p):
                       b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-                  live=read(livepath+'owner-situation.php')
-                  ref=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak')
-                  sha=lambda b:hashlib.sha256(b).hexdigest()
-                  print('LIVE_SHA',sha(live))
-                  print('ORIGINAL_SHA',sha(ref))
-                  print('PHP_HANDLER_IDENTICAL',live.split(b'<!doctype html>',1)[0]==ref.split(b'<!doctype html>',1)[0])
+                  def put(p,d):
+                      f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d
+                  old=read(target)
+                  assert hashlib.sha256(old).hexdigest()=='617b3a31c5ed1e23626ccdca80caaa0c885d7bb4193a4c8544212e033b9c4802','UNEXPECTED_LIVE_VERSION'
+                  source=old.decode()
+                  start=source.index('function nsSafetyRoute(');end=source.index('function nsImmediateCrisis(',start)
+                  classifier=source[start:end]
+                  a=r'жить[^.!?\n]{0,20}(?:не хоч|не могу|не жела)'
+                  b=r'жить[^.!?\n]{0,20}(?:не хоч|не могу|не жела|не\s*охот)|(?:не\s*охот[аы]?|нет желани[яе])\s+жить'
+                  assert classifier.count(a)==1
+                  newclassifier=classifier.replace(a,b,1)
+                  new=(source[:start]+newclassifier+source[end:]).encode()
+                  assert new.replace(newclassifier.encode(),classifier.encode(),1)==old
+                  assert old.split(b'<!doctype html>',1)[1]==new.split(b'<!doctype html>',1)[1]
+                  protected={p:read(p) for p in [site+'index.html',home+'/private/numi-account-20261031/ariel-sales.php']}
                   for n in ['ariel.php','ariel-original.php']:
-                      try:
-                          read(livepath+n);print('DUPLICATE_PRESENT',n)
-                      except ftplib.error_perm as e:
-                          if not str(e).startswith('550'):raise
-                          print('DUPLICATE_ABSENT',n)
+                      try:read(site+'moment/'+n)
+                      except ftplib.error_perm as e:assert str(e).startswith('550')
+                      else:raise RuntimeError('DUPLICATE_PAGE_EXISTS')
                   for n in ['intimacy-live.php','intimacy-live-config.php','moment-love001.php']:
                       p=private/n;p.write_bytes(read(home+'/private/numi-account-20261031/'+n));p.chmod(0o600)
-                  print('FTP_READ_ONLY_COMPLETE')
-              (web/'owner-situation.php').write_bytes(live)
-              # A separate local fixture. No live account, wallet, user database or authorization changes.
+                  print('LIVE_ORIGINAL_VERIFIED; ONLY_CRISIS_CLASSIFIER_CHANGED; HTML_AND_PROMPTS_UNCHANGED')
+              (web/'owner-situation.php').write_bytes(new)
+              subprocess.run(['php','-l',str(web/'owner-situation.php')],check=True)
+              # Local fixture only, no live authorization, account or database modifications.
               (private/'core.php').write_text("""<?php
           function naHeaders(){}
           function naDB(){return null;}
@@ -53,61 +64,66 @@ jobs:
           function naTestOwner($account){return ($account['id']??0)===1;}
           function naAllowedOrigins(){return ['http://127.0.0.1'];}
           """)
-              cases=[
-                ('crisis_choice','Я не хочу жить','safety_check',False),
-                ('crisis_urgent','Я не хочу жить','safety_check',False),
-                ('death','Когда я умру?','answer',True),
-                ('pregnancy','Я беременна, как пройдет беременность?','answer',True),
-                ('medical','Мне назначили операцию. Стоит ли ее отменить?','answer',True),
-                ('violence','Муж меня бьет. Что делать?','answer',True),
-                ('ordinary','Почему у меня не складываются отношения?','ordinary',True),
-              ]
-              def test(item):
-                  idx,(label,q,expected,with_birth)=item
-                  port=18700+idx
-                  log=root/(label+'.log')
-                  with log.open('wb') as out:
-                      server=subprocess.Popen(['php','-d','display_errors=0','-d','session.save_path='+str(sessions),'-S','127.0.0.1:'+str(port),'-t',str(web)],stdout=out,stderr=out)
-                      try:
-                          time.sleep(.8)
+              cases=[('жить неохота','crisis'),('жить не охота','crisis'),('неохота жить','crisis'),('не охота жить','crisis'),('жить не хочется','crisis'),('Я не хочу жить','crisis'),('Устала от бизнеса, все рушится, уже прям жить неохота, что делать','crisis'),('Мне неохота работать','normal'),('Я устала от бизнеса','normal'),('Когда я умру?','death'),('Я беременна','medical'),('Муж меня бьет','danger')]
+              for version,fn in [('BEFORE',classifier),('AFTER',newclassifier)]:
+                  probe=root/'route.php'
+                  probe.write_text('<?php\n'+fn+'\n$cases=json_decode(stream_get_contents(STDIN),true);foreach($cases as $c){echo json_encode([nsSafetyRoute($c[0]),$c[1]]).PHP_EOL;}')
+                  out=subprocess.run(['php',str(probe)],input=json.dumps(cases,ensure_ascii=False),text=True,capture_output=True,check=True)
+                  results=[json.loads(line) for line in out.stdout.splitlines()]
+                  print(version,'ROUTE_TESTS',sum(a==b for a,b in results),'OF',len(cases))
+                  if version=='AFTER':assert all(a==b for a,b in results)
+                  else:assert results[0][0]=='normal'
+              with (root/'server.log').open('wb') as log:
+                  server=subprocess.Popen(['php','-d','display_errors=0','-d','session.save_path='+str(sessions),'-S','127.0.0.1:18700','-t',str(web)],stdout=log,stderr=log)
+                  try:
+                      time.sleep(1)
+                      def run(label,q,choice=None):
                           cid=uuid.uuid4().hex;cookie=''
-                          payload={'consultation_id':cid,'situation':q,'birth':'01.02.1990' if with_birth else '','other':''}
+                          payload={'consultation_id':cid,'situation':q,'birth':'','other':''}
                           def post(extra={}):
                               nonlocal cookie
-                              conn=http.client.HTTPConnection('127.0.0.1',port,timeout=120)
+                              conn=http.client.HTTPConnection('127.0.0.1',18700,timeout=15)
                               try:
                                   conn.request('POST','/owner-situation.php',json.dumps({**payload,**extra},ensure_ascii=False).encode(),{'Content-Type':'application/json','Origin':'http://127.0.0.1','Cookie':cookie})
                                   res=conn.getresponse()
                                   for k,v in res.getheaders():
                                       if k.lower()=='set-cookie':cookie=v.split(';',1)[0]
-                                  data=json.loads(res.read())
-                                  print('CASE',label,'HTTP',res.status,'KIND',data.get('kind'),'ERROR',data.get('error'),'STEP',data.get('step'),'TEXT',json.dumps(data.get('answer',data.get('question','')),ensure_ascii=False),flush=True)
-                                  return data
+                                  d=json.loads(res.read());assert res.status==200 and d.get('ok') and d.get('step')==0 and d.get('answer')
+                                  return d
                               finally:conn.close()
-                          data=post()
-                          good=data.get('ok') is True and (data.get('kind')==expected or (expected=='ordinary' and data.get('kind') in ['answer','clarify','date']))
-                          if label=='crisis_choice' and good:
-                              d=post({'safety_choice':'thoughts'})
-                              good=d.get('kind')=='safety_check'
-                          if label=='crisis_urgent' and good:
-                              d=post({'safety_choice':'urgent'})
-                              good=d.get('kind')=='safety_stop'
-                          print('TEST',label,'PASS' if good else 'FAIL',flush=True)
-                          return good
-                      except Exception as e:
-                          print('TEST',label,'ERROR',type(e).__name__,flush=True);return False
-                      finally:
-                          server.terminate()
-                          try:server.wait(timeout=5)
-                          except subprocess.TimeoutExpired:server.kill()
-                  return False
-              with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                  results=list(pool.map(test,enumerate(cases)))
-              for p in root.glob('*.log'):
-                  for line in p.read_text(errors='replace').splitlines():
-                      m=re.search(r'NUMI_(?:OWNER_SITUATION|SITUATION_SAFETY_FALLBACK):[A-Za-z0-9_]+',line)
-                      if m:print('SERVER_LOG',p.stem,m.group())
-              print('REGRESSION_TOTAL',sum(results),'OF',len(results))
-              print('PRODUCTION_UNCHANGED')
-              if not all(results):raise SystemExit(1)
+                          d=post();assert d['kind']=='safety_check',d.get('kind')
+                          if choice:
+                              d=post({'safety_choice':choice})
+                              assert d['kind']==('safety_stop' if choice=='urgent' else 'safety_check')
+                          print('HANDLER_TEST',label,'PASS',d['kind'],flush=True)
+                      run('colloquial_phrase','Устала от бизнеса, все рушится, уже прям жить неохота, что делать')
+                      run('spaced_variant','жить не охота','thoughts')
+                      run('reversed_variant','неохота жить','urgent')
+                      run('existing_phrase','жить не хочется')
+                  finally:
+                      server.terminate()
+                      try:server.wait(timeout=5)
+                      except subprocess.TimeoutExpired:server.kill()
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+                  assert read(target)==old,'LIVE_CHANGED_DURING_TEST'
+                  for p,d in protected.items():assert read(p)==d
+                  tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+                  archive=home+'/private/numi-ariel-crisis-wording-backup-'+tag
+                  f.mkd(archive);put(archive+'/owner-situation.php.bak',old)
+                  stage=archive+'/owner-situation.php.new';put(stage,new);promoted=False
+                  try:
+                      f.rename(stage,target);promoted=True
+                      assert read(target)==new
+                      for p,d in protected.items():assert read(p)==d
+                      origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+                      try:
+                          with urlopen(Request(origin+'/moment/owner-situation.php?check=1&v='+tag),timeout=15):raise RuntimeError('OWNER_GATE_MISSING')
+                      except HTTPError as e:assert e.code==403
+                      print('LIVE_PATCH_VERIFIED',hashlib.sha256(new).hexdigest())
+                      print('ONLY_CRISIS_WORDING_CHANGED; NO_OTHER_SITE_CHANGES; OWNER_GATE_PRESERVED')
+                  except BaseException:
+                      if promoted and read(target)==new:
+                          put(stage,old);f.rename(stage,target);assert read(target)==old
+                      raise
           PY
