@@ -1,0 +1,37 @@
+name: Audit Ariel visibility and access gates
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-ariel-access-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read current site access checks
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue().decode('utf-8')
+              for name,path in [('home',web+'index.html'),('page',web+'moment/owner-situation.php'),('api',web+'moment/owner-situation-api.php')]:
+                  try:s=read(path)
+                  except ftplib.error_perm:
+                      print('FILE_MISSING',name);continue
+                  lines=s.splitlines()
+                  print('FILE',name,'lines',len(lines))
+                  for n,line in enumerate(lines,1):
+                      if any(x in line for x in ('owner-situation-entry','owner-situation.php?check','naTestOwner','nsOwner','owner_only','ownerOnly','OWNER_ONLY','SITUATION_OWNER','check=1','data-owner','/moment/owner-situation.php','submit','price_kopeks')):
+                          print('MATCH',name,n,line[:750])
+                  if name=='page':
+                      for n,line in enumerate(lines[:105],1):print('PAGE_HEAD',n,line[:700])
+          PY
