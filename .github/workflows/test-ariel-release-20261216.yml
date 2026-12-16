@@ -36,3 +36,23 @@ jobs:
           assert "arielPurchase(" in e and "LOGIN_REQUIRED" in e
           assert "d?.owner===true" not in i
           PY
+  sales-db:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      mysql:
+        image: mariadb:11
+        env:
+          MARIADB_DATABASE: ariel_test
+          MARIADB_USER: ariel
+          MARIADB_PASSWORD: test
+          MARIADB_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - run: php -l deploy/ariel-20261216/tests/sales-integration.php
+      - run: php deploy/ariel-20261216/tests/sales-integration.php
