@@ -1,0 +1,46 @@
+name: Verify vision board owner-only access
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vision-board-owner-access-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check existing live owner gate and homepage
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              gate=read(web+'vision-board/index.php').partition(b'<!doctype html>')[0]
+              assert b'naTestOwner($account)' in gate and b'http_response_code(403)' in gate,'OWNER_GATE_MISSING'
+              for route in ('/vision-board/','/vision-board/index.php'):
+                  try:
+                      with urlopen(Request(origin+route+'?owner_gate_check=20261216',headers={'Cache-Control':'no-cache'}),timeout=15) as r:
+                          raise RuntimeError('PUBLIC_ROUTE_ACCESS '+str(r.status))
+                  except HTTPError as e:
+                      assert e.code==403,(route,e.code)
+                  print('ANONYMOUS_DENIED',route,flush=True)
+              html=read(web+'index.html').decode()
+              for m in re.finditer(r'vision-board|Карта желаний|owner-vision',html,re.I):
+                  print('HOMEPAGE_CONTEXT',html[max(0,m.start()-350):min(len(html),m.end()+350)].replace('\n',' '),flush=True)
+              print('SERVER_OWNER_GATE_VERIFIED',flush=True)
+          PY
