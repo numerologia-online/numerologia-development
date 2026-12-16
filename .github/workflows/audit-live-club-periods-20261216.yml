@@ -38,8 +38,19 @@ jobs:
                   COUNT(CASE WHEN e.expires_at>UTC_TIMESTAMP() AND o.verified_at IS NOT NULL AND e.expires_at>DATE_ADD(o.verified_at,INTERVAL 32 DAY) THEN 1 END) AS expiry_over_32_days_from_payment
                   FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id
                   WHERE e.product_code='club_month' AND e.status='active' AND o.product_code='club_month' AND o.status='paid' AND o.provider IN ('real_wallet','real_subscription','referral_bonus')")->fetch(PDO::FETCH_ASSOC);
+              $affected=$db->query("SELECT DISTINCT e.account_id FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id WHERE e.product_code='club_month' AND e.status='active' AND o.status='paid' AND e.expires_at>DATE_ADD(UTC_TIMESTAMP(),INTERVAL 31 DAY)")->fetchAll(PDO::FETCH_COLUMN);
+              $detail=[];
+              foreach($affected as $aid){
+                  $q=$db->prepare("SELECT o.id,o.amount_kopeks,o.provider,o.status,o.verified_at,e.expires_at,TIMESTAMPDIFF(HOUR,UTC_TIMESTAMP(),e.expires_at) AS remaining_hours FROM numi_entitlements e JOIN numi_orders o ON o.id=e.order_id AND o.account_id=e.account_id WHERE e.account_id=? AND e.product_code='club_month' ORDER BY o.verified_at DESC,o.id DESC");
+                  $q->execute([$aid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+                  $pref=$db->prepare("SELECT source_order_id,auto_renew FROM numi_subscription_settings WHERE account_id=? AND product_code='club_month'");
+                  $pref->execute([$aid]);$setting=$pref->fetch(PDO::FETCH_ASSOC);
+                  $pending=$db->prepare("SELECT COUNT(*) FROM numi_orders WHERE account_id=? AND product_code='club_month' AND status='pending'");
+                  $pending->execute([$aid]);
+                  $detail[]=['orders'=>array_map(static fn($r)=>['amount_kopeks'=>(int)$r['amount_kopeks'],'provider'=>$r['provider'],'status'=>$r['status'],'verified_at'=>$r['verified_at'],'expires_at'=>$r['expires_at'],'remaining_hours'=>(int)$r['remaining_hours'],'setting_source_match'=>$setting&&$setting['source_order_id']===$r['id']],$rows),'auto_renew'=>(bool)($setting['auto_renew']??false),'pending'=>(int)$pending->fetchColumn()];
+              }
               $db->rollBack();
-              echo json_encode(['ok'=>true,'aggregate'=>$aggregate],JSON_THROW_ON_ERROR);
+              echo json_encode(['ok'=>true,'aggregate'=>$aggregate,'affected'=>$detail],JSON_THROW_ON_ERROR);
           }catch(Throwable $e){if(isset($db)&&$db->inTransaction())$db->rollBack();http_response_code(503);echo json_encode(['ok'=>false,'error'=>get_class($e)]);}
           """.replace('__DEADLINE__',str(int(time.time())+180)).replace('__TOKEN_HASH__',hashlib.sha256(token.encode()).hexdigest()).encode()
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
