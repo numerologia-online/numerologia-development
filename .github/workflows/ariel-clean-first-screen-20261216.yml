@@ -58,8 +58,10 @@ jobs:
               html=remove_element(html,'p','Персональный онлайн-помощник Ариэль')
               html=remove_element(html,'p','Вместе разберёмся в ситуации и найдём, куда двигаться дальше.')
               # Remove form title, retaining the field and accessible prompt.
-              html,n=re.subn(r'<(h[2-4])\b[^>]*>\s*Расскажи, что тебя тревожит\s*</\1>','',html)
+              html,n=re.subn(r'<label\b[^>]*\bfor=["\x27]situation["\x27][^>]*>\s*Расскажи, что тебя тревожит\s*</label>','',html)
               assert n==1,'FORM_HEADING_ANCHOR '+str(n)
+              html,n=re.subn(r'<textarea\b(?=[^>]*\bid=["\x27]situation["\x27])', '<textarea aria-label="Расскажи, что тебя тревожит"',html,count=1)
+              assert n==1,'ACCESSIBLE_FIELD_ANCHOR'
               old_text='Пиши своими словами. Ариэль поможет сформулировать нужные вопросы и найти ответы в твоих персональных нумерологических расчётах.'
               rx=r'<p\b([^>]*)>\s*'+r'\s+'.join(map(re.escape,old_text.split()))+r'\s*</p>'
               def intro(m):
