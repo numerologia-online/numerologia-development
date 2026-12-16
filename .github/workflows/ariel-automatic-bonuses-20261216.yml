@@ -1,0 +1,112 @@
+name: Automatically apply Ariel bonuses
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-automatic-bonuses-20261216.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Remove manual bonus field and apply eligible bonuses automatically
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,subprocess,tempfile,pathlib,time
+          from urllib.request import urlopen,Request
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          def http(p):
+              req=Request(origin+'/'+p+'?ariel_verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+              with urlopen(req,timeout=25) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=40) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary('STOR '+p,io.BytesIO(d));assert read(p)==d,'UPLOAD_READBACK'
+              live=http('index.html');web=None
+              for name in ['xn--c1adkkdfjbp1a4l.online',origin.split('//',1)[1]]:
+                  candidate=home+'/www/'+name+'/'
+                  try:
+                      if read(candidate+'index.html')==live:web=candidate;break
+                  except ftplib.error_perm:pass
+              assert web,'WEBROOT_UNVERIFIED'
+              p=web+'moment/owner-situation.php'
+              old=read(p)
+              crlf=b'\r\n' in old
+              if crlf:assert old.count(b'\r\n')==old.count(b'\n'),'MIXED_LINE_ENDINGS'
+              s=old.replace(b'\r\n',b'\n').decode('utf-8')
+              def once(a,b):
+                  global s
+                  assert s.count(a)==1,'ANCHOR_MISMATCH '+a[:90]
+                  s=s.replace(a,b,1)
+              # Keep the existing payment confirmation and idempotent wallet flow.
+              once("function bonusKopeks(){return pricing?.bonus_allowed?Math.max(0,Math.round(Number(bonusInput.value||0)*100)):0;}",
+                   "function bonusKopeks(){return pricing?.bonus_allowed&&!pricing.owner?Math.max(0,Math.min(pricing.price_kopeks,pricing.bonus_kopeks||0)):0;}")
+              once("get('ariel-bonus-wrap').hidden=free||!pricing.bonus_allowed;bonusInput.max=(Math.min(pricing.price_kopeks,pricing.bonus_kopeks||0)/100).toFixed(2);",
+                   "get('ariel-bonus-wrap').hidden=true;get('ariel-bonus-wrap').style.display='none';")
+              once("bonusInput.addEventListener('input',updatePrice);","")
+              # Hide the old control before JS initialization as well (keep the inert DOM for compatibility).
+              def hide_wrap(m):
+                  tag=m.group(0)
+                  tag=re.sub(r'\s+style=(["\x27]).*?\1','',tag)
+                  tag=re.sub(r'\s+hidden(?:=(["\x27]).*?\1)?(?=\s|>)','',tag)
+                  return tag[:-1]+' hidden style="display:none!important" >'
+              s,n=re.subn(r'<[a-zA-Z][^>]*\bid=["\x27]ariel-bonus-wrap["\x27][^>]*>',hide_wrap,s)
+              assert n==1,'BONUS_HTML_ANCHOR '+str(n)
+              # The four tariff rows are enough; remove the extra dynamic line.
+              s,n=re.subn(r'(?m)^[ \t]*if\(bonus>0&&!free\)\{const note=document\.createElement\([^\n]*\n','',s)
+              assert n==1,'BONUS_NOTE_ANCHOR '+str(n)
+              # Require the automatic split to match the server's current balance before any new charge.
+              anchor="                if(!$alreadyPaid&&($bonus>nrAvailable($db,$aid)||$price-$bonus>naRealWalletBalance($db,$aid)))"
+              once(anchor,"                if(!$alreadyPaid&&$bonus!==(in_array($plan,['month','max'],true)?min($price,max(0,nrAvailable($db,$aid))):0))nsReply(409,['ok'=>false,'error'=>'REAL_PRICE_CHANGED','price_kopeks'=>$price]);\n"+anchor)
+              assert "'free_available'=>false" in s and '$free=false;' in s,'FREE_GUARD_MISSING'
+              assert 'Премиум за 990 ₽' in s and 'до 100% бонусами' in s,'TARIFFS_MISSING'
+              assert 'arielPurchase($db,$account,$cid,$nextStep' in s,'WALLET_MISSING'
+              assert 'expected_bonus_kopeks' in s,'SPLIT_CONFIRMATION_MISSING'
+              # Exercise the actual browser helper, not a separately reimplemented formula.
+              helper=re.search(r'function bonusKopeks\(\)\{[^\n]*\}',s).group(0)
+              checks="""let pricing; const assert=require('node:assert/strict');
+              for(const [allowed,owner,price,balance,want] of [[false,false,10000,50000,0],[false,false,4900,50000,0],[true,false,4900,50000,4900],[true,false,4900,1600,1600],[true,false,2900,50000,2900],[true,false,2900,0,0],[true,true,2900,50000,0]]){pricing={bonus_allowed:allowed,owner,price_kopeks:price,bonus_kopeks:balance};assert.equal(bonusKopeks(),want);}
+              """
+              subprocess.run(['node','-e',helper+'\n'+checks],check=True)
+              new=s.encode('utf-8')
+              if crlf:new=new.replace(b'\n',b'\r\n')
+              with tempfile.TemporaryDirectory() as td:
+                  root=pathlib.Path(td)
+                  php=root/'owner-situation.php';php.write_bytes(new)
+                  subprocess.run(['php','-l',str(php)],check=True)
+                  scripts=re.findall(r'<script>(.*?)</script>',s,re.S)
+                  assert scripts,'NO_SCRIPT'
+                  for i,script in enumerate(scripts):
+                      js=root/('ariel-'+str(i)+'.js');js.write_text(script,encoding='utf-8')
+                      subprocess.run(['node','--check',str(js)],check=True)
+              print('ARIEL_AUTO_BONUS_PREFLIGHT_OK',flush=True)
+              stamp=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+              backup=home+'/private/numi-ariel-auto-bonus-backup-'+stamp;f.mkd(backup)
+              put(backup+'/owner-situation.php.bak',old)
+              stage=p+'.stage-'+stamp
+              promoted=False
+              try:
+                  put(stage,new)
+                  assert read(p)==old,'CONCURRENT_EDIT'
+                  f.rename(stage,p);promoted=True
+                  assert read(p)==new,'READBACK'
+                  print('ARIEL_AUTO_BONUS_REG_RU_VERIFIED',flush=True)
+              except BaseException:
+                  if promoted and read(p)==new:
+                      restore=p+'.restore-'+stamp;put(restore,old);f.rename(restore,p);assert read(p)==old
+                      print('ROLLBACK_VERIFIED',flush=True)
+                  raise
+              finally:
+                  try:f.delete(stage)
+                  except ftplib.error_perm:pass
+          PY
