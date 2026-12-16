@@ -44,5 +44,10 @@ jobs:
                       code=read(private+name.rsplit('/',1)[-1])
                       for i,l in enumerate(code.splitlines()):
                           if not any(k in l.lower() for k in ['api_key','secret_key','password','token=']):print('MODULE',i+1,l[:1200])
+              for file in ['referral-redemptions.php','wallet-real.php','core.php','store.php','wallet-real-payment.php','fulfillment.php']:
+                  code=read(private+file)
+                  for i,l in enumerate(code.splitlines()):
+                      if any(k in l for k in ['NR_BONUS_PRODUCTS','ariel_question','function naRealWalletQuote','function nrCheckoutSplit','function nrReserveRedemption','function naRealWalletAssertOpen','function naWalletKey','function naStoreExpiry','function nrQualified']):
+                          if not any(k in l.lower() for k in ['secret_key','password','api_key','token=']):print('CHECK',file,i+1,l[:1500])
               print('ARIEL_BONUS_READ_ONLY_COMPLETE')
           PY
