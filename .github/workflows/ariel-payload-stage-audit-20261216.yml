@@ -1,0 +1,56 @@
+name: Compare Ariel request data across consultation stages
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ariel-payload-stage-audit-20261216.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Offline synthetic payload comparison without generation or production changes
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re,tempfile,pathlib,subprocess
+          with tempfile.TemporaryDirectory() as td:
+              d=pathlib.Path(td)
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+                  home=f.pwd().rstrip('/')
+                  def read(p):
+                      b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+                  for n in ['intimacy-live.php','moment-love001.php']:
+                      (d/n).write_bytes(read(home+'/private/numi-account-20261031/'+n))
+                  live=read(home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php').decode()
+                  old=read(home+'/private/numi-ariel-release-backup-49750743109-1/web__moment__owner-situation.php.bak').decode()
+              print('ENDPOINT_IDENTICAL',live==old)
+              for version,src in [('yesterday',old),('current',live)]:
+                  funcs=src[src.index('function nsReply('):src.index('try {\n    require dirname(__DIR__,3)')]
+                  def section(a,b):
+                      start=src.index(a);return src[start:src.index(b,start)]
+                  script="<?php\n"+funcs+"\n"+r"""
+          require_once __DIR__.'/moment-love001.php';
+          $today='2026-12-15';$s=$argv[1];$followCount=(int)$argv[2];$isFollow=$followCount>0;$final=$isFollow;
+          $body=['birth'=>'01.02.1990','other'=>''];$nextStep=$followCount+1;$state=['cleared'=>false];$history=[];$clarification='';$previous='';
+          $follow=$isFollow?$s:null;$riskText=$s;$route='normal';
+          $sample=str_repeat('Для продвижения проекта важно выбрать конкретную аудиторию и постепенно проверять результаты. ',12);
+          $firstAnswer=$isFollow?$sample:'';
+          for($i=1;$i<$followCount;$i++)$history[]=['question'=>'Как мне продвигать свой сайт?','answer'=>$sample];
+          """+section('$birthRaw=','$saveTurn=')+"\n"+section('$prompt=<<<',"        if(function_exists('set_time_limit'))")+r"""
+          $msg=[['role'=>'system','content'=>$prompt."\n\n".$dialogRules],['role'=>'user','content'=>json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];
+          $sizes=[];foreach($data as $k=>$v)$sizes[$k]=mb_strlen(json_encode($v,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+          echo json_encode(['stage'=>$nextStep,'system_chars'=>mb_strlen($msg[0]['content']),'user_chars'=>mb_strlen($msg[1]['content']),'payload_sha'=>hash('sha256',json_encode($msg,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),'data_sizes'=>$sizes],JSON_UNESCAPED_UNICODE).PHP_EOL;
+          """
+                  (d/'probe.php').write_text(script)
+                  for label,q in [('smalltalk','Как дела?'),('business','Как мне продвигать мой сайт?'),('future','Какой меня ждет 2027 год?')]:
+                      for stage in [0,1,4,8]:
+                          r=subprocess.run(['php',str(d/'probe.php'),q,str(stage)],capture_output=True,text=True,timeout=10)
+                          if r.returncode!=0:print('FIXTURE_FAILED',version,label,stage,r.returncode);continue
+                          print('PAYLOAD',version,label,r.stdout.strip())
+              print('OFFLINE_COMPLETE_NO_PROVIDER_CALLS')
+          PY
