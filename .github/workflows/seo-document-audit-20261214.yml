@@ -1,4 +1,4 @@
-name: Reduce Ariel homepage availability query
+name: Open Ariel form without waiting for payment journal
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Patch one existing GET condition with syntax check and backup
+      - name: Patch existing Ariel page with backup and syntax check
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -29,20 +29,29 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
               old=read(target)
               sha=lambda b:hashlib.sha256(b).hexdigest()
-              assert sha(old)=='5c0bd4c8c5d062d3e27de5b725723f294b58ffbdbbc496ed897091167a2044c5','ENGINE_CHANGED'
-              before=b"if($method==='GET')$saleOffer=nsSaleQuote($db,$account);"
-              after=b"if($method==='GET'&&!isset($_GET['check']))$saleOffer=nsSaleQuote($db,$account);"
-              assert old.count(before)==1
-              desired=old.replace(before,after,1)
+              assert sha(old)=='37be5f75338af5fc83812f28ab92f3cc9da44075933dfdef22184b261d9c9357','ENGINE_CHANGED'
+              desired=old
+              before=("salePrevious=null,saleRestoreFailed=false;").encode('utf-8');after=("salePrevious=null,saleRestoreFailed=false,saleReady=null;").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("  const outgoing=saleBody(payload);").encode('utf-8');after=("  if(saleReady)await saleReady;\n  if(saleRestoreFailed)throw Error('restore');\n  const outgoing=saleBody(payload);").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("async function restoreSale(){\n if(!saleMode)return;lock(true);\n try{\n  const res=await fetch('./owner-situation.php?resume=1',{credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});\n  const d=await res.json();if(!res.ok||!d.ok)throw Error('restore');\n  renderSaleOffer(d.offer);if(!d.cid)return;\n  cid=d.cid;saleLastId=d.last?.id||null;saleNew=false;\n  const st=d.state,ctx=st.context,last=d.last?.response,req=d.last?.request;\n  progress(st.step);\n  conversation.replaceChildren();\n  if(ctx&&st.step>0){\n    basePayload={situation:ctx.situation,birth:ctx.birth,other:ctx.other,final:true,previous_question:ctx.previous,clarification:ctx.clarification};\n    firstAnswer=ctx.first_answer;history=ctx.history||[];\n    message('user',ctx.situation);message('assistant',firstAnswer);\n    for(const t of history){message('user',t.question);message('assistant',t.answer);}\n    renderDates(basePayload);followOther.value=basePayload.other||'';\n    get('follow-birth-wrap').hidden=Boolean(basePayload.birth);get('follow-other-wrap').hidden=Boolean(basePayload.other);\n    form.hidden=true;result.hidden=false;followForm.hidden=step>=10;get('finish').hidden=step<10;restart.hidden=false;\n  }\n  if(req&&last){\n    const p={...req};for(const k of ['consultation_id','request_id','expected_step','maximum_price_kopeks','new_dialogue','previous_cid','previous_request_id'])delete p[k];\n    if(['safety_check','safety_stop'].includes(last.kind)){showSafety(last,p);return;}\n    if(st.step===0&&['date','clarify'].includes(last.kind)){\n      initial={situation:p.situation,birth:p.birth,other:p.other};situation.value=p.situation||'';birth.value=p.birth||'';other.value=p.other||'';\n      stage=last.kind;question.textContent=last.question;dialog.hidden=false;form.hidden=false;form.classList.add('is-clarifying');form.classList.toggle('needs-date',stage==='date');get('clarification-wrap').hidden=stage!=='clarify';get('other-wrap').hidden=stage!=='date';btn.textContent='Получить разбор';\n      message('user',p.situation);message('assistant',last.question);result.hidden=false;followForm.hidden=true;restart.hidden=true;renderDates(initial);return;\n    }\n    if(last.free_retry){\n      message('user',p.followup||p.situation);message('assistant',last.answer);result.hidden=false;\n      if(st.step===0){situation.value=p.situation||'';birth.value=p.birth||'';other.value=p.other||'';form.hidden=false;followForm.hidden=true;restart.hidden=true;}\n    }\n  }\n }catch(_){saleRestoreFailed=true;statusEl.textContent='Не удалось восстановить консультацию. Обнови страницу.';}\n finally{lock(false);}\n}\nif(saleMode)restoreSale();").encode('utf-8');after=("async function restoreSale(){\n try{\n  const res=await fetch('./owner-situation.php?resume=1',{credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});\n  const d=await res.json();if(!res.ok||!d.ok)throw Error('restore');\n  renderSaleOffer(d.offer);\n  if(d.cid){salePrevious=d.cid;saleLastId=d.last?.id||null;saleNew=true;}\n }catch(_){saleRestoreFailed=true;statusEl.textContent='Не удалось проверить предыдущую оплату. Обнови страницу перед покупкой.';}\n}\nif(saleMode)saleReady=restoreSale();").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
               with tempfile.TemporaryDirectory() as d:
                   p=pathlib.Path(d)/'owner-situation.php';p.write_bytes(desired)
                   subprocess.run(['php','-l',str(p)],check=True)
-              backup=archive+'owner-situation.before-check-speed-20261217.bak'
+                  js=desired.split(b'<script>')[-1].split(b'</script>')[0]
+                  j=pathlib.Path(d)/'ariel.js';j.write_bytes(js)
+                  subprocess.run(['node','--check',str(j)],check=True)
+              backup=archive+'owner-situation.before-nonblocking-20261217.bak'
               f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
-              stage=archive+'owner-situation.check-speed-stage'
+              stage=archive+'owner-situation.nonblocking-stage'
               f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
               assert read(target)==old,'CONCURRENT_CHANGE'
               f.rename(stage,target)
               assert read(target)==desired
-              print('ARIEL_CHECK_QUERY_REDUCED',sha(desired))
+              print('ARIEL_NONBLOCKING_PUBLISHED',sha(desired))
           PY
