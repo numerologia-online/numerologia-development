@@ -1,36 +1,63 @@
-name: Audit live cache rules and Ariel homepage checks
+name: Cache public card images and avoid redundant Ariel checks
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/seo-document-audit-20261214.yml']
 permissions:
   contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
 jobs:
-  audit:
+  publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read current rules and relevant homepage code
+      - name: Patch only existing cache rules and homepage event handlers
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,hashlib,re
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+          import ftplib,ssl,io,os,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/');web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
+              rules=web+'.htaccess';index=web+'index.html'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              for p in ['.htaccess','assets/.htaccess','index.html','auth-profile.js','artwork-loader.js']:
-                  try:b=read(web+p)
-                  except ftplib.error_perm as e:
-                      if str(e).startswith('550'):print('MISSING',p);continue
-                      raise
-                  print('FILE',p,len(b),hashlib.sha256(b).hexdigest())
-                  if p.endswith('.htaccess'):
-                      print('RULES',p,b.decode(errors='replace')[:12000])
-                  if p=='index.html':
-                      m=re.search(rb'const allowed=d\?\.ok===true.{0,100}',b)
-                      print('ARIEL_CHECK',m.group(0).decode() if m else 'MISSING')
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              def sha(b):return hashlib.sha256(b).hexdigest()
+              old_rules=read(rules);old_index=read(index)
+              assert sha(old_rules)=='a88e858712c49b7efe5fbe6c319059a44e1525e80f8a3453cf00e79582aed12a','RULES_CHANGED'
+              assert sha(old_index)=='d23ea0dda041a1477ab47e9cf1aef1792cba4dd6ec8a24c180fdcbde60d327a0','INDEX_CHANGED'
+              cache=b'''\n# BEGIN NUMI PUBLIC WEBP CACHE 20261217
+<IfModule mod_setenvif.c>
+SetEnvIf Request_URI "^/assets/[A-Za-z0-9._/-]+\\.webp$" NUMI_PUBLIC_WEBP=1
+</IfModule>
+<IfModule mod_headers.c>
+Header set Cache-Control "public, max-age=604800" env=NUMI_PUBLIC_WEBP
+</IfModule>
+# END NUMI PUBLIC WEBP CACHE 20261217
+'''
+              assert b'NUMI PUBLIC WEBP CACHE' not in old_rules
+              new_rules=old_rules+cache
+              old=b"window.addEventListener('pageshow',check);window.addEventListener('focus',check);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});void check();"
+              new=b"window.addEventListener('pageshow',e=>{if(e.persisted)void check();});void check();"
+              assert old_index.count(old)==1,'ARIEL_CHECK_CHANGED'
+              new_index=old_index.replace(old,new,1)
+              assert new_index.count(b"const allowed=d?.ok===true&&(d?.owner===true||d?.available===true);")==1
+              put(archive+'index.before-cache-20261217.bak',old_index)
+              put(archive+'htaccess.before-cache-20261217.bak',old_rules)
+              for target,desired,label in [(rules,new_rules,'htaccess'),(index,new_index,'index')]:
+                  stage=archive+label+'.cache-stage'
+                  put(stage,desired)
+                  assert read(target)==(old_rules if target==rules else old_index),'CONCURRENT_CHANGE'
+                  f.rename(stage,target)
+                  assert read(target)==desired,'PUBLISH_READBACK'
+              print('CACHE_RULES_PUBLISHED',sha(new_rules))
+              print('ARIEL_CHECKS_REDUCED',sha(new_index))
           PY
