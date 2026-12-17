@@ -34,15 +34,7 @@ jobs:
               old_rules=read(rules);old_index=read(index)
               assert sha(old_rules)=='a88e858712c49b7efe5fbe6c319059a44e1525e80f8a3453cf00e79582aed12a','RULES_CHANGED'
               assert sha(old_index)=='d23ea0dda041a1477ab47e9cf1aef1792cba4dd6ec8a24c180fdcbde60d327a0','INDEX_CHANGED'
-              cache=b'''\n# BEGIN NUMI PUBLIC WEBP CACHE 20261217
-<IfModule mod_setenvif.c>
-SetEnvIf Request_URI "^/assets/[A-Za-z0-9._/-]+\\.webp$" NUMI_PUBLIC_WEBP=1
-</IfModule>
-<IfModule mod_headers.c>
-Header set Cache-Control "public, max-age=604800" env=NUMI_PUBLIC_WEBP
-</IfModule>
-# END NUMI PUBLIC WEBP CACHE 20261217
-'''
+              cache="\n# BEGIN NUMI PUBLIC WEBP CACHE 20261217\n<IfModule mod_setenvif.c>\nSetEnvIf Request_URI \"^/assets/[A-Za-z0-9._/-]+\\.webp$\" NUMI_PUBLIC_WEBP=1\n</IfModule>\n<IfModule mod_headers.c>\nHeader set Cache-Control \"public, max-age=604800\" env=NUMI_PUBLIC_WEBP\n</IfModule>\n# END NUMI PUBLIC WEBP CACHE 20261217\n".encode()
               assert b'NUMI PUBLIC WEBP CACHE' not in old_rules
               new_rules=old_rules+cache
               old=b"window.addEventListener('pageshow',check);window.addEventListener('focus',check);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});void check();"
