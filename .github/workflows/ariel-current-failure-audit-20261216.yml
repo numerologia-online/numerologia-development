@@ -1,37 +1,72 @@
-name: Audit Ariel server backups and payment staging
+name: Open existing Ariel sales after verified payment staging
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/ariel-current-failure-audit-20261216.yml']
 permissions:
   contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
 jobs:
-  audit:
+  publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Inventory server backups without changing files
+      - name: Expose existing card and activate verified sales last
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
           import ftplib,ssl,io,os,hashlib
-          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25) as f:
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/');private=home+'/private'
+              home=f.pwd().rstrip('/')
+              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              priv=home+'/private/numi-account-20261031/'
+              index=web+'index.html';engine=web+'moment/owner-situation.php'
+              marker=priv+'ariel-sales-enabled'
+              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              for name,a in f.mlsd(private):
-                  if 'ariel' not in name.lower():continue
-                  print('DIR',name)
-                  if a.get('type')!='dir':continue
-                  for child,attr in f.mlsd(private+'/'+name):
-                      if attr.get('type')!='file' or not child.endswith(('.php','.bak','.new','.html')):continue
-                      try:
-                          b=read(private+'/'+name+'/'+child)
-                          print('FILE',name+'/'+child,len(b),hashlib.sha256(b).hexdigest(),
-                            'SALE',b'nsSaleEnabled()' in b or b'function nsSaleEnabled' in b,
-                            'PROMPT',b"$prompt=<<<'PROMPT'" in b)
-                      except ftplib.all_errors:pass
+              def optional(p):
+                  try:return read(p)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
+              def sha(b):return hashlib.sha256(b).hexdigest()
+              assert sha(read(engine))=='5c0bd4c8c5d062d3e27de5b725723f294b58ffbdbbc496ed897091167a2044c5','ENGINE_CHANGED'
+              adapter=read(priv+'ariel-sales.php')
+              wallet=read(priv+'wallet-real.php')
+              assert all(x in adapter for x in [b'function nsSaleEnabled()',b'function nsSalePurchase(',b'function nsSaleResume(']),'ADAPTER_CHANGED'
+              assert b'?callable $serverCheckout=null' in wallet and b'function naRealWalletBuy(' in wallet,'WALLET_CHANGED'
+              assert optional(marker) is None,'SALES_ALREADY_ENABLED'
+              original=read(index)
+              assert sha(original)=='c9e1a9927e7ce1d0872db090832a97f12fcf7aa1bca92d93d0c0736d7f8b6d2a','INDEX_CHANGED'
+              old=b"const allowed=d?.ok===true&&d?.owner===true;"
+              new=b"const allowed=d?.ok===true&&(d?.owner===true||d?.available===true);"
+              assert original.count(old)==1,'CARD_ANCHOR_CHANGED'
+              desired=original.replace(old,new,1)
+              put(archive+'index.html.bak',original)
+              stage=archive+'index.html.open'
+              put(stage,desired)
+              assert read(index)==original and optional(marker) is None,'CONCURRENT_CHANGE'
+              f.rename(stage,index)
+              assert read(index)==desired,'INDEX_READBACK'
+              put(marker,b'ariel-v1')
+              assert read(marker)==b'ariel-v1' and read(index)==desired and sha(read(engine))=='5c0bd4c8c5d062d3e27de5b725723f294b58ffbdbbc496ed897091167a2044c5'
+              print('ARIEL_CUSTOMER_SALES_ENABLED')
+              print('INDEX_SHA256',sha(desired))
+          origin='https://'+'нумерология-онлайн.рф'.encode('idna').decode()
+          try:
+              with urlopen(Request(origin+'/moment/owner-situation.php?check=1',headers={'Cache-Control':'no-cache'}),timeout=15) as response:
+                  raise RuntimeError('GUEST_ACCESS_UNEXPECTED')
+          except HTTPError as e:
+              assert e.code==403,('GUEST_GATE',e.code)
+          print('GUEST_GATE_VERIFIED')
           PY
