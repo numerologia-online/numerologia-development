@@ -1,4 +1,4 @@
-name: Cache public card images and avoid redundant Ariel checks
+name: Restore prior hosting rules after 504 response
 on:
   push:
     branches: [main]
@@ -9,11 +9,11 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  publish:
+  restore:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - name: Patch only existing cache rules and homepage event handlers
+      - name: Restore exact verified previous htaccess
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
@@ -23,33 +23,19 @@ jobs:
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              web=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              target=home+'/www/xn--c1adkkdfjbp1a4l.online/.htaccess'
               archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
-              rules=web+'.htaccess';index=web+'index.html'
               def read(p):
                   b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              def put(p,data):
-                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data,'FTP_READBACK'
-              def sha(b):return hashlib.sha256(b).hexdigest()
-              old_rules=read(rules);old_index=read(index)
-              assert sha(old_rules)=='a88e858712c49b7efe5fbe6c319059a44e1525e80f8a3453cf00e79582aed12a','RULES_CHANGED'
-              assert sha(old_index)=='d23ea0dda041a1477ab47e9cf1aef1792cba4dd6ec8a24c180fdcbde60d327a0','INDEX_CHANGED'
-              cache="\n# BEGIN NUMI PUBLIC WEBP CACHE 20261217\n<IfModule mod_setenvif.c>\nSetEnvIf Request_URI \"^/assets/[A-Za-z0-9._/-]+\\.webp$\" NUMI_PUBLIC_WEBP=1\n</IfModule>\n<IfModule mod_headers.c>\nHeader set Cache-Control \"public, max-age=604800\" env=NUMI_PUBLIC_WEBP\n</IfModule>\n# END NUMI PUBLIC WEBP CACHE 20261217\n".encode()
-              assert b'NUMI PUBLIC WEBP CACHE' not in old_rules
-              new_rules=old_rules+cache
-              old=b"window.addEventListener('pageshow',check);window.addEventListener('focus',check);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});void check();"
-              new=b"window.addEventListener('pageshow',e=>{if(e.persisted)void check();});void check();"
-              assert old_index.count(old)==1,'ARIEL_CHECK_CHANGED'
-              new_index=old_index.replace(old,new,1)
-              assert new_index.count(b"const allowed=d?.ok===true&&(d?.owner===true||d?.available===true);")==1
-              put(archive+'index.before-cache-20261217.bak',old_index)
-              put(archive+'htaccess.before-cache-20261217.bak',old_rules)
-              for target,desired,label in [(rules,new_rules,'htaccess'),(index,new_index,'index')]:
-                  stage=archive+label+'.cache-stage'
-                  put(stage,desired)
-                  assert read(target)==(old_rules if target==rules else old_index),'CONCURRENT_CHANGE'
-                  f.rename(stage,target)
-                  assert read(target)==desired,'PUBLISH_READBACK'
-              print('CACHE_RULES_PUBLISHED',sha(new_rules))
-              print('ARIEL_CHECKS_REDUCED',sha(new_index))
+              old=read(archive+'htaccess.before-cache-20261217.bak')
+              now=read(target)
+              sha=lambda b:hashlib.sha256(b).hexdigest()
+              assert sha(old)=='a88e858712c49b7efe5fbe6c319059a44e1525e80f8a3453cf00e79582aed12a','BACKUP_CHANGED'
+              assert sha(now)=='58d7da191774eecfb3d96f693a3a7f7e5d4b63a6ac28168dc1f1c21ed9709f9b','RULES_CHANGED'
+              stage=archive+'htaccess.restore-stage'
+              f.storbinary('STOR '+stage,io.BytesIO(old))
+              assert read(stage)==old
+              f.rename(stage,target)
+              assert read(target)==old
+              print('PREVIOUS_HOST_RULES_RESTORED')
           PY
