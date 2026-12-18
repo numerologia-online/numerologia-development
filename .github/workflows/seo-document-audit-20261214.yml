@@ -1,4 +1,4 @@
-name: Apply one-year access to saved questions
+name: Probe saved answer file timestamps
 on:
   push:
     branches: [main]
@@ -9,55 +9,35 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  publish:
+  audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Patch existing question entitlement checks with backups
+      - name: Check FTP timestamp listing without changes
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,hashlib,subprocess,tempfile,pathlib,json
-          spec=json.loads("{\"store.php\":{\"sha\":\"39ab091f420290aea3c59fe6b192d0923be49a68c6dce4678c36651193b26164\",\"pairs\":[[\"'child_full_v1','ariel_question'],true)\",\"'child_full_v1','moment_question','redflag_question','yesno_question','ariel_question'],true)\"]]},\"core.php\":{\"sha\":\"2a9f10e399b0e37c3e1fa9df903cf13eb611c9b00760650bd8ec0a83777680f8\",\"pairs\":[[\"AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n          AND o.status='paid'\",\"AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n          AND (e.product_code NOT IN ('moment_question','redflag_question','yesno_question','ariel_question') OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\\n          AND o.status='paid'\"],[\"AND (e.product_code<>'ariel_question' OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\",\"AND (e.product_code NOT IN ('moment_question','redflag_question','yesno_question','ariel_question') OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\"]]},\"wallet-real.php\":{\"sha\":\"41753e415ec2b72b9d6935016dcc37105c9f0df3e5bbddb6bba56be80e4c5476\",\"pairs\":[[\"AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n        AND o.status='paid'\",\"AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n        AND (e.product_code NOT IN ('moment_question','redflag_question','yesno_question','ariel_question') OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\\n        AND o.status='paid'\"]]},\"fulfillment.php\":{\"sha\":\"0cf686467fb9e791c230b237ba60c95b73935af05ee90b1d6d476c4917164714\",\"pairs\":[[\"AND (e.product_code<>'ariel_question' OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\",\"AND (e.product_code NOT IN ('moment_question','redflag_question','yesno_question','ariel_question') OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\"]]}}")
+          import ftplib,ssl,os
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/')
-              base=home+'/private/numi-account-20261031/'
-              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
-              def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              sha=lambda b:hashlib.sha256(b).hexdigest()
-              prepared={}
-              for name,item in spec.items():
-                  target=base+name;old=read(target)
-                  assert sha(old)==item['sha'],name+'_CHANGED'
-                  desired=old
-                  for before,after in item['pairs']:
-                      before=before.encode('utf-8');after=after.encode('utf-8')
-                      print('ANCHOR',name,desired.count(before))
-                      assert desired.count(before)==1,name+'_ANCHOR_CHANGED'
-                      desired=desired.replace(before,after,1)
-                  prepared[name]=(target,old,desired)
-              with tempfile.TemporaryDirectory() as d:
-                  for name,(_,_,desired) in prepared.items():
-                      p=pathlib.Path(d)/name;p.write_bytes(desired)
-                      subprocess.run(['php','-l',str(p)],check=True)
-              for name,(target,old,desired) in prepared.items():
-                  backup=archive+name+'.before-all-questions-year-20261218.bak'
-                  f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
-                  stage=archive+name+'.all-questions-year-stage'
-                  f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
-              assert all(read(target)==old for target,old,_ in prepared.values()),'CONCURRENT_CHANGE'
-              done=[]
-              try:
-                  for name,(target,old,desired) in prepared.items():
-                      f.rename(archive+name+'.all-questions-year-stage',target);done.append(name)
-                      assert read(target)==desired,name+'_VERIFY'
-              except BaseException:
-                  for name in reversed(done):
-                      target,old,_=prepared[name];f.storbinary('STOR '+target,io.BytesIO(old))
-                  raise
-              for name,(_,_,desired) in prepared.items():print('ALL_QUESTIONS_YEAR',name,sha(desired))
+              home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
+              for dirname in ['question-repeat-materials','ariel-paid-state']:
+                  directory=base+dirname
+                  entries=f.nlst(directory)
+                  sample=next((x for x in entries if x.endswith('.json')),None)
+                  if sample is None and dirname=='question-repeat-materials':
+                      for entry in entries:
+                          try: sample=next((x for x in f.nlst(entry) if x.endswith('.json')),None)
+                          except Exception:continue
+                          if sample:break
+                  print('DIR',dirname,'entries',len(entries),'sample',bool(sample))
+                  if sample:
+                      try:print('MDTM',dirname,f.sendcmd('MDTM '+sample))
+                      except Exception as e:print('MDTM_ERROR',str(e)[:100])
+                  try:
+                      listing=list(f.mlsd(directory))
+                      print('MLSD',dirname,'entries',len(listing),'first_facts',list(listing[0][1].keys()) if listing else [])
+                  except Exception as e:print('MLSD_ERROR',dirname,str(e)[:100])
           PY
