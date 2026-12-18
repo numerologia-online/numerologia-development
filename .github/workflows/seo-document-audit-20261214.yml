@@ -35,7 +35,7 @@ jobs:
                   try: rec=__import__('json').loads(buf.getvalue())
                   except Exception: continue
                   state=rec.get('state') or {};ctx=state.get('context') or {}
-                  print('JOURNAL_SHAPE',state.get('step'),list(ctx.keys()),len(ctx.get('history') or []),list((rec.get('last') or {}).keys()))
+                  print('JOURNAL_SHAPE',state.get('step'),list(ctx.keys()),len(ctx.get('history') or []),list((ctx.get('history') or [{}])[0].keys()),list((rec.get('last') or {}).keys()))
               print('PRIVATE_PHP', [x.rsplit('/',1)[-1] for x in f.nlst(private) if x.endswith('.php')])
               for label,path in [('core',private+'core.php'),('repeat',private+'question-repeat.php'),('ariel',private+'ariel-sales.php')]:
                   b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
