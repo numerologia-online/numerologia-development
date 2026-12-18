@@ -24,12 +24,24 @@ jobs:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
               private=home+'/private/numi-account-20261031/'
+              site=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              b=io.BytesIO();f.retrbinary('RETR '+site+'account-browser.js',b.write)
+              print('BROWSER_SHA',hashlib.sha256(b.getvalue()).hexdigest())
+              directory=private+'ariel-paid-state'
+              files=[x for x in f.nlst(directory) if x.endswith('.json')]
+              print('JOURNAL_COUNT',len(files))
+              for path in files:
+                  buf=io.BytesIO();f.retrbinary('RETR '+path,buf.write)
+                  try: rec=__import__('json').loads(buf.getvalue())
+                  except Exception: continue
+                  state=rec.get('state') or {};ctx=state.get('context') or {}
+                  print('JOURNAL_SHAPE',state.get('step'),list(ctx.keys()),len(ctx.get('history') or []),list((rec.get('last') or {}).keys()))
               print('PRIVATE_PHP', [x.rsplit('/',1)[-1] for x in f.nlst(private) if x.endswith('.php')])
               for label,path in [('core',private+'core.php'),('repeat',private+'question-repeat.php'),('ariel',private+'ariel-sales.php')]:
                   b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
                   print(label,'SHA',hashlib.sha256(b.getvalue()).hexdigest(),'LINES',len(lines))
                   for i,line in enumerate(lines):
-                      if label=='repeat' and 1<=i+1<=260:
+                      if False:
                           if re.search(r'password|secret|token|key|credential',line,re.I): continue
                           print(label,i+1,line[:260])
           PY
