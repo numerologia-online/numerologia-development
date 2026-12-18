@@ -23,12 +23,7 @@ jobs:
               b=io.BytesIO();f.retrbinary('RETR '+p,b.write);s=b.getvalue().decode()
               print('CHOICE_SIZE',len(s))
               lines=s.splitlines()
-              selected=set()
-              for i,l in enumerate(lines):
-                  if re.search(r'сегодня|today|event_date|month|day|точк|period|prompt|числ|дата',l,re.I):
-                      selected.update(range(max(0,i-1),min(len(lines),i+2)))
-              for i in sorted(selected):
-                  l=lines[i]
-                  if re.search(r'(secret|password|token|key)\s*=',l,re.I):continue
-                  print(str(i+1)+': '+l[:300])
+              for i,l in enumerate(lines,1):
+                  if re.search(r'(secret|password|token|key)\\s*=',l,re.I):continue
+                  print(str(i)+': '+l[:300])
           PY
