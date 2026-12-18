@@ -1,0 +1,77 @@
+name: Limit balance top-ups to bank cards
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-topup-card-only-20261218.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Patch current production checkout through guarded FTP
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,pathlib,tempfile,subprocess
+          from urllib.request import Request,urlopen
+          host="xn----8sbhhqijddjgdebdz2c2o.xn--p1ai"
+          def http(name):
+              with urlopen(Request("https://"+host+"/"+name+"?v="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=35) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/")
+              web=home+"/www/xn--c1adkkdfjbp1a4l.online/"
+              targets={name:web+name for name in ("account-browser.js","index.html")}
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              old={name:read(p) for name,p in targets.items()}
+              assert old["account-browser.js"]==http("account-browser.js"),"LIVE_JS_MISMATCH"
+              assert old["index.html"]==http("index.html"),"LIVE_HTML_MISMATCH"
+              js=old["account-browser.js"].decode()
+              html=old["index.html"].decode()
+              def once(s,a,b):
+                  assert s.count(a)==1,("ANCHOR_CHANGED",a[:70],s.count(a))
+                  return s.replace(a,b,1)
+              js=once(js,'const paymentMethods=[["bank_card","Картой"],["sbp","СБП"]];','const paymentMethods=[["bank_card","Картой"]];')
+              js=once(js,'ownerSmartCheckout=walletMode==="live"&&response.owner_smart_checkout===true;','ownerSmartCheckout=false;')
+              html=once(html,'account-browser.js?v=club-any-plan-20261216','account-browser.js?v=topup-card-only-20261218')
+              assert 'payload.payment_method=(method==="smart"||method==="saved")?"bank_card":method;' in js
+              assert 'payment_method_data' not in js
+              assert 'ownerSmartCheckout=false;' in js
+              with tempfile.TemporaryDirectory() as td:
+                  path=pathlib.Path(td)/"account-browser.js";path.write_text(js)
+                  subprocess.run(["node","--check",str(path)],check=True)
+              after={"account-browser.js":js.encode(),"index.html":html.encode()}
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-topup-card-backup-"+stamp;f.mkd(backup)
+              staged={};promoted=[]
+              try:
+                  for name in targets:
+                      put(backup+"/"+name+".bak",old[name])
+                      staged[name]=targets[name]+".stage-"+stamp
+                      put(staged[name],after[name])
+                  for name in targets:assert read(targets[name])==old[name],"CONCURRENT_EDIT "+name
+                  for name in ("account-browser.js","index.html"):
+                      f.rename(staged[name],targets[name]);promoted.append(name)
+                      assert read(targets[name])==after[name],"READBACK "+name
+                  for name in targets:assert http(name)==after[name],"HTTPS_MISMATCH "+name
+                  print("TOPUP_CARD_ONLY_PUBLISHED_VERIFIED",flush=True)
+              except BaseException:
+                  for name in reversed(promoted):
+                      restore=targets[name]+".restore-"+stamp;put(restore,old[name]);f.rename(restore,targets[name])
+                      assert read(targets[name])==old[name],"ROLLBACK_FAILED "+name
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
