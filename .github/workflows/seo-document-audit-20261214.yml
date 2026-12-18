@@ -1,4 +1,4 @@
-name: Audit Ariel tariff and balance rules
+name: Publish Ariel button prices
 on:
   push:
     branches: [main]
@@ -9,27 +9,64 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  audit:
+  publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read existing payment rules without changes
+      - name: Patch existing Ariel page with backup and syntax check
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,hashlib
+          import ftplib,ssl,io,os,hashlib,subprocess,tempfile,pathlib
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              path=home+'/private/numi-account-20261031/ariel-sales.php'
-              buf=io.BytesIO();f.retrbinary('RETR '+path,buf.write)
-              source=buf.getvalue().decode('utf-8')
-              print('ARIEL_SALES_SHA',hashlib.sha256(buf.getvalue()).hexdigest())
-              lines=source.splitlines()
-              for i,line in enumerate(lines):
-                  if any(a<=i+1<=b for a,b in [(116,150),(248,305)]):
-                      if re.search(r'password|secret|token|key|credential',line,re.I): continue
-                      print(f'{i+1}: {line[:320]}')
+              target=home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'
+              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              old=read(target)
+              sha=lambda b:hashlib.sha256(b).hexdigest()
+              assert sha(old)=='51ed60672697e1a7bf5262e04093b3df6eb46f6fd0b13231f3ea138d9b61f435','ENGINE_CHANGED'
+              desired=old
+              before=("<?php if($saleOffer!==null): ?><small id=\"ariel-sale-price\" class=\"ariel-inline-price\"></small><a href=\"/?wallet_add=1\" id=\"ariel-sale-topup\" hidden>Пополнить баланс</a><?php endif; ?><button id=\"submit\" type=\"submit\">Получить ответ</button>").encode('utf-8');after=("<?php if($saleOffer!==null): ?><dialog id=\"ariel-sale-topup\" class=\"ariel-topup-dialog\"><p>Пополните баланс</p><a href=\"/?wallet_add=1\">Пополнить баланс</a><button type=\"button\" id=\"ariel-sale-topup-close\">Закрыть</button></dialog><?php endif; ?><button id=\"submit\" type=\"submit\">Получить ответ</button>").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=(".ariel-inline-price{display:block;color:#754a60;font-size:13px;margin:9px 0 0;text-align:center}").encode('utf-8');after=(".ariel-topup-dialog{border:1px solid #d9b17c;border-radius:20px;padding:24px;max-width:min(360px,calc(100vw - 32px));background:#fff7f2;color:#542942;text-align:center;box-shadow:0 12px 40px #36182f55}.ariel-topup-dialog::backdrop{background:#28132099}.ariel-topup-dialog p{font-size:20px;font-weight:700;margin:0 0 20px}.ariel-topup-dialog a{display:block;padding:12px;border-radius:14px;background:#713a5d;color:white;text-decoration:none}.ariel-topup-dialog button{margin-top:12px;background:none;border:0;color:#713a5d}").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("function renderSaleOffer(offer){\n if(!saleMode||!offer)return;saleOffer=offer;\n const rub=v=>(v/100).toLocaleString('ru-RU',{maximumFractionDigits:2});\n get('ariel-sale-price').textContent='Стоимость ответа '+rub(offer.price_kopeks)+' ₽';\n}").encode('utf-8');after=("function updateButtonPrices(){\n if(!saleMode)return;\n const price=(saleOffer.price_kopeks/100).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';\n btn.textContent=(stage?'Получить разбор':'Получить ответ')+' за '+price;\n followBtn.textContent='Следующий шаг за '+price;\n}\nfunction renderSaleOffer(offer){\n if(!saleMode||!offer)return;saleOffer=offer;updateButtonPrices();\n}").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("if(saleMode)renderSaleOffer(saleOffer);").encode('utf-8');after=("if(saleMode){renderSaleOffer(saleOffer);get('ariel-sale-topup-close').addEventListener('click',()=>get('ariel-sale-topup').close());}").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("get('ariel-sale-topup').hidden=false;status.textContent='Недостаточно средств. Пополни баланс и повтори запрос.';").encode('utf-8');after=("get('ariel-sale-topup').showModal();status.textContent='';").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("btn.textContent='Получить разбор';status.textContent='';return;").encode('utf-8');after=("btn.textContent='Получить разбор';updateButtonPrices();status.textContent='';return;").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("btn.textContent='Получить ответ';lock(false);").encode('utf-8');after=("btn.textContent='Получить ответ';updateButtonPrices();lock(false);").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              before=("restart.hidden=true;btn.textContent='Получить ответ';}").encode('utf-8');after=("restart.hidden=true;btn.textContent='Получить ответ';updateButtonPrices();}").encode('utf-8')
+              assert desired.count(before)==1,'PATCH_ANCHOR_CHANGED'
+              desired=desired.replace(before,after,1)
+              with tempfile.TemporaryDirectory() as d:
+                  p=pathlib.Path(d)/'owner-situation.php';p.write_bytes(desired)
+                  subprocess.run(['php','-l',str(p)],check=True)
+                  js=desired.split(b'<script>')[-1].split(b'</script>')[0]
+                  j=pathlib.Path(d)/'ariel.js';j.write_bytes(js)
+                  subprocess.run(['node','--check',str(j)],check=True)
+              backup=archive+'owner-situation.before-button-price-20261218.bak'
+              f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
+              stage=archive+'owner-situation.button-price-stage'
+              f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
+              assert read(target)==old,'CONCURRENT_CHANGE'
+              f.rename(stage,target)
+              assert read(target)==desired
+              print('ARIEL_BUTTON_PRICES_PUBLISHED',sha(desired))
           PY
