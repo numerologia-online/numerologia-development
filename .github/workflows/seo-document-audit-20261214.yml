@@ -33,8 +33,8 @@ jobs:
               for name,item in spec.items():
                   target=base+name;old=read(target)
                   assert sha(old)==item['sha'],name+'_CHANGED'
-                  if name=='fulfillment.php':
-                      for line in old.decode('utf-8').splitlines()[63:72]:print('FULFILLMENT_SOURCE',repr(line))
+                  if name=='question-repeat.php':
+                      for line in old.decode('utf-8').splitlines()[68:92]:print('REPEAT_SOURCE',repr(line))
                   desired=old
                   for before,after in item['pairs']:
                       before=before.encode('utf-8');after=after.encode('utf-8')
