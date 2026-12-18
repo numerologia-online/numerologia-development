@@ -29,7 +29,7 @@ jobs:
               print('ARIEL_SALES_SHA',hashlib.sha256(buf.getvalue()).hexdigest())
               lines=source.splitlines()
               for i,line in enumerate(lines):
-                  if re.search(r'function nsSaleQuote|function nsSaleBegin|function nsSaleFinish|REAL_INSUFFICIENT_BALANCE|price_kopeks|bonus_kopeks|cash_kopeks|tariff|subscription|balance_kopeks|10000|4900|2900',line,re.I):
+                  if any(a<=i+1<=b for a,b in [(18,35),(60,86),(90,115),(140,160),(220,258)]):
                       if re.search(r'password|secret|token|key|credential',line,re.I): continue
                       print(f'{i+1}: {line[:320]}')
           PY
