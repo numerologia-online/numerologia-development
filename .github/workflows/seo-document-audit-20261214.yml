@@ -1,4 +1,4 @@
-name: Audit saved answer storage
+name: Audit question entitlement checks
 on:
   push:
     branches: [main]
@@ -11,46 +11,21 @@ concurrency:
 jobs:
   audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Read storage categories and existing retention rules
+      - name: Read exact access-check SQL
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,collections
+          import ftplib,ssl,io,os,hashlib
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
-              for name in []:
+              for name,ranges in [('store.php',[(99,108)]),('core.php',[(638,653),(812,827)]),('wallet-real.php',[(201,219)]),('fulfillment.php',[(174,187)]),('moment-love-paid.php',[(348,360)])]:
                   b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write)
-                  lines=b.getvalue().decode('utf-8').splitlines()
-                  print('FILE',name,'BYTES',len(b.getvalue()))
-                  for i,line in enumerate(lines):
-                      if re.search(r'function naStoreExpiry|naRepeatSave\(|naRepeatRead\(|question-repeat-materials|answer.*cache|cache.*answer|expires_at|numi_entitlements|naMaterialBuild\(',line,re.I):
-                          if re.search(r'password|secret|token|key|credential',line,re.I): continue
-                          print(name,i+1,line[:180])
-              f.voidcmd('TYPE I')
-              for label,directory in [('repeat',base+'question-repeat-materials'),('ariel',base+'ariel-paid-state')]:
-                  sizes=[];codes=collections.Counter();count=0
-                  try: entries=f.nlst(directory)
-                  except Exception as e: print('DIR_ERROR',label,str(e)[:80]);continue
-                  print('DIR_SAMPLE',label,len(entries),[x.rsplit('/',1)[-1] for x in entries[:5]])
-                  for entry in entries:
-                      if label=='repeat':
-                          try: files=f.nlst(entry)
-                          except Exception as e:
-                              if count<2:print('SAMPLE_ERROR',label,path.rsplit('/',1)[-1],str(e)[:100])
-                              continue
-                      else:files=[entry]
-                      for path in files:
-                          if not path.endswith('.json'):continue
-                          try:
-                              b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
-                              size=len(b.getvalue());sizes.append(size);count+=1
-                              if label=='repeat':
-                                  v=__import__('json').loads(b.getvalue());codes[v.get('code','?')]+=1
-                          except Exception:continue
-                  print('STORAGE',label,'files',count,'bytes',sum(sizes),'max',max(sizes,default=0),'sample_codes',dict(codes))
+                  print('SHA',name,hashlib.sha256(b.getvalue()).hexdigest())
+                  for i,line in enumerate(b.getvalue().decode('utf-8').splitlines()):
+                      if any(a<=i+1<=z for a,z in ranges):print(name,i+1,line[:330])
           PY
