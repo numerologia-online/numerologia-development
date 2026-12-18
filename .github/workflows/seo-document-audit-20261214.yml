@@ -25,11 +25,11 @@ jobs:
               home=f.pwd().rstrip('/')
               private=home+'/private/numi-account-20261031/'
               print('PRIVATE_PHP', [x.rsplit('/',1)[-1] for x in f.nlst(private) if x.endswith('.php')])
-              for label,path in [('core',private+'core.php'),('api',home+'/www/xn--c1adkkdfjbp1a4l.online/api/numi-account.php')]:
+              for label,path in [('core',private+'core.php'),('fulfillment',private+'fulfillment.php'),('ariel',private+'ariel-sales.php')]:
                   b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
                   print(label,'SHA',hashlib.sha256(b.getvalue()).hexdigest(),'LINES',len(lines))
                   for i,line in enumerate(lines):
-                      if re.search(r'function .*Material|function .*Purchas|case .material.|case .purchases.|action.*material|action.*purchases|numi_material|material_path|ariel_question|MATERIAL_UNAVAILABLE',line,re.I):
+                      if (label=='core' and 730<=i+1<=825) or (label=='fulfillment' and re.search(r'function .*Material|material_path|moment_question|ariel_question|MATERIAL_UNAVAILABLE',line,re.I)) or (label=='ariel' and 155<=i+1<=220):
                           if re.search(r'password|secret|token|key|credential',line,re.I): continue
                           print(label,i+1,line[:260])
           PY
