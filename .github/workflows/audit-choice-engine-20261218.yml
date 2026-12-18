@@ -30,5 +30,5 @@ jobs:
                   for i in sorted(selected):
                       l=lines[i]
                       if re.search(r'(secret|password|token|key)\s*=',l,re.I):continue
-                      print(name+':'+str(i+1)+': '+l[:300])
+                      print(name+':'+str(i+1)+': '+l[:1800])
           PY
