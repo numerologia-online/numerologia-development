@@ -36,6 +36,7 @@ jobs:
                   desired=old
                   for before,after in item['pairs']:
                       before=before.encode('utf-8');after=after.encode('utf-8')
+                      print('ANCHOR_COUNT',name,desired.count(before),before[:65])
                       assert desired.count(before)==1,name+'_ANCHOR_CHANGED'
                       desired=desired.replace(before,after,1)
                   prepared[name]=(target,old,desired)
