@@ -23,12 +23,12 @@ jobs:
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
-              for name in ['store.php','core.php']:
+              for name in ['store.php']:
                   b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write)
                   lines=b.getvalue().decode('utf-8').splitlines()
                   print('FILE',name,'BYTES',len(b.getvalue()))
                   for i,line in enumerate(lines):
-                      if re.search(r'function naStoreExpiry|naStoreExpiry|ariel_question|INTERVAL 1 YEAR|P1Y|12 months|12 month',line,re.I):
+                      if 90<=i+1<=110:
                           if re.search(r'password|secret|token|key|credential',line,re.I): continue
                           print(name,i+1,line[:260])
           PY
