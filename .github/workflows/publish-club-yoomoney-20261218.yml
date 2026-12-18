@@ -1,0 +1,94 @@
+name: Publish direct Club YooMoney checkout
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-yoomoney-20261218.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Patch live Club checkout and verify
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,pathlib,tempfile,subprocess
+          from urllib.request import Request,urlopen
+          host="xn----8sbhhqijddjgdebdz2c2o.xn--p1ai"
+          def http(name):
+              with urlopen(Request("https://"+host+"/"+name+"?v="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=40) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/");web=home+"/www/xn--c1adkkdfjbp1a4l.online/";private=home+"/private/numi-account-20261031/"
+              targets={"club-plans.js":web+"club-plans.js","account-browser.js":web+"account-browser.js","index.html":web+"index.html","subscriptions.php":private+"subscriptions.php","wallet-real-payment.php":private+"wallet-real-payment.php"}
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              old={n:read(p) for n,p in targets.items()}
+              for n in ("club-plans.js","account-browser.js","index.html"):assert old[n]==http(n),"HTTPS_DRIFT "+n
+              def once(s,a,b):
+                  assert s.count(a)==1,("ANCHOR_CHANGED",a[:85],s.count(a))
+                  return s.replace(a,b,1)
+              c=old["club-plans.js"].decode()
+              c=once(c,"const pay=el('button','','ncp-button');pay.type='button';","const pay=el('button','','ncp-button');pay.type='button';\n    const yoo=el('button','Оплатить через ЮMoney','ncp-button ncp-secondary');yoo.type='button';")
+              c=once(c,"if(mode==='card'&&(!email.value.trim()||!email.checkValidity()))","if((mode==='card'||mode==='yoo_money')&&(!email.value.trim()||!email.checkValidity()))")
+              c=once(c,"host.dataset.busy='1';pay.disabled=wallet.disabled=true;","host.dataset.busy='1';pay.disabled=wallet.disabled=yoo.disabled=true;")
+              c=once(c,"const body={product_code:'club_month',club_plan:id,auto_renew_consent:renew,receipt_email:email.value.trim().toLowerCase(),request_key:k.value};","const body={product_code:'club_month',club_plan:id,auto_renew_consent:renew,receipt_email:email.value.trim().toLowerCase(),request_key:k.value,payment_method:mode==='yoo_money'?'yoo_money':'bank_card'};")
+              c=once(c,"pay.disabled=false;wallet.disabled=!canWallet;","pay.disabled=yoo.disabled=false;wallet.disabled=!canWallet;")
+              c=once(c,"pay.addEventListener('click',()=>void perform('card'));","pay.addEventListener('click',()=>void perform('card'));\n    yoo.addEventListener('click',()=>void perform('yoo_money'));")
+              c=once(c,"form.append(email,pay);","form.append(email,pay,yoo);")
+              c=once(c,"const update=()=>{pay.textContent='Оплатить '+money(plan.price_kopeks);};","const update=()=>{pay.textContent='Оплатить картой '+money(plan.price_kopeks);};")
+              c=once(c,"if(plan.recurring)form.append(label);","if(plan.recurring){form.append(label,el('p','ЮMoney: разовая оплата без автопродления.','ncp-payment-note'));}")
+              html=old["index.html"].decode()
+              browser=old["account-browser.js"].decode()
+              if "club-plans.js?v=20261216-any-plan" in browser:
+                  browser=once(browser,"club-plans.js?v=20261216-any-plan","club-plans.js?v=20261218-yoomoney")
+              else:raise AssertionError("CLUB_IMPORT_ANCHOR_CHANGED")
+              html=once(html,"account-browser.js?v=topup-card-yoomoney-20261218","account-browser.js?v=club-yoomoney-20261218")
+              route=old["wallet-real-payment.php"].decode()
+              route=once(route,"$key=naWalletKey($body['request_key']??null);\n            $payment=naLiveSubscriptionStart($db,$account,$config,$code,$email,$key,null,$plan,$auto);","$key=naWalletKey($body['request_key']??null);\n            $method=$body['payment_method']??'bank_card';\n            if(!in_array($method,['bank_card','yoo_money'],true))throw new InvalidArgumentException('REAL_UNSUPPORTED_PAYMENT_METHOD');\n            if($method==='yoo_money'&&($plan===null||$auto))throw new InvalidArgumentException('REAL_SUBSCRIPTION_INVALID_MODE');\n            $payment=naLiveSubscriptionStart($db,$account,$config,$code,$email,$key,null,$plan,$auto,null,$method);")
+              sub=old["subscriptions.php"].decode()
+              sub=once(sub,"?callable $testTransport=null,?string $clubPlan=null,bool $autoRenew=true,?callable $testReader=null","?callable $testTransport=null,?string $clubPlan=null,bool $autoRenew=true,?callable $testReader=null,string $paymentMethod='bank_card'")
+              sub=once(sub,"    if(!naLiveRecurringAllowed($config))throw new RuntimeException('REAL_RECURRING_NOT_APPROVED');\n    if($clubPlan!==null", "    if(!naLiveRecurringAllowed($config))throw new RuntimeException('REAL_RECURRING_NOT_APPROVED');\n    if(!in_array($paymentMethod,['bank_card','yoo_money'],true)||($paymentMethod==='yoo_money'&&($clubPlan===null||$autoRenew)))throw new InvalidArgumentException('REAL_SUBSCRIPTION_INVALID_MODE');\n    if($clubPlan!==null")
+              sub=once(sub,"$hash=hash('sha256',json_encode([$autoRenew?'real_subscription_v1':'real_subscription_once_v1',$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));","$hash=hash('sha256',json_encode([$autoRenew?'real_subscription_v1':($paymentMethod==='yoo_money'?'real_subscription_yoomoney_v1':'real_subscription_once_v1'),$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));")
+              sub=once(sub,"($version!==false&&$version!==($autoRenew?'live-subscription-v1':'live-club-once-v1'))","($version!==false&&$version!==($autoRenew?'live-subscription-v1':($paymentMethod==='yoo_money'?'live-club-yoomoney-v1':'live-club-once-v1')))")
+              sub=once(sub,"$autoRenew?'live-subscription-v1':'live-club-once-v1',$email","$autoRenew?'live-subscription-v1':($paymentMethod==='yoo_money'?'live-club-yoomoney-v1':'live-club-once-v1'),$email")
+              sub=once(sub,"version IN ('live-subscription-v1','live-club-once-v1')","version IN ('live-subscription-v1','live-club-once-v1','live-club-yoomoney-v1')")
+              sub=once(sub,"$oneOff=$initial&&$first['version']==='live-club-once-v1';","$oneOff=$initial&&in_array($first['version'],['live-club-once-v1','live-club-yoomoney-v1'],true);")
+              sub=once(sub,"$payload['payment_method_data']=['type'=>'bank_card'];","$payload['payment_method_data']=['type'=>$first['version']==='live-club-yoomoney-v1'?'yoo_money':'bank_card'];")
+              sub=once(sub,"version IN ('live-subscription-v1','live-club-once-v1')","version IN ('live-subscription-v1','live-club-once-v1','live-club-yoomoney-v1')")
+              assert "($method['type']??null)==='bank_card'" in sub
+              after={"club-plans.js":c.encode(),"account-browser.js":browser.encode(),"index.html":html.encode(),"wallet-real-payment.php":route.encode(),"subscriptions.php":sub.encode()}
+              with tempfile.TemporaryDirectory() as td:
+                  for n,data in after.items():
+                      p=pathlib.Path(td)/n;p.write_bytes(data)
+                      if n.endswith(".php"):subprocess.run(["php","-l",str(p)],check=True,stdout=subprocess.DEVNULL)
+                      if n.endswith(".js"):subprocess.run(["node","--input-type=module","--check"],input=data,check=True,stdout=subprocess.DEVNULL)
+              print("CLUB_YOOMONEY_PREFLIGHT_OK",flush=True)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1");backup=home+"/private/numi-club-yoomoney-backup-"+stamp;f.mkd(backup)
+              staged={};promoted=[]
+              try:
+                  for n in targets:
+                      put(backup+"/"+n+".bak",old[n]);staged[n]=targets[n]+".stage-"+stamp;put(staged[n],after[n])
+                  for n in targets:assert read(targets[n])==old[n],"CONCURRENT_EDIT "+n
+                  for n in ("subscriptions.php","wallet-real-payment.php","club-plans.js","account-browser.js","index.html"):
+                      f.rename(staged[n],targets[n]);promoted.append(n);assert read(targets[n])==after[n],"READBACK "+n
+                  for n in ("club-plans.js","account-browser.js","index.html"):assert http(n)==after[n],"HTTPS_MISMATCH "+n
+                  print("CLUB_YOOMONEY_PUBLISHED_VERIFIED",flush=True)
+              except BaseException:
+                  for n in reversed(promoted):
+                      restore=targets[n]+".restore-"+stamp;put(restore,old[n]);f.rename(restore,targets[n]);assert read(targets[n])==old[n],"ROLLBACK_FAILED "+n
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
