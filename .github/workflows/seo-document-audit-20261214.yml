@@ -23,7 +23,7 @@ jobs:
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
-              for name in ['wallet-real.php','wallet-real-payment.php','question-repeat.php','fulfillment.php','ariel-sales.php']:
+              for name in ['wallet-real.php']:
                   b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write)
                   lines=b.getvalue().decode('utf-8').splitlines()
                   print('FILE',name,'BYTES',len(b.getvalue()))
