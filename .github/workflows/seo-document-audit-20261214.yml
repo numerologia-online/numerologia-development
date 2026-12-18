@@ -29,7 +29,7 @@ jobs:
                   b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
                   print(label,'SHA',hashlib.sha256(b.getvalue()).hexdigest(),'LINES',len(lines))
                   for i,line in enumerate(lines):
-                      if (label=='core' and 730<=i+1<=825) or (label=='fulfillment' and re.search(r'function .*Material|material_path|moment_question|ariel_question|MATERIAL_UNAVAILABLE',line,re.I)) or (label=='ariel' and 155<=i+1<=220):
+                      if (label=='core' and 815<=i+1<=837) or (label=='fulfillment' and 1<=i+1<=210):
                           if re.search(r'password|secret|token|key|credential',line,re.I): continue
                           print(label,i+1,line[:260])
           PY
