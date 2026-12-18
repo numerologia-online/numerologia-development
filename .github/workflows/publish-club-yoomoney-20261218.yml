@@ -61,10 +61,10 @@ jobs:
               sub=once(sub,"$hash=hash('sha256',json_encode([$autoRenew?'real_subscription_v1':'real_subscription_once_v1',$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));","$hash=hash('sha256',json_encode([$autoRenew?'real_subscription_v1':($paymentMethod==='yoo_money'?'real_subscription_yoomoney_v1':'real_subscription_once_v1'),$code,$item['price_kopeks'],$email],JSON_THROW_ON_ERROR));")
               sub=once(sub,"($version!==false&&$version!==($autoRenew?'live-subscription-v1':'live-club-once-v1'))","($version!==false&&$version!==($autoRenew?'live-subscription-v1':($paymentMethod==='yoo_money'?'live-club-yoomoney-v1':'live-club-once-v1')))")
               sub=once(sub,"$autoRenew?'live-subscription-v1':'live-club-once-v1',$email","$autoRenew?'live-subscription-v1':($paymentMethod==='yoo_money'?'live-club-yoomoney-v1':'live-club-once-v1'),$email")
-              sub=once(sub,"version IN ('live-subscription-v1','live-club-once-v1')","version IN ('live-subscription-v1','live-club-once-v1','live-club-yoomoney-v1')")
+              assert sub.count("version IN ('live-subscription-v1','live-club-once-v1')")==2
+              sub=sub.replace("version IN ('live-subscription-v1','live-club-once-v1')","version IN ('live-subscription-v1','live-club-once-v1','live-club-yoomoney-v1')")
               sub=once(sub,"$oneOff=$initial&&$first['version']==='live-club-once-v1';","$oneOff=$initial&&in_array($first['version'],['live-club-once-v1','live-club-yoomoney-v1'],true);")
               sub=once(sub,"$payload['payment_method_data']=['type'=>'bank_card'];","$payload['payment_method_data']=['type'=>$first['version']==='live-club-yoomoney-v1'?'yoo_money':'bank_card'];")
-              sub=once(sub,"version IN ('live-subscription-v1','live-club-once-v1')","version IN ('live-subscription-v1','live-club-once-v1','live-club-yoomoney-v1')")
               assert "($method['type']??null)==='bank_card'" in sub
               after={"club-plans.js":c.encode(),"account-browser.js":browser.encode(),"index.html":html.encode(),"wallet-real-payment.php":route.encode(),"subscriptions.php":sub.encode()}
               with tempfile.TemporaryDirectory() as td:
