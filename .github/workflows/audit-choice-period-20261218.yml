@@ -1,0 +1,34 @@
+name: Inspect live choice answer period rules
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-choice-period-20261218.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read nonsecret matching source lines
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=45) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              p=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/moment/choice-answer.php'
+              b=io.BytesIO();f.retrbinary('RETR '+p,b.write);s=b.getvalue().decode()
+              print('CHOICE_SIZE',len(s))
+              lines=s.splitlines()
+              selected=set()
+              for i,l in enumerate(lines):
+                  if re.search(r'сегодня|today|event_date|month|day|точк|period|prompt|числ|дата',l,re.I):
+                      selected.update(range(max(0,i-1),min(len(lines),i+2)))
+              for i in sorted(selected):
+                  l=lines[i]
+                  if re.search(r'(secret|password|token|key)\s*=',l,re.I):continue
+                  print(str(i+1)+': '+l[:300])
+          PY
