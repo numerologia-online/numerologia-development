@@ -1,0 +1,34 @@
+name: Audit live paid choice calculation period
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-choice-engine-20261218.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect calculation and prompt anchors
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=50) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              for name in ('moment-choice25.php','moment-love001.php','fulfillment.php'):
+                  p=home+'/private/numi-account-20261031/'+name
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);lines=b.getvalue().decode().splitlines();print('FILE',name,len(lines))
+                  selected=set()
+                  for i,l in enumerate(lines):
+                      if re.search(r'сегодня|today|event_date|question_date|month|day|точк|period|momChoice|choice25',l,re.I):
+                          selected.update(range(max(0,i-1),min(len(lines),i+2)))
+                  for i in sorted(selected):
+                      l=lines[i]
+                      if re.search(r'(secret|password|token|key)\s*=',l,re.I):continue
+                      print(name+':'+str(i+1)+': '+l[:300])
+          PY
