@@ -36,18 +36,20 @@ jobs:
                   sizes=[];codes=collections.Counter();count=0
                   try: entries=f.nlst(directory)
                   except Exception as e: print('DIR_ERROR',label,str(e)[:80]);continue
+                  print('DIR_SAMPLE',label,len(entries),[x.rsplit('/',1)[-1] for x in entries[:5]])
                   for entry in entries:
                       if label=='repeat':
                           try: files=f.nlst(entry)
-                          except Exception:continue
+                          except Exception as e:
+                              if count<2:print('SAMPLE_ERROR',label,path.rsplit('/',1)[-1],str(e)[:100])
+                              continue
                       else:files=[entry]
                       for path in files:
                           if not path.endswith('.json'):continue
                           try:
-                              size=f.size(path)
-                              sizes.append(size);count+=1
-                              if label=='repeat' and count<=60:
-                                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+                              b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+                              size=len(b.getvalue());sizes.append(size);count+=1
+                              if label=='repeat':
                                   v=__import__('json').loads(b.getvalue());codes[v.get('code','?')]+=1
                           except Exception:continue
                   print('STORAGE',label,'files',count,'bytes',sum(sizes),'max',max(sizes,default=0),'sample_codes',dict(codes))
