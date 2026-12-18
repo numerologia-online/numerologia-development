@@ -1,4 +1,4 @@
-name: Set Ariel saved access to one year
+name: Audit saved answer storage
 on:
   push:
     branches: [main]
@@ -9,56 +9,46 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  publish:
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Patch existing entitlement lifetime with backups and syntax checks
+      - name: Read storage categories and existing retention rules
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,hashlib,subprocess,tempfile,pathlib,json
-          spec=json.loads("{\"store.php\":[[\"if(in_array($code,['year_full','life_full','compatibility_full','child_full_v1'],true))\",\"if(in_array($code,['year_full','life_full','compatibility_full','child_full_v1','ariel_question'],true))\"]],\"core.php\":[[\"AND h.entitlement_id IS NULL\\n            AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n            $providerOnly\",\"AND h.entitlement_id IS NULL\\n            AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n            AND (e.product_code<>'ariel_question' OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\\n            $providerOnly\"]],\"fulfillment.php\":[[\"AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n          AND o.status='paid'\",\"AND (e.expires_at IS NULL OR e.expires_at>UTC_TIMESTAMP())\\n          AND (e.product_code<>'ariel_question' OR COALESCE(e.expires_at,DATE_ADD(o.verified_at,INTERVAL 1 YEAR))>UTC_TIMESTAMP())\\n          AND o.status='paid'\"]]}")
-          expected={'core.php':'ac517b991c284409aaac38228f6af665f508a4ee5b6c22720d6235754e1f41df',
-                    'fulfillment.php':'5afca31ba0c02512ff247ff25c66494df20fbca6bca07740a26b1e4badfab235'}
+          import ftplib,ssl,io,os,re,collections
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/')
-              base=home+'/private/numi-account-20261031/'
-              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
-              def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              sha=lambda b:hashlib.sha256(b).hexdigest()
-              prepared={}
-              for name,pairs in spec.items():
-                  target=base+name;old=read(target)
-                  if name in expected:assert sha(old)==expected[name],name+'_CHANGED'
-                  desired=old
-                  for before,after in pairs:
-                      before=before.encode('utf-8');after=after.encode('utf-8')
-                      assert desired.count(before)==1,name+'_ANCHOR_CHANGED'
-                      desired=desired.replace(before,after,1)
-                  prepared[name]=(target,old,desired)
-              with tempfile.TemporaryDirectory() as d:
-                  for name,(_,_,desired) in prepared.items():
-                      p=pathlib.Path(d)/name;p.write_bytes(desired)
-                      subprocess.run(['php','-l',str(p)],check=True)
-              for name,(target,old,desired) in prepared.items():
-                  backup=archive+name+'.before-ariel-year-20261218.bak'
-                  f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
-                  stage=archive+name+'.ariel-year-stage'
-                  f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
-              assert all(read(target)==old for target,old,_ in prepared.values()),'CONCURRENT_CHANGE'
-              done=[]
-              try:
-                  for name,(target,old,desired) in prepared.items():
-                      f.rename(archive+name+'.ariel-year-stage',target);done.append(name)
-                      assert read(target)==desired,name+'_VERIFY'
-              except BaseException:
-                  for name in reversed(done):
-                      target,old,_=prepared[name];f.storbinary('STOR '+target,io.BytesIO(old))
-                  raise
-              for name,(_,_,desired) in prepared.items():print('ARIEL_YEAR_PATCH',name,sha(desired))
+              home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
+              for name in ['store.php','core.php','fulfillment.php','question-repeat.php','moment-love-paid.php','wallet-real-payment.php']:
+                  b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write)
+                  lines=b.getvalue().decode('utf-8').splitlines()
+                  print('FILE',name,'BYTES',len(b.getvalue()))
+                  for i,line in enumerate(lines):
+                      if re.search(r'function naStoreExpiry|naRepeatSave\(|naRepeatRead\(|question-repeat-materials|answer.*cache|cache.*answer|expires_at|numi_entitlements|naMaterialBuild\(',line,re.I):
+                          if re.search(r'password|secret|token|key|credential',line,re.I): continue
+                          print(name,i+1,line[:180])
+              print('PRIVATE_DIRS', [x.rsplit('/',1)[-1] for x in f.nlst(base) if not x.endswith('.php')][:100])
+              for label,directory in [('repeat',base+'question-repeat-materials'),('ariel',base+'ariel-paid-state')]:
+                  sizes=[];codes=collections.Counter();count=0
+                  try: entries=f.nlst(directory)
+                  except Exception as e: print('DIR_ERROR',label,str(e)[:80]);continue
+                  for entry in entries:
+                      if label=='repeat':
+                          try: files=f.nlst(entry)
+                          except Exception:continue
+                      else:files=[entry]
+                      for path in files:
+                          if not path.endswith('.json'):continue
+                          try:
+                              size=f.size(path)
+                              sizes.append(size);count+=1
+                              if label=='repeat' and count<=60:
+                                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write)
+                                  v=__import__('json').loads(b.getvalue());codes[v.get('code','?')]+=1
+                          except Exception:continue
+                  print('STORAGE',label,'files',count,'bytes',sum(sizes),'max',max(sizes,default=0),'sample_codes',dict(codes))
           PY
