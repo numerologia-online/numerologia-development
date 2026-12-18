@@ -25,11 +25,11 @@ jobs:
               home=f.pwd().rstrip('/')
               private=home+'/private/numi-account-20261031/'
               print('PRIVATE_PHP', [x.rsplit('/',1)[-1] for x in f.nlst(private) if x.endswith('.php')])
-              for label,path in [('core',private+'core.php'),('fulfillment',private+'fulfillment.php'),('ariel',private+'ariel-sales.php')]:
+              for label,path in [('core',private+'core.php'),('repeat',private+'question-repeat.php'),('ariel',private+'ariel-sales.php')]:
                   b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
                   print(label,'SHA',hashlib.sha256(b.getvalue()).hexdigest(),'LINES',len(lines))
                   for i,line in enumerate(lines):
-                      if (label=='core' and 815<=i+1<=837) or (label=='fulfillment' and 1<=i+1<=210):
+                      if label=='repeat' and 1<=i+1<=260:
                           if re.search(r'password|secret|token|key|credential',line,re.I): continue
                           print(label,i+1,line[:260])
           PY
