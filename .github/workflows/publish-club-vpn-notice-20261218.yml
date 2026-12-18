@@ -1,0 +1,66 @@
+name: Simplify Club heading and show VPN payment notice
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-vpn-notice-20261218.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Patch verified live Club interface
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,pathlib,tempfile,subprocess
+          from urllib.request import Request,urlopen
+          host="xn----8sbhhqijddjgdebdz2c2o.xn--p1ai"
+          def http(name):
+              with urlopen(Request("https://"+host+"/"+name+"?v="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=40) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/");web=home+"/www/xn--c1adkkdfjbp1a4l.online/"
+              targets={n:web+n for n in ("club-plans.js","account-browser.js","index.html")}
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              old={n:read(p) for n,p in targets.items()}
+              for n in targets:assert old[n]==http(n),"HTTPS_DRIFT "+n
+              def once(s,a,b):
+                  assert s.count(a)==1,("ANCHOR_CHANGED",a[:75],s.count(a))
+                  return s.replace(a,b,1)
+              c=once(old["club-plans.js"].decode(),"host.append(style,el('p','Выберите тариф. Все преимущества Клуба доступны в каждом.','ncp-intro'),grid,warning,trust,forms);","host.append(style,grid,warning,trust,forms);")
+              b=once(old["account-browser.js"].decode(),"club-plans.js?v=20261218-yoomoney","club-plans.js?v=20261218-vpn-notice")
+              h=once(old["index.html"].decode(),"<h3>Подробности клуба</h3>",'<div role="note" style="margin:5px 0 12px;color:#c70b20;text-align:center;line-height:1.35"><strong style="display:block;font:800 clamp(22px,6vw,29px)/1.2 system-ui;margin-bottom:5px">Важно!</strong><span style="font:650 15px/1.4 system-ui">При включённом VPN переход к оплате может занять до 1 минуты, а пополнение баланса — до 5 минут. Пожалуйста, дождитесь результата и не нажимайте оплату повторно.</span></div>')
+              h=once(h,"account-browser.js?v=club-yoomoney-20261218","account-browser.js?v=club-vpn-notice-20261218")
+              after={"club-plans.js":c.encode(),"account-browser.js":b.encode(),"index.html":h.encode()}
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/"club-plans.js";p.write_bytes(after["club-plans.js"])
+                  subprocess.run(["node","--input-type=module","--check"],input=after["club-plans.js"],check=True,stdout=subprocess.DEVNULL)
+                  p=pathlib.Path(td)/"account-browser.js";p.write_bytes(after["account-browser.js"]);subprocess.run(["node","--check",str(p)],check=True,stdout=subprocess.DEVNULL)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1");backup=home+"/private/numi-club-vpn-notice-backup-"+stamp;f.mkd(backup)
+              staged={};promoted=[]
+              try:
+                  for n in targets:put(backup+"/"+n+".bak",old[n]);staged[n]=targets[n]+".stage-"+stamp;put(staged[n],after[n])
+                  for n in targets:assert read(targets[n])==old[n],"CONCURRENT_EDIT "+n
+                  for n in ("club-plans.js","account-browser.js","index.html"):
+                      f.rename(staged[n],targets[n]);promoted.append(n);assert read(targets[n])==after[n],"READBACK "+n
+                  for n in targets:assert http(n)==after[n],"HTTPS_MISMATCH "+n
+                  print("CLUB_VPN_NOTICE_PUBLISHED_VERIFIED",flush=True)
+              except BaseException:
+                  for n in reversed(promoted):
+                      restore=targets[n]+".restore-"+stamp;put(restore,old[n]);f.rename(restore,targets[n]);assert read(targets[n])==old[n],"ROLLBACK_FAILED "+n
+                  raise
+              finally:
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
