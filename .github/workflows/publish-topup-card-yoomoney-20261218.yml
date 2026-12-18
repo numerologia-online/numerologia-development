@@ -1,0 +1,102 @@
+name: Enable card and YooMoney for balance top-ups
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-topup-card-yoomoney-20261218.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Validate and publish existing top-up flow
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,time,pathlib,tempfile,subprocess,secrets
+          from urllib.request import Request,urlopen
+          host="xn----8sbhhqijddjgdebdz2c2o.xn--p1ai"
+          def http(name):
+              with urlopen(Request("https://"+host+"/"+name+"?v="+str(time.time_ns()),headers={"Cache-Control":"no-cache"}),timeout=40) as r:return r.read()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect("server172.hosting.reg.ru",21);f.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip("/");web=home+"/www/xn--c1adkkdfjbp1a4l.online/";private=home+"/private/numi-account-20261031/"
+              targets={"account-browser.js":web+"account-browser.js","index.html":web+"index.html","wallet-real.php":private+"wallet-real.php","wallet-real-payment.php":private+"wallet-real-payment.php"}
+              def read(p):
+                  b=io.BytesIO();f.retrbinary("RETR "+p,b.write);return b.getvalue()
+              def put(p,d):
+                  f.storbinary("STOR "+p,io.BytesIO(d));assert read(p)==d,"UPLOAD_READBACK"
+              old={name:read(p) for name,p in targets.items()}
+              assert old["account-browser.js"]==http("account-browser.js"),"LIVE_JS_MISMATCH"
+              assert old["index.html"]==http("index.html"),"LIVE_HTML_MISMATCH"
+              def once(s,a,b):
+                  assert s.count(a)==1,("ANCHOR_CHANGED",a[:65],s.count(a))
+                  return s.replace(a,b,1)
+              js=old["account-browser.js"].decode()
+              js=once(js,'const paymentMethods=[["bank_card","Картой"]];','const paymentMethods=[["bank_card","Картой российского банка"],["yoo_money","ЮMoney"]];')
+              js=once(js,'methodGroup.hidden=walletMode!=="live"||ownerSmartCheckout;','methodGroup.hidden=walletMode!=="live";')
+              html=once(old["index.html"].decode(),'account-browser.js?v=topup-card-only-20261218','account-browser.js?v=topup-card-yoomoney-20261218')
+              payment=old["wallet-real-payment.php"].decode()
+              payment=once(payment,"$result['payment_methods']=['bank_card','sbp'];","$result['payment_methods']=['bank_card','yoo_money'];")
+              payment=once(payment,"in_array($method,['bank_card','sbp'],true)","in_array($method,['bank_card','sbp','yoo_money'],true)")
+              wallet=old["wallet-real.php"].decode()
+              wallet=once(wallet,"payment_method ENUM('bank_card','sbp') NULL,","payment_method ENUM('bank_card','sbp','yoo_money') NULL,")
+              assert "ownerSmartCheckout=false;" in js and 'payload.payment_method=(method==="smart"||method==="saved")?"bank_card":method;' in js
+              assert "'payment_method_data'=>['type'=>$method]" in payment
+              assert "if (!$smart && ($response['payment_method']['type']??$method)!==$method)" in payment
+              after={"account-browser.js":js.encode(),"index.html":html.encode(),"wallet-real.php":wallet.encode(),"wallet-real-payment.php":payment.encode()}
+              with tempfile.TemporaryDirectory() as td:
+                  for name,data in after.items():
+                      p=pathlib.Path(td)/name;p.write_bytes(data)
+                      if name.endswith(".php"):subprocess.run(["php","-l",str(p)],check=True,stdout=subprocess.DEVNULL)
+                      if name.endswith(".js"):subprocess.run(["node","--check",str(p)],check=True,stdout=subprocess.DEVNULL)
+              print("CARD_YOOMONEY_PREFLIGHT_OK",flush=True)
+              stamp=os.environ["GITHUB_RUN_ID"]+"-"+os.environ.get("GITHUB_RUN_ATTEMPT","1")
+              backup=home+"/private/numi-topup-yoomoney-backup-"+stamp;f.mkd(backup)
+              staged={};promoted=[];migrationPath=None
+              try:
+                  for name in targets:
+                      put(backup+"/"+name+".bak",old[name])
+                      staged[name]=targets[name]+".stage-"+stamp;put(staged[name],after[name])
+                  for name in targets:assert read(targets[name])==old[name],"CONCURRENT_EDIT "+name
+                  # Expand the existing enum before allowing a YooMoney intent. Preserve old SBP records.
+                  migrationName="numi-method-migration-"+secrets.token_hex(18)+".php"
+                  migrationPath=web+migrationName
+                  token=secrets.token_hex(32)
+                  php=('<?php\n'
+                       'declare(strict_types=1);\n'
+                       'if(($_SERVER["REQUEST_METHOD"]??"")!=="POST" || !hash_equals("'+token+'",$_SERVER["HTTP_X_NUMI_MIGRATION_KEY"]??"")){http_response_code(404);exit;}\n'
+                       'require_once dirname(__DIR__,2)."/private/numi-account-20261031/core.php";\n'
+                       '$db=naDB();\n'
+                       '$row=$db->query("SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=\'numi_real_wallet_topups\' AND COLUMN_NAME=\'payment_method\'")->fetchColumn();\n'
+                       'if($row==="enum(\'bank_card\',\'sbp\')")$db->exec("ALTER TABLE numi_real_wallet_topups MODIFY COLUMN payment_method ENUM(\'bank_card\',\'sbp\',\'yoo_money\') NULL");\n'
+                       '$check=$db->query("SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=\'numi_real_wallet_topups\' AND COLUMN_NAME=\'payment_method\'")->fetchColumn();\n'
+                       'if($check!=="enum(\'bank_card\',\'sbp\',\'yoo_money\')"){http_response_code(500);exit;}echo "METHOD_SCHEMA_OK";\n')
+                  put(migrationPath,php.encode())
+                  req=Request("https://"+host+"/"+migrationName,data=b"",headers={"X-Numi-Migration-Key":token},method="POST")
+                  with urlopen(req,timeout=50) as r:assert r.read()==b"METHOD_SCHEMA_OK","MIGRATION_READBACK"
+                  f.delete(migrationPath);migrationPath=None
+                  for name in ("wallet-real.php","wallet-real-payment.php","account-browser.js","index.html"):
+                      f.rename(staged[name],targets[name]);promoted.append(name)
+                      assert read(targets[name])==after[name],"READBACK "+name
+                  for name in ("account-browser.js","index.html"):assert http(name)==after[name],"HTTPS_MISMATCH "+name
+                  print("CARD_YOOMONEY_PUBLISHED_VERIFIED",flush=True)
+              except BaseException:
+                  for name in reversed(promoted):
+                      restore=targets[name]+".restore-"+stamp;put(restore,old[name]);f.rename(restore,targets[name])
+                      assert read(targets[name])==old[name],"ROLLBACK_FAILED "+name
+                  raise
+              finally:
+                  if migrationPath:
+                      try:f.delete(migrationPath)
+                      except ftplib.error_perm:pass
+                  for p in staged.values():
+                      try:f.delete(p)
+                      except ftplib.error_perm:pass
+          PY
