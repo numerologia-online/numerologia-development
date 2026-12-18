@@ -1,4 +1,4 @@
-name: Audit saved Ariel material route
+name: Repair Ariel saved answers
 on:
   push:
     branches: [main]
@@ -9,39 +9,57 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  audit:
+  publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read existing saved-material routes
+      - name: Patch existing saved-answer path with backups and syntax checks
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,hashlib
+          import ftplib,ssl,io,os,hashlib,subprocess,tempfile,pathlib,json
+          spec=json.loads("{\"question-repeat.php\":{\"sha\":\"7a5a916413125027e0b3445867bd134beb68e5691d429f2abcd79e499d7e82d7\",\"pairs\":[[\"if(!naRepeatProduct($code)||!is_string($material['title']??null)||empty($material['sections']))\",\"if(!(naRepeatProduct($code)||$code==='ariel_question')||!is_string($material['title']??null)||empty($material['sections']))\"]]},\"fulfillment.php\":{\"sha\":\"dac38c19961988500380fc1769095b1c8ddfa86f643cffc5f624f3d2825dd4a5\",\"pairs\":[[\"if(naRepeatProduct($code)){\",\"if(naRepeatProduct($code)||$code==='ariel_question'){\"],[\"try{$doc=naMaterialBuild($entitlement['product_code'],$entitlement['resource_id']);\",\"try{if($entitlement['product_code']==='ariel_question'){require_once __DIR__.'/ariel-sales.php';nsSaleBackfillCurrent($db,$account);}\\n        $doc=naMaterialBuild($entitlement['product_code'],$entitlement['resource_id']);\"]]},\"core.php\":{\"sha\":\"03c4d5753ad262373e0903bf50c913b9fffdfbc0b7afd82e1340d3f9147d694d\",\"pairs\":[[\"    foreach($purchases as &$purchase){\",\"    $arielBackfilled=false;\\n    foreach($purchases as &$purchase){\\n        if($purchase['product_code']==='ariel_question'&&!$arielBackfilled){\\n            $arielBackfilled=true;require_once __DIR__.'/ariel-sales.php';\\n            try{nsSaleBackfillCurrent($db,$account);}catch(Throwable $e){}\\n        }\"],[\"if(!naRepeatProduct($purchase['product_code']))continue;\",\"if(!naRepeatProduct($purchase['product_code'])&&$purchase['product_code']!=='ariel_question')continue;\"]]},\"ariel-sales.php\":{\"sha\":\"8c06584864ea770a2e7dff4d73bab52e9ab565fd48c982c0256c74450857ea4e\",\"pairs\":[[\"function nsSaleCommitPending(NsSaleJournal $journal,array $receipt): array {\",\"function nsSaleSnapshot(string $resource,int $step,string $situation,string $question,string $answer): void {\\n    require_once __DIR__.'/question-repeat.php';\\n    $subject=preg_replace('/\\\\\\\\s+/u',' ',trim($situation));\\n    $subject=is_string($subject)&&$subject!==''?mb_substr($subject,0,65):'Твоя ситуация';\\n    $material=['title'=>'Ариэль · '.$subject.' · шаг '.$step,\\n        'sections'=>[\\n            ['title'=>'Твой вопрос','paragraphs'=>[trim($question)]],\\n            ['title'=>'Ответ Ариэль','paragraphs'=>[trim($answer)]]\\n        ],'links'=>[],'pdf_available'=>false];\\n    if(trim($question)===''||trim($answer)==='')throw new RuntimeException('REAL_MATERIAL_NOT_READY');\\n    naRepeatSave('ariel_question',$resource,$material);\\n}\\nfunction nsSaleBackfillCurrent(PDO $db,array $account): void {\\n    $journal=new NsSaleJournal((string)$account['id']);\\n    $record=$journal->record;$cid=$record['cid']??null;\\n    $state=$record['state']??[];$context=$state['context']??[];\\n    if(!is_string($cid)||!preg_match('/\\\\\\\\A[a-f0-9]{32}\\\\\\\\z/D',$cid)||!is_array($context))return;\\n    $situation=$context['situation']??null;$first=$context['first_answer']??null;\\n    if(!is_string($situation)||!is_string($first))return;\\n    $answers=[['question'=>$situation,'answer'=>$first]];\\n    foreach(($context['history']??[]) as $part)if(is_array($part))$answers[]=$part;\\n    $count=min(10,(int)($state['step']??0),count($answers));\\n    for($i=1;$i<=$count;$i++){\\n        $resource=nsSaleResource((string)$account['id'],$cid,$i);\\n        if(!naRealWalletHasAccess($db,$account,'ariel_question',$resource))continue;\\n        $part=$answers[$i-1];\\n        if(!is_string($part['question']??null)||!is_string($part['answer']??null))continue;\\n        nsSaleSnapshot($resource,$i,$situation,$part['question'],$part['answer']);\\n    }\\n}\\nfunction nsSaleCommitPending(NsSaleJournal $journal,array $receipt): array {\"],[\"    $resource=nsSaleResource((string)$ctx['account']['id'],$r['cid'],$state['step']);\\n    $r['pending']=\",\"    $resource=nsSaleResource((string)$ctx['account']['id'],$r['cid'],$state['step']);\\n    $question=$ctx['request']['followup']??$ctx['request']['situation']??'';\\n    $situation=$ctx['request']['situation']??$question;\\n    nsSaleSnapshot($resource,$state['step'],(string)$situation,(string)$question,(string)$response['answer']);\\n    $r['pending']=\"]]}}")
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
               home=f.pwd().rstrip('/')
-              private=home+'/private/numi-account-20261031/'
-              site=home+'/www/xn--c1adkkdfjbp1a4l.online/'
-              b=io.BytesIO();f.retrbinary('RETR '+site+'account-browser.js',b.write)
-              print('BROWSER_SHA',hashlib.sha256(b.getvalue()).hexdigest())
-              directory=private+'ariel-paid-state'
-              files=[x for x in f.nlst(directory) if x.endswith('.json')]
-              print('JOURNAL_COUNT',len(files))
-              for path in files:
-                  buf=io.BytesIO();f.retrbinary('RETR '+path,buf.write)
-                  try: rec=__import__('json').loads(buf.getvalue())
-                  except Exception: continue
-                  state=rec.get('state') or {};ctx=state.get('context') or {}
-                  print('JOURNAL_SHAPE',state.get('step'),list(ctx.keys()),len(ctx.get('history') or []),list((ctx.get('history') or [{}])[0].keys()),list((rec.get('last') or {}).keys()))
-              print('PRIVATE_PHP', [x.rsplit('/',1)[-1] for x in f.nlst(private) if x.endswith('.php')])
-              for label,path in [('core',private+'core.php'),('repeat',private+'question-repeat.php'),('ariel',private+'ariel-sales.php')]:
-                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode('utf-8').splitlines()
-                  print(label,'SHA',hashlib.sha256(b.getvalue()).hexdigest(),'LINES',len(lines))
-                  for i,line in enumerate(lines):
-                      if False:
-                          if re.search(r'password|secret|token|key|credential',line,re.I): continue
-                          print(label,i+1,line[:260])
+              base=home+'/private/numi-account-20261031/'
+              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              sha=lambda b:hashlib.sha256(b).hexdigest()
+              prepared={}
+              for name,item in spec.items():
+                  target=base+name;old=read(target)
+                  assert sha(old)==item['sha'],name+'_CHANGED'
+                  desired=old
+                  for before,after in item['pairs']:
+                      before=before.encode('utf-8');after=after.encode('utf-8')
+                      assert desired.count(before)==1,name+'_ANCHOR_CHANGED'
+                      desired=desired.replace(before,after,1)
+                  prepared[name]=(target,old,desired)
+              with tempfile.TemporaryDirectory() as d:
+                  for name,(_,_,desired) in prepared.items():
+                      p=pathlib.Path(d)/name;p.write_bytes(desired)
+                      subprocess.run(['php','-l',str(p)],check=True)
+                  test="require '"+d+"/question-repeat.php'; $m=['title'=>'Ариэль · шаг 1','sections'=>[['title'=>'Ответ','paragraphs'=>['Текст']]]]; naRepeatSave('ariel_question','ariel:'+str_repeat('a',64)+':1',$m); if(naRepeatRead('ariel_question','ariel:'+str_repeat('a',64)+':1')!==$m)exit(1);"
+                  subprocess.run(['php','-r',test],check=True)
+              for name,(target,old,desired) in prepared.items():
+                  backup=archive+name+'.before-saved-answers-20261218.bak'
+                  f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
+                  stage=archive+name+'.saved-stage'
+                  f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
+              assert all(read(target)==old for target,old,_ in prepared.values()),'CONCURRENT_CHANGE'
+              done=[]
+              try:
+                  for name,(target,old,desired) in prepared.items():
+                      f.rename(archive+name+'.saved-stage',target);done.append(name)
+                      assert read(target)==desired,name+'_VERIFY'
+              except BaseException:
+                  for name in reversed(done):
+                      target,old,_=prepared[name]
+                      f.storbinary('STOR '+target,io.BytesIO(old))
+                  raise
+              for name,(_,_,desired) in prepared.items():print('ARIEL_SAVED_PATCH',name,sha(desired))
           PY
