@@ -1,79 +1,37 @@
-name: Expire private saved question files
+name: Audit legacy answer filenames
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/seo-document-audit-20261214.yml']
-  schedule:
-    - cron: '17 3 * * 1'
 permissions:
   contents: read
-concurrency:
-  group: reg-ru-saved-file-maintenance
-  cancel-in-progress: false
 jobs:
-  prune:
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
-      - name: Prune expired private snapshots, dry run on push
+      - name: Classify old files without outputting answer text
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,re,json,hashlib,datetime
-          now=datetime.datetime.now(datetime.timezone.utc)
-          dry_run=os.environ['EVENT_NAME']!='schedule'
-          def expired(stamp):
-              created=datetime.datetime.strptime(stamp[:14],'%Y%m%d%H%M%S').replace(tzinfo=datetime.timezone.utc)
-              try:anniversary=created.replace(year=created.year+1)
-              except ValueError:anniversary=created.replace(year=created.year+1,month=3,day=1)
-              return now>anniversary+datetime.timedelta(days=2)
-          def facts_for(f,path):
-              for name,facts in f.mlsd(path):
-                  if facts.get('type')=='file' and re.fullmatch(r'[a-f0-9]{64}\.json',name):
-                      yield path+'/'+name,facts
+          import ftplib,ssl,io,os,json,re,collections
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              base=f.pwd().rstrip('/')+'/private/numi-account-20261031/'
-              repeat=base+'question-repeat-materials'
-              journal=base+'ariel-paid-state'
-              candidates=[]
-              for name,facts in f.mlsd(repeat):
-                  if facts.get('type')!='dir' or not re.fullmatch(r'[a-f0-9]{2}',name):continue
-                  for path,item in facts_for(f,repeat+'/'+name):
-                      if not expired(item.get('modify','')):continue
-                      size=int(item.get('size','0'))
-                      if size<1 or size>100000:continue
-                      candidates.append(('snapshot',path,size))
-              for path,item in facts_for(f,journal):
-                  if not expired(item.get('modify','')):continue
-                  size=int(item.get('size','0'))
-                  if size<1 or size>300000:continue
-                  candidates.append(('journal',path,size))
-              valid=[]
-              for kind,path,size in candidates:
-                  data=io.BytesIO();f.retrbinary('RETR '+path,data.write)
-                  raw=data.getvalue()
-                  if len(raw)!=size:continue
-                  try:value=json.loads(raw)
-                  except (ValueError,UnicodeDecodeError):continue
-                  if kind=='snapshot':
-                      code=value.get('code');resource=value.get('resource')
-                      if value.get('version')!=1 or code not in ('moment_question','redflag_question','ariel_question') or not isinstance(resource,str):continue
-                      if hashlib.sha256(resource.encode()).hexdigest()!=path.rsplit('/',1)[-1][:-5]:continue
-                      if code=='ariel_question':
-                          if not re.fullmatch(r'ariel:[a-f0-9]{64}:(?:[1-9]|10)',resource):continue
-                      elif not re.fullmatch(r'(?:moment|redflag):[a-z0-9:\-]+:r-[a-f0-9]{32}',resource):continue
-                  else:
-                      if not isinstance(value,dict) or not re.fullmatch(r'[a-f0-9]{32}',str(value.get('cid',''))):continue
-                  valid.append((kind,path,size))
-              if not dry_run:
-                  for _,path,_ in valid:f.delete(path)
-              totals={}
-              for kind in ('snapshot','journal'):
-                  subset=[size for k,_,size in valid if k==kind]
-                  totals[kind]={'files':len(subset),'bytes':sum(subset)}
-              print('SAVED_CLEANUP', 'dry-run' if dry_run else 'deleted',totals)
+              base=f.pwd().rstrip('/')+'/private/numi-account-20261031/question-repeat-materials'
+              stats=collections.Counter();samples=[]
+              for dirname,dfacts in f.mlsd(base):
+                  if dfacts.get('type')!='dir' or not re.fullmatch(r'[a-f0-9]{2}',dirname):continue
+                  for name,facts in f.mlsd(base+'/'+dirname):
+                      if facts.get('type')!='file' or not name.endswith('.json') or re.fullmatch(r'[a-f0-9]{64}\.json',name):continue
+                      b=io.BytesIO();f.retrbinary('RETR '+base+'/'+dirname+'/'+name,b.write)
+                      try:v=json.loads(b.getvalue())
+                      except ValueError:stats['invalid-json']+=1;continue
+                      code=v.get('code','?') if isinstance(v,dict) else 'not-object'
+                      shape=('len'+str(len(name)),code,tuple(sorted(v.keys()))[:8] if isinstance(v,dict) else ())
+                      stats[str(shape)]+=1
+                      if len(samples)<8:samples.append({'name_pattern':re.sub(r'[a-f0-9]','x',name)[:80],'keys':list(v.keys())[:10] if isinstance(v,dict) else [],'bytes':len(b.getvalue())})
+              print('LEGACY_FILES',dict(stats))
+              print('LEGACY_SAMPLES',samples)
           PY
