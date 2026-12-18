@@ -1,4 +1,4 @@
-name: Label Ariel saved entries
+name: Audit Ariel saved retention and read path
 on:
   push:
     branches: [main]
@@ -9,38 +9,26 @@ concurrency:
   group: reg-ru-manual-publication
   cancel-in-progress: false
 jobs:
-  publish:
+  audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Patch existing saved list label with backup
+      - name: Read existing entitlement lifetime and snapshot path
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,hashlib,subprocess,tempfile,pathlib
+          import ftplib,ssl,io,os,re
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=90) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
-              home=f.pwd().rstrip('/')
-              target=home+'/www/xn--c1adkkdfjbp1a4l.online/account-browser.js'
-              archive=home+'/private/numi-ariel-payment-backup-50064008058-1/'
-              def read(p):
-                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
-              old=read(target);sha=lambda b:hashlib.sha256(b).hexdigest()
-              assert sha(old)=='fea4f32dda1b4a291f702f06daa811d3c878f4af2f1d4afca4f0af5b1cf08ee2','ACCOUNT_JS_CHANGED'
-              before='    moment_question: "300 вопросов обо всём",'.encode()
-              after='    moment_question: "300 вопросов обо всём",\n    ariel_question: "Ариэль · ответ",'.encode()
-              assert old.count(before)==1
-              desired=old.replace(before,after,1)
-              with tempfile.TemporaryDirectory() as d:
-                  p=pathlib.Path(d)/'account-browser.js';p.write_bytes(desired)
-                  subprocess.run(['node','--check',str(p)],check=True)
-              backup=archive+'account-browser.before-ariel-label-20261218.bak'
-              f.storbinary('STOR '+backup,io.BytesIO(old));assert read(backup)==old
-              stage=archive+'account-browser.ariel-label-stage'
-              f.storbinary('STOR '+stage,io.BytesIO(desired));assert read(stage)==desired
-              assert read(target)==old,'CONCURRENT_CHANGE'
-              f.rename(stage,target);assert read(target)==desired
-              print('ARIEL_SAVED_LABEL_PUBLISHED',sha(desired))
+              home=f.pwd().rstrip('/');base=home+'/private/numi-account-20261031/'
+              for name in ['wallet-real.php','wallet-real-payment.php','question-repeat.php','fulfillment.php','ariel-sales.php']:
+                  b=io.BytesIO();f.retrbinary('RETR '+base+name,b.write)
+                  lines=b.getvalue().decode('utf-8').splitlines()
+                  print('FILE',name,'BYTES',len(b.getvalue()))
+                  for i,line in enumerate(lines):
+                      if re.search(r'expires_at|INTERVAL 1 YEAR|INTERVAL 12 MONTH|365 DAY|ariel_question|question-repeat-materials|unlink\(|cleanup|retention|naMaterialBuild|nsSaleBackfillCurrent|niCloudCall|Gemini',line,re.I):
+                          if re.search(r'password|secret|token|key|credential',line,re.I): continue
+                          print(name,i+1,line[:260])
           PY
