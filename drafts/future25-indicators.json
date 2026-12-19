@@ -338,7 +338,7 @@
       "indicators": [
         {
           "priority": 1,
-          "point": "today"
+          "point": "month"
         },
         {
           "priority": 2,
@@ -346,7 +346,7 @@
         },
         {
           "priority": 3,
-          "point": "month"
+          "point": "year"
         }
       ],
       "answerFocus": "Различи задачи, которые стоит отложить, и дела, которые требуют внимания сейчас."
@@ -547,7 +547,7 @@
       "indicators": [
         {
           "priority": 1,
-          "point": "today"
+          "point": "month"
         },
         {
           "priority": 2,
