@@ -1,0 +1,46 @@
+name: Update Ariel premium step price
+on:
+  push:
+    branches: ['fix/ariel-premium-step-price']
+    paths: ['.github/workflows/ariel-premium-step-price.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Update only premium step price
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,tempfile,subprocess,re
+          old="function arielPrice(string $plan): int {return $plan==='max'?2900:($plan==='none'?10000:4900);}"
+          new="function arielPrice(string $plan): int {return $plan==='none'?10000:4900;}"
+          tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/private/numi-account-20261031/';path=root+'ariel-sales.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              before=read(path);source=before.decode();assert source.count(old)==1,'LIVE_PRICE_DIFFERS'
+              assert 'nsSaleQuote' in source and '4900,10000' in source,'SALES_FLOW_DIFFERS'
+              core=read(root+'core.php').decode();assert "arielPrice(arielPlan(" in core,'CATALOG_NOT_LINKED'
+              after=source.replace(old,new,1).encode()
+              subprocess.run(['php','-l'],input=after,check=True,stdout=subprocess.DEVNULL)
+              script=new+" foreach(['max'=>4900,'month'=>4900,'day'=>4900,'gift'=>4900,'none'=>10000] as $p=>$v) { if (arielPrice($p)!==$v) exit(1); }"
+              subprocess.run(['php','-r',script],check=True)
+              backup=path+'.backup-'+tag;stage=path+'.stage-'+tag;put(backup,before);put(stage,after)
+              assert read(path)==before,'CONCURRENT_EDIT';promoted=False
+              try:
+                  f.rename(stage,path);promoted=True;assert read(path)==after,'READBACK_FAILED'
+                  print('ARIEL_PREMIUM_PRICE_49_PUBLISHED')
+              except BaseException:
+                  if promoted:
+                      assert read(path)==after,'CONCURRENT_EDIT_ROLLBACK';put(stage,before);f.rename(stage,path);assert read(path)==before
+                  raise
+          PY
