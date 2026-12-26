@@ -1,0 +1,96 @@
+name: Reduce account startup requests
+on:
+  push:
+    branches: ['fix/lazy-saved-purchases-on-startup']
+    paths: ['.github/workflows/lazy-saved-purchases.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Prepare exact frontend change
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,hashlib,pathlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'numi-lazy';d.mkdir()
+          expected={'index.html':'1b58ba891f3de76f3b18991d17838ffde675796a825b44d44b9d2519cee52bb9','account-browser.js':'73e2a914c96fb001c721016004aa3c73db660e6c471feec5d1121f4ea4575178'}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              for name,h in expected.items():
+                  b=io.BytesIO();f.retrbinary('RETR '+root+name,b.write);data=b.getvalue();assert hashlib.sha256(data).hexdigest()==h,'LIVE_CHANGED_STOP '+name;(d/name).write_bytes(data)
+          def once(s,a,b):assert s.count(a)==1,'ANCHOR_MISMATCH '+a;return s.replace(a,b,1)
+          p=d/'account-browser.js';s=p.read_text();s=once(s,'if(isTelegram()){if(current)void refreshWalletBadge();return;}','if(isTelegram()){if(current){void refreshWalletBadge();void updatePurchases();}return;}');s=once(s,'      void updatePurchases();','      if(dialog.open)void updatePurchases();');(d/'account-new.js').write_text(s)
+          p=d/'index.html';s=p.read_text();s=once(s,'account-browser.js?v=club-restore-20261225a','account-browser.js?v=lazy-purchases-startup-20261226');(d/'index-new.html').write_text(s)
+          PY
+          node --check "$RUNNER_TEMP/numi-lazy/account-new.js"
+      - name: Test account loading with synthetic data
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/numi-lazy"
+          npm install --prefix "$root" playwright --no-audit --no-fund >/dev/null
+          cat > "$root/check.cjs" <<'JS'
+          const {chromium}=require('playwright');const fs=require('fs');const path=require('path');
+          (async()=>{
+            const base=process.env.RUNNER_TEMP+'/numi-lazy';const html=fs.readFileSync(path.join(base,'index-new.html'),'utf8');const script=fs.readFileSync(path.join(base,'account-new.js'),'utf8');
+            const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+            for(const delayed of [false,true]){
+              const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const page=await context.newPage();const actions=[];let release;const gate=new Promise(r=>release=r);
+              await page.route('**/*',async route=>{
+                const req=route.request(),u=new URL(req.url()),p=u.pathname;
+                if(req.isNavigationRequest())return route.fulfill({status:200,contentType:'text/html',body:html});
+                if(p==='/assets/telegram-web-app-20261102.js')return route.fulfill({status:200,contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'user=synthetic',ready(){},expand(){},platform:'android',initDataUnsafe:{user:{id:123456,first_name:'Test'}}}};"});
+                if(p==='/account-browser.js')return route.fulfill({status:200,contentType:'application/javascript',body:script});
+                if(p==='/api/numi-account.php'){
+                  let body={};try{body=req.postDataJSON()}catch{};actions.push(body.action);
+                  if(body.action==='telegram'&&delayed)await gate;
+                  const account={id:'synthetic-account',name:'Test',email_verified:true};
+                  const data=body.action==='telegram'?{ok:true,account}:body.action==='purchases'?{ok:true,purchases:[{product_code:'life_full',resource_id:'life:2000-01-02',entitlement_id:'synthetic'}]}:body.action==='wallet_status'?{ok:true,test:false,balance_kopeks:10000,operations:[],subscriptions:[]}:{ok:true};
+                  return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
+                }
+                return route.fulfill({status:200,contentType:p.endsWith('.js')?'application/javascript':p.endsWith('.css')?'text/css':'text/plain',body:''});
+              });
+              await page.goto('https://site.test/',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.Telegram?.WebApp?.initData);
+              if(delayed){await page.waitForTimeout(100);await page.evaluate(()=>document.querySelector('#account-dialog').showModal());release();}
+              await page.waitForFunction(()=>document.querySelector('#numi-telegram-email-linked')?.hidden===false,{timeout:10000});
+              if(!delayed){await page.waitForTimeout(300);if(actions.includes('purchases'))throw Error('STARTUP_PURCHASE_REQUEST');await page.locator("[data-account-open='profile']").dispatchEvent('click');}
+              await page.waitForFunction(()=>document.querySelector('#numi-confirmed-purchases')?.textContent?.includes('Полный разбор'),{timeout:10000});
+              if(actions.filter(x=>x==='purchases').length!==1)throw Error('PURCHASE_REQUEST_COUNT '+JSON.stringify(actions));
+              console.log('SYNTHETIC_ACCOUNT_OK',delayed?'open_before_login':'open_after_login',JSON.stringify(actions));
+              await context.close();
+            }
+            await browser.close();
+          })().catch(e=>{console.error(e.stack);process.exit(1)});
+          JS
+          node "$root/check.cjs"
+      - name: Publish only the verified frontend change
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,pathlib,hashlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'numi-lazy';expected={'index.html':'1b58ba891f3de76f3b18991d17838ffde675796a825b44d44b9d2519cee52bb9','account-browser.js':'73e2a914c96fb001c721016004aa3c73db660e6c471feec5d1121f4ea4575178'};modified={'account-browser.js':(d/'account-new.js').read_bytes(),'index.html':(d/'index-new.html').read_bytes()};tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              original={p:read(root+p) for p in expected}
+              for p,h in expected.items():assert hashlib.sha256(original[p]).hexdigest()==h,'LIVE_CHANGED_STOP '+p
+              backup=home+'/private/numi-startup-'+tag;f.mkd(backup);stages={};promoted=[]
+              try:
+                  for p in modified:put(backup+'/'+p,original[p]);stages[p]=home+'/private/numi-startup-stage-'+tag+'-'+p;put(stages[p],modified[p])
+                  for p in original:assert read(root+p)==original[p],'CONCURRENT_EDIT '+p
+                  for p in modified:assert read(root+p)==original[p];f.rename(stages[p],root+p);promoted.append(p);assert read(root+p)==modified[p]
+                  print('LAZY_PURCHASES_PUBLISHED')
+              except BaseException:
+                  for p in reversed(promoted):
+                      assert read(root+p)==modified[p];put(stages[p],original[p]);f.rename(stages[p],root+p);assert read(root+p)==original[p]
+                  raise
+          PY
