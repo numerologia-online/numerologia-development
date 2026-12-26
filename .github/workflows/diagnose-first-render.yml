@@ -1,0 +1,40 @@
+name: Measure first site rendering
+on:
+  push:
+    branches: ['diagnose/telegram-startup']
+    paths: ['.github/workflows/diagnose-first-render.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Measure single unauthenticated page opening
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/numi-perf"
+          mkdir -p "$root"
+          npm install --prefix "$root" playwright --no-audit --no-fund >/dev/null
+          cat > "$root/check.cjs" <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+            const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36 Telegram-Android/11.3'});
+            const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+            await page.goto('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/',{waitUntil:'load',timeout:45000});
+            const data=await page.evaluate(()=>{
+              const nav=performance.getEntriesByType('navigation')[0];const paint=performance.getEntriesByType('paint');
+              const files=performance.getEntriesByType('resource').map(e=>({path:new URL(e.name).pathname,type:e.initiatorType,duration:Math.round(e.duration),transfer:e.transferSize,bytes:e.decodedBodySize}));
+              return {title:document.title,ready:document.readyState,body:!!document.body,visible:!!document.querySelector('#home:not([hidden])'),navigation:{ttfb:Math.round(nav.responseStart),dom:Math.round(nav.domContentLoadedEventEnd),load:Math.round(nav.loadEventEnd)},paint:paint.map(p=>({name:p.name,ms:Math.round(p.startTime)})),requests:files.length,slow:files.sort((a,b)=>b.duration-a.duration).slice(0,12)};
+            });
+            console.log('RENDER_RESULT',JSON.stringify(data));console.log('SCRIPT_ERRORS',JSON.stringify(errors.slice(0,5)));
+            await browser.close();
+          })().catch(e=>{console.error(e.message);process.exit(1)});
+          JS
+          node "$root/check.cjs"
+          url=https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai
+          for path in / /assets/telegram-web-app-20261102.js /assets/numi-startup-20261031.css; do
+            echo "HEADERS $path"
+            curl -fsSI --max-time 15 "$url$path" | tr -d '\r' | awk 'BEGIN{IGNORECASE=1} /^(HTTP\/|cache-control:|expires:|content-encoding:|content-length:|etag:|last-modified:|server:|vary:)/'
+          done
