@@ -1,0 +1,67 @@
+name: Explain Ariel daily bonus limit
+on:
+  push:
+    branches: ['fix/ariel-day-limit-message']
+    paths: ['.github/workflows/ariel-day-limit-message.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Explain the existing daily limit in Ariel
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,tempfile,pathlib,subprocess,re
+          old='''    $bonus=$t['bonus_allowed']?min($t['price_kopeks'],nrAvailable($db,(string)$account['id'])):0;
+              return $t+['bonus_kopeks'=>$bonus,'cash_kopeks'=>$t['price_kopeks']-$bonus,
+                  'balance_kopeks'=>naRealWalletBalance($db,$account['id'])];'''
+          new='''    $bonus=$t['bonus_allowed']?min($t['price_kopeks'],nrAvailable($db,(string)$account['id'])):0;
+              $state=nbBonusState($db,(string)$account['id']);
+              $remaining=max(0,(int)($state['daily_bonus_limit_kopeks']??0)-(int)($state['daily_bonus_used_kopeks']??0));
+              $limited=$t['bonus_allowed']&&($state['active']??false)===true&&($state['daily_bonus_limit_kopeks']??null)===10000
+                  &&$remaining<min($t['price_kopeks'],(int)($state['balance_kopeks']??0))
+                  &&$bonus<min($t['price_kopeks'],(int)($state['balance_kopeks']??0))&&nrQualified($db,(string)$account['id']);
+              return $t+['bonus_kopeks'=>$bonus,'cash_kopeks'=>$t['price_kopeks']-$bonus,
+                  'balance_kopeks'=>naRealWalletBalance($db,$account['id']),'daily_bonus_limited'=>$limited];'''
+          a='<div style="margin-bottom:20px">Пополните баланс, чтобы продолжить консультацию.</div>'
+          b='<div id="ariel-topup-reason" style="margin-bottom:20px">Пополните баланс, чтобы продолжить консультацию.</div>'
+          c="if(saleMode&&d.error==='REAL_INSUFFICIENT_BALANCE'){get('ariel-sale-topup').showModal();status.textContent='';return;}"
+          d="if(saleMode&&d.error==='REAL_INSUFFICIENT_BALANCE'){get('ariel-topup-reason').textContent=saleOffer?.daily_bonus_limited?'На суточной подписке можно потратить не более 100 бонусных баллов за время её действия. Пополните денежный баланс, чтобы продолжить консультацию.':'Пополните баланс, чтобы продолжить консультацию.';get('ariel-sale-topup').showModal();status.textContent='';return;}"
+          tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);home=f.pwd().rstrip('/');paths={'ariel-sales.php':home+'/private/numi-account-20261031/ariel-sales.php','owner-situation.php':home+'/www/xn--c1adkkdfjbp1a4l.online/moment/owner-situation.php'}
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              original={p:read(paths[p]) for p in paths}
+              def once(s,x,y):assert s.count(x)==1,'LIVE_ANCHOR_DIFFERS';return s.replace(x,y,1)
+              changed={'ariel-sales.php':once(original['ariel-sales.php'].decode(),old,new).encode(),'owner-situation.php':once(once(original['owner-situation.php'].decode(),a,b),c,d).encode()}
+              for p in changed:subprocess.run(['php','-l'],input=changed[p],check=True,stdout=subprocess.DEVNULL)
+              # Exercise the actual quote function with synthetic account data; no real purchases.
+              src=changed['ariel-sales.php'].decode();m=re.search(r'function nsSaleQuote\(PDO \$db,array \$account\): array \{.*?\n\}',src,re.S);assert m,'QUOTE_NOT_FOUND'
+              with tempfile.TemporaryDirectory() as td:
+                  p=pathlib.Path(td)/'test.php';p.write_text('''<?php
+          class FakeDB extends PDO {public function __construct(){}}
+          function nsSaleTariff($db,$account){return ['price_kopeks'=>4900,'bonus_allowed'=>true];}
+          function nrAvailable($db,$id){return $GLOBALS['available'];}
+          function nbBonusState($db,$id){return $GLOBALS['state'];}
+          function nrQualified($db,$id){return true;}
+          function naRealWalletBalance($db,$id){return 1600;}
+          '''+m.group()+'''\n$db=new FakeDB();$account=['id'=>'test'];$state=['active'=>true,'balance_kopeks'=>93200,'daily_bonus_limit_kopeks'=>10000,'daily_bonus_used_kopeks'=>9800];$available=200;$q=nsSaleQuote($db,$account);if(!$q['daily_bonus_limited']||$q['bonus_kopeks']!==200||$q['cash_kopeks']!==4700)throw new Exception('PARTIAL_LIMIT');$state['daily_bonus_limit_kopeks']=null;$q=nsSaleQuote($db,$account);if($q['daily_bonus_limited'])throw new Exception('FALSE_POSITIVE');echo "ARIEL_LIMIT_TEST_OK\\n";''');subprocess.run(['php',str(p)],check=True)
+              backup=home+'/private/numi-ariel-limit-'+tag;f.mkd(backup);stages={};done=[]
+              try:
+                  for p in paths:put(backup+'/'+p,original[p]);stages[p]=home+'/private/numi-ariel-limit-stage-'+tag+'-'+p;put(stages[p],changed[p])
+                  for p in paths:assert read(paths[p])==original[p],'CONCURRENT_EDIT'
+                  for p in paths:assert read(paths[p])==original[p];f.rename(stages[p],paths[p]);done.append(p);assert read(paths[p])==changed[p]
+                  print('ARIEL_LIMIT_PUBLISHED')
+              except BaseException:
+                  for p in reversed(done):
+                      assert read(paths[p])==changed[p];put(stages[p],original[p]);f.rename(stages[p],paths[p]);assert read(paths[p])==original[p]
+                  raise
+          PY
