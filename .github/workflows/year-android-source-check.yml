@@ -27,6 +27,13 @@ jobs:
                   if path=='year-feature.js':
                       t=data.decode('utf-8')
                       print('YEAR_ANCHORS',t.count('const sharePdf = async () => {'),t.count('const downloadPdf = () => {'),t.count('pdfReport.file = new File([blob]'))
+                      a=t.index('const sharePdf = async () => {')
+                      z=t.index('pdfButton.addEventListener(',a)
+                      print('LIVE_HANDLERS_START')
+                      print(t[a:z])
+                      print('LIVE_HANDLERS_END')
+                      x=t.index('pdfReport.file = new File([blob]')
+                      print('LIVE_PREPARE_SNIPPET',repr(t[x-120:x+180]))
                   else:
                       t=data.decode('utf-8')
                       print('YEAR_IMPORT',path,t.count('year-feature.js?v=pdf-page-count-20261215'))
