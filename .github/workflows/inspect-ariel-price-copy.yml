@@ -1,0 +1,32 @@
+name: Inspect Ariel price descriptions
+on:
+  push:
+    branches: ['inspect/ariel-price-copy']
+    paths: ['.github/workflows/inspect-ariel-price-copy.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Find published price text
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,re
+          files=['index.html','prices.html','club-plans.js','club-benefits.js','club-checkout.js','account-browser.js','app.js','shared-offer.js','moment/index.html','moment/moment.js','moment/owner-situation.php']
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              for name in files:
+                  try:
+                      b=io.BytesIO();f.retrbinary('RETR '+root+name,b.write);s=b.getvalue().decode()
+                  except ftplib.error_perm:continue
+                  print('SCANNED',name)
+                  for m in re.finditer(r'(?i)ариэл|ariel|(?<!\d)29\s*(?:₽|р\.|рубл)',s):
+                      snippet=re.sub(r'\s+',' ',s[max(0,m.start()-180):min(len(s),m.end()+180)])
+                      if re.search(r'(?i)ариэл|ariel',snippet) and re.search(r'(?i)(?:29|49|цена|стоимост|шаг|тариф)',snippet): print('MATCH',name,snippet[:400])
+          PY
