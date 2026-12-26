@@ -1,0 +1,28 @@
+name: Inspect daily mailing capacity
+on:
+  push:
+    branches: ['inspect/daily-mailing-capacity']
+    paths: ['.github/workflows/inspect-daily-mailing-capacity.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read capacity settings only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,re,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              path=f.pwd().rstrip('/')+'/private/numerologia-daily-08-msk-21-10-2026.php';b=io.BytesIO();f.retrbinary('RETR '+path,b.write);data=b.getvalue();s=data.decode()
+              print('LIVE_HASH',hashlib.sha256(data).hexdigest(),'bytes',len(data))
+              for name in ['MAX_ATTEMPTS','MAX_BATCH','MAX_RUN_SECONDS','BETWEEN_SEND_US','REQUEST_TIMEOUT']:
+                  m=re.search(r'const\s+'+name+r'\s*=\s*(\d+)\s*;',s);print('LIMIT',name,m.group(1) if m else 'NOT_FOUND')
+              for key in ['hour < 8 || $hour > 11','GET_LOCK','usleep(BETWEEN_SEND_US)','retry_after','--status','--run']:
+                  print('CHECK',repr(key),key in s)
+          PY
