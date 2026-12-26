@@ -1,0 +1,92 @@
+name: Publish 2027 chance question
+on:
+  push:
+    branches: ['fix/chance-2027-secure-publish']
+    paths: ['.github/workflows/chance-secure-publish.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Receive and publish approved question
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -u - <<'PY'
+          import os,subprocess,tempfile,pathlib,urllib.request,urllib.error,json,base64,time,hmac,hashlib,ftplib,ssl,io
+          token=os.environ['GH_TOKEN'];repo=os.environ['GITHUB_REPOSITORY'];branch='fix/chance-2027-secure-publish';base='https://api.github.com/repos/'+repo+'/contents/';hdr={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
+          def api(path,method='GET',body=None):
+              req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers=hdr,method=method)
+              with urllib.request.urlopen(req,timeout=15) as r:return json.load(r)
+          with tempfile.TemporaryDirectory() as td:
+              d=pathlib.Path(td);key=d/'private.pem';pub=d/'public.pem'
+              subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              subprocess.run(['openssl','pkey','-in',str(key),'-pubout','-out',str(pub)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              api('exchange/chance-public.pem','PUT',{'message':'Provide temporary publication key','branch':branch,'content':base64.b64encode(pub.read_bytes()).decode()})
+              print('PUBLIC_KEY_READY',flush=True)
+              envelope=None
+              for i in range(120):
+                  try:
+                      x=api('exchange/chance-encrypted.json?ref='+branch);envelope=json.loads(base64.b64decode(x['content']));break
+                  except urllib.error.HTTPError as e:
+                      if e.code!=404:raise
+                  time.sleep(2)
+              assert envelope is not None,'ENCRYPTED_INPUT_NOT_RECEIVED'
+              (d/'wrapped').write_bytes(base64.b64decode(envelope['wrapped']));(d/'cipher').write_bytes(base64.b64decode(envelope['cipher']))
+              subprocess.run(['openssl','pkeyutl','-decrypt','-inkey',str(key),'-in',str(d/'wrapped'),'-out',str(d/'key'),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],check=True)
+              secret=(d/'key').read_bytes();iv=base64.b64decode(envelope['iv']);cipher=(d/'cipher').read_bytes();assert hmac.compare_digest(hmac.new(secret,iv+cipher,hashlib.sha256).hexdigest(),envelope['tag']),'INVALID_PAYLOAD_MAC'
+              subprocess.run(['openssl','enc','-d','-aes-256-cbc','-K',secret.hex(),'-iv',iv.hex(),'-in',str(d/'cipher'),'-out',str(d/'payload')],check=True)
+              bundle=json.loads((d/'payload').read_text());files={p:base64.b64decode(v) for p,v in bundle['files'].items()}
+              private=files['private/moment-love-paid.php'];front=files['web/moment/moment.js'];owner=files['web/moment/owner-ai.php'];guides=files['private/moment-2027-chance-guides.json']
+              assert set(json.loads(guides))==set(map(str,range(1,10)))
+              for p in [private,owner]:subprocess.run(['php','-l'],input=p,check=True,stdout=subprocess.DEVNULL)
+              subprocess.run(['node','--input-type=module','--check'],input=front,check=True)
+              test=d/'test';test.mkdir();(test/'moment-love-paid.php').write_bytes(private);(test/'moment-2027-chance-guides.json').write_bytes(guides)
+              (test/'moment-love001.php').write_text("<?php function momLoveDate($s){return array_map('intval',explode('-',$s));} function momLoveR9($n){while($n>9){$n=array_sum(array_map('intval',str_split((string)$n)));}return $n;} ")
+              (test/'check.php').write_text('''<?php
+          require __DIR__.'/moment-love-paid.php';
+          $seen=[];
+          function niCloudCall($messages,$max,$model,$validator){global $seen; if($model!=='google/gemini-3-flash-preview'||$validator!=='momLoveValidate')throw new Exception('PROVIDER');$data=json_decode($messages[1]['content'],true,64,JSON_THROW_ON_ERROR);foreach($data['личные_периоды_2027'] as $p){$seen[$p['число']]=true;if(empty($p['трактовка']))throw new Exception('GUIDE');}return 'synthetic';}
+          if(!mom2027Id('yesno-022')||mom2027Title('yesno-022')!=='Главный шанс 2027 года, который нельзя упустить')throw new Exception('REGISTRY');
+          for($m=1;$m<=12;$m++)for($day=1;$day<=28;$day++){ $date=sprintf('1990-%02d-%02d',$m,$day);if(mom2027Generate('yesno-022',$date,mom2027Title('yesno-022'))!=='synthetic')throw new Exception('GENERATION'); }
+          if(count($seen)!==9)throw new Exception('ALL_NINE_PERIODS');
+          echo "CHANCE_SYNTHETIC_TEST_OK\\n";
+          ''')
+              subprocess.run(['php',str(test/'check.php')],check=True)
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=65) as f:
+                  f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+                  home=f.pwd().rstrip('/');web=home+'/www/xn--c1adkkdfjbp1a4l.online/';pvt=home+'/private/numi-account-20261031/'
+                  roots={'private/moment-love-paid.php':pvt+'moment-love-paid.php','private/moment-2027-chance-guides.json':pvt+'moment-2027-chance-guides.json','web/moment/owner-ai.php':web+'moment/owner-ai.php','web/moment/moment.js':web+'moment/moment.js','web/moment/index.html':web+'moment/index.html'}
+                  def read(p):
+                      b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+                  def put(p,data):
+                      f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+                  original={p:read(roots[p]) for p in roots if p!='private/moment-2027-chance-guides.json'}
+                  expected={'private/moment-love-paid.php':'cdc017e49c8669b09884ec39fe9b9c694a59b7ccbd75e6ec0ac4d440afffde7f','web/moment/owner-ai.php':'580cbb9b9671aec6dab456e98250943b3d5e950dbc94041a70d9ff7bd990ac05','web/moment/moment.js':'30573d68b18380890eb3f6481cb056d7056b054acaacd114d0b1dca153e424ab'}
+                  for p,h in expected.items():assert hashlib.sha256(original[p]).hexdigest()==h,'LIVE_CHANGED_STOP '+p
+                  try:read(roots['private/moment-2027-chance-guides.json']);raise RuntimeError('GUIDES_ALREADY_EXIST')
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+                  index=original['web/moment/index.html'].decode();old='moment.js?v=danger-public-20261225';new='moment.js?v=chance-public-20261226';assert index.count(old)==1,'INDEX_CHANGED_STOP';files['web/moment/index.html']=index.replace(old,new,1).encode()
+                  tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1');backup=home+'/private/numi-chance-2027-'+tag;f.mkd(backup);stages={};promoted=[]
+                  order=['private/moment-2027-chance-guides.json','private/moment-love-paid.php','web/moment/owner-ai.php','web/moment/moment.js','web/moment/index.html']
+                  try:
+                      for p in order:
+                          if p in original:put(backup+'/'+p.replace('/','__'),original[p])
+                          stages[p]=home+'/private/numi-chance-stage-'+tag+'-'+p.replace('/','__');put(stages[p],files[p])
+                      for p in original:assert read(roots[p])==original[p],'CONCURRENT_EDIT '+p
+                      for p in order:
+                          if p in original:assert read(roots[p])==original[p],'CONCURRENT_EDIT '+p
+                          f.rename(stages[p],roots[p]);promoted.append(p);assert read(roots[p])==files[p]
+                      print('CHANCE_2027_PUBLISHED',flush=True)
+                  except BaseException:
+                      for p in reversed(promoted):
+                          assert read(roots[p])==files[p],'CONCURRENT_EDIT_DURING_ROLLBACK'
+                          if p in original:put(stages[p],original[p]);f.rename(stages[p],roots[p]);assert read(roots[p])==original[p]
+                          else:f.delete(roots[p])
+                      raise
+          PY
