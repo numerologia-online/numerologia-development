@@ -31,7 +31,7 @@ jobs:
                   s=original[p].decode()
                   for a,b in edits:
                       prefix=a.split('?')[0]
-                      pattern=re.escape(prefix)+r'(?:\?v=[A-Za-z0-9._-]+)?'
+                      pattern=re.escape(a) if s.count(a)==1 else re.escape(prefix)+r'(?:\?v=[A-Za-z0-9._-]+)?'
                       matches=list(re.finditer(pattern,s))
                       
                       if len(matches)!=1:
