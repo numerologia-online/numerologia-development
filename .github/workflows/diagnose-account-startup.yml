@@ -1,0 +1,37 @@
+name: Inspect account startup and small load
+on:
+  push:
+    branches: ['diagnose/telegram-startup']
+    paths: ['.github/workflows/diagnose-account-startup.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect account loading and a small burst
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import os,ftplib,ssl,io,re,time,urllib.request,concurrent.futures,statistics
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              path=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/account-browser.js';b=io.BytesIO();f.retrbinary('RETR '+path,b.write);lines=b.getvalue().decode().splitlines()
+              for idx,line in enumerate(lines):
+                  if 'function updatePurchases(' in line or 'ownerButton.addEventListener("click"' in line or 'request("telegram",{init_data:signedTelegram()})' in line:
+                      print('CONTEXT',idx+1,'\n'.join(lines[max(0,idx-2):min(len(lines),idx+17)]))
+          url='https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'
+          def get(i):
+              t=time.monotonic()
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as r:
+                      data=r.read();return [r.status,round(time.monotonic()-t,3),len(data)]
+              except Exception as e:return ['error',round(time.monotonic()-t,3),type(e).__name__]
+          for n in (3,5,10):
+              with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:r=list(pool.map(get,range(n)))
+              print('BURST',n,'results',r,flush=True)
+              time.sleep(2)
+          PY
