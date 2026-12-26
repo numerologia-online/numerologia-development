@@ -1,0 +1,51 @@
+name: Publish vision board saving guidance
+on:
+  push:
+    branches: ['fix/vision-save-help']
+    paths: ['.github/workflows/vision-save-help-publish.yml']
+permissions:
+  contents: read
+concurrency:
+  group: regru-vision-save-help
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Apply only the requested guidance
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib,subprocess
+          expected='aad813ffdd14f8892ac2b1a26c9397dcd94f9fd4a9b4e4b811f872acb11cdaf1'
+          needle='<div id="exportStatus" class="status" role="status"></div>'
+          helptext="""<p class="small">Если не получается сохранить карту в галерею, попробуйте скачать PNG или нажмите «Сохранить в бот», а затем сохраните фотографию из чата.</p><p class="small">Также можно открыть <a href="https://нумерология-онлайн.рф/vision-board/" target="_blank" rel="noopener noreferrer" onclick="if(window.Telegram?.WebApp?.initData &amp;&amp; typeof window.Telegram.WebApp.openLink === 'function'){event.preventDefault();window.Telegram.WebApp.openLink(this.href)}">наш сайт</a> в Яндекс Браузере или Google Chrome и сохранить карту там. Черновик может не перенестись в другой браузер.</p>"""
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p(); f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              target=home+'/www/xn--c1adkkdfjbp1a4l.online/vision-board/index.php'
+              stage=home+'/private/vision-help-stage-'+os.environ['GITHUB_RUN_ID']
+              backup=home+'/private/vision-help-backup-'+os.environ['GITHUB_RUN_ID']
+              def read(p):
+                  b=io.BytesIO(); f.retrbinary('RETR '+p,b.write); return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data)); assert read(p)==data
+              old=read(target); assert hashlib.sha256(old).hexdigest()==expected,'LIVE_CHANGED_STOP'
+              text=old.decode('utf-8'); assert text.count(needle)==1 and helptext not in text,'ANCHOR_MISMATCH'
+              result=text.replace(needle,needle+helptext,1).encode('utf-8')
+              subprocess.run(['php','-l'],input=result,check=True)
+              put(backup,old); put(stage,result)
+              assert read(target)==old,'CONCURRENT_EDIT'
+              try:
+                  f.rename(stage,target)
+                  assert read(target)==result,'READBACK_FAILED'
+              except BaseException:
+                  if read(target)==result: put(stage,old); f.rename(stage,target)
+                  raise
+              print('GUIDANCE_PUBLISHED',hashlib.sha256(result).hexdigest())
+          PY
