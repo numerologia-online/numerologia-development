@@ -1,0 +1,27 @@
+name: Inspect full life PDF saving anchors
+on:
+  push:
+    branches: ['fix/life-pdf-bot']
+    paths: ['.github/workflows/life-pdf-bot-inspect.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify live sources
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib
+          markers={'pro/full-report-pdf-panel.js':['export function openFullReportPdfPanel','const shareButton = node("button"','const canShare = typeof navigator.share'], 'pro/full-report-pdf-secure.js':['full-report-pdf-panel.js?v=life-pdf-single-save-20261116','openFullReportPdfPanel(fileInfo);'],'pro/pro.js':['full-report-pdf-secure.js?v=pdf-page-count-20261215'],'pro/index.html':['pro/pro.js?v=pdf-page-count-20261215'],'api/year-android-download.php':["'caption' => (($_SERVER['HTTP_X_PDF_PRODUCT'] ?? '') === 'wealth'"]}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              for path,needles in markers.items():
+                  b=io.BytesIO();f.retrbinary('RETR '+root+path,b.write);data=b.getvalue();text=data.decode('utf-8')
+                  print('LIVE',path,len(data),hashlib.sha256(data).hexdigest())
+                  for marker in needles: print('ANCHOR',path,repr(marker),text.count(marker))
+          PY
