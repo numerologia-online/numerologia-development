@@ -1,0 +1,33 @@
+name: Inspect year PDF download sources
+on:
+  push:
+    branches: ['fix/year-android-download']
+    paths: ['.github/workflows/year-android-source-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify only the live files needed for year PDF
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,os,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p(); f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              for path in ['year-feature.js','app.js','year/index.html']:
+                  b=io.BytesIO(); f.retrbinary('RETR '+root+path,b.write); data=b.getvalue()
+                  print('LIVE_FILE',path,'SIZE',len(data),'SHA256',hashlib.sha256(data).hexdigest())
+                  if path=='year-feature.js':
+                      t=data.decode('utf-8')
+                      print('YEAR_ANCHORS',t.count('const sharePdf = async () => {'),t.count('const downloadPdf = () => {'),t.count('pdfReport.file = new File([blob]'))
+                  else:
+                      t=data.decode('utf-8')
+                      print('YEAR_IMPORT',path,t.count('year-feature.js?v=pdf-page-count-20261215'))
+          PY
