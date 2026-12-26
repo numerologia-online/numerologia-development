@@ -1,0 +1,48 @@
+name: Enable 2027 chance purchase
+on:
+  push:
+    branches: ['fix/chance-2027-purchase-readiness']
+    paths: ['.github/workflows/chance-purchase-readiness.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check and update only purchase availability
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import os,ftplib,ssl,io,tempfile,pathlib,subprocess
+          tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/private/numi-account-20261031/';path=root+'store.php'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              before=read(path);source=before.decode();old='yesno-00[1-3]|yesno-006|yesno-024';new=old+'|yesno-022'
+              assert source.count(old)==1 and new not in source,'LIVE_RULE_DIFFERS'
+              engine=read(root+'moment-love-paid.php').decode();assert "'yesno-024','yesno-022'" in engine and 'yesno-024|yesno-022' in engine,'QUESTION_ENGINE_NOT_READY'
+              after=source.replace(old,new,1).encode();subprocess.run(['php','-l'],input=after,check=True,stdout=subprocess.DEVNULL)
+              with tempfile.TemporaryDirectory() as td:
+                  d=pathlib.Path(td);(d/'store.php').write_bytes(after);(d/'subscriptions.php').write_text('<?php')
+                  (d/'check.php').write_text('''<?php
+          function naCatalogResolve($input,$club){return ['product_code'=>'moment_question','resource_id'=>'moment:'.$input['id'].':1991-01-08:2027-01-01','availability'=>'FULFILLMENT_NOT_CONNECTED','member_included'=>false,'price_kopeks'=>$club?4900:10000,'kind'=>'question'];}
+          require __DIR__.'/store.php';
+          foreach(['yesno-001','yesno-002','yesno-003','yesno-006','yesno-024','yesno-022'] as $id){foreach([true,false] as $club){$q=naCartResolve([['id'=>$id]],$club,fn()=>false,[],fn()=>true);if(!$q['items'][0]['sale_ready']||!$q['fulfillment_ready']||$q['items'][0]['price_kopeks']!==($club?4900:10000))throw new Exception('QUOTE '.$id);}}
+          $blocked=naCartResolve([['id'=>'yesno-023']],false,fn()=>false,[],fn()=>true);if($blocked['items'][0]['sale_ready'])throw new Exception('UNAPPROVED');
+          echo "PURCHASE_QUOTE_TEST_OK\\n";
+          ''');subprocess.run(['php',str(d/'check.php')],check=True)
+              backup=path+'.backup-'+tag;stage=path+'.stage-'+tag;put(backup,before);put(stage,after);assert read(path)==before,'CONCURRENT_EDIT';promoted=False
+              try:
+                  f.rename(stage,path);promoted=True;assert read(path)==after,'READBACK_FAILED';print('CHANCE_PURCHASE_ENABLED')
+              except BaseException:
+                  if promoted:
+                      assert read(path)==after,'CONCURRENT_EDIT_ROLLBACK';put(stage,before);f.rename(stage,path);assert read(path)==before
+                  raise
+          PY
