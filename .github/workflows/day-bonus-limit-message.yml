@@ -1,0 +1,73 @@
+name: Explain daily bonus limit
+on:
+  push:
+    branches: ['fix/day-bonus-limit-message']
+    paths: ['.github/workflows/day-bonus-limit-message.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish the bonus limit explanation
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os,ftplib,ssl,io,hashlib,subprocess,tempfile,pathlib
+          expected={'wallet-client.js':'780fa5de2b46dc341722265a30704576c3adcd46b4ada9147b5d43c5e9dc2951','moment/moment.js':'a7d565f08cd03b4bc4c20806392644e358ebf57f022d265f755853cae6df4ea1','moment/index.html':'0ca721d058f59de5b6e98cbeb78ee0c5b4a8124fda1ab56cc2ca88a473865d1c'}
+          insert='''  const dayBonus=quote.bonus_state;
+            const dayLimit=dayBonus?.daily_bonus_limit_kopeks;
+            const dayUsed=dayBonus?.daily_bonus_used_kopeks;
+            const bonusBalance=dayBonus?.balance_kopeks;
+            if(quote.test===false&&quote.kind!=="subscription"&&dayBonus?.active===true&&
+               dayLimit===10000&&Number.isSafeInteger(dayUsed)&&Number.isSafeInteger(bonusBalance)&&
+               Math.max(0,dayLimit-dayUsed)<Math.min(amount,bonusBalance)){
+              const remaining=Math.max(0,dayLimit-dayUsed)/100;
+              container.append(el("p","На суточной подписке можно потратить не более 100 бонусных баллов за время её действия. "+
+                (remaining>0?"Доступные баллы можно использовать, а остальную сумму оплатить с денежного баланса.":"Лимит исчерпан. Ответ можно оплатить с денежного баланса.")));
+            }
+          '''
+          # Remove indentation used by this workflow's embedded string.
+          lines=insert.splitlines();insert=lines[0]+'\n'+'\n'.join(line[2:] for line in lines[1:])+'\n'
+          tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              original={p:read(root+p) for p in expected}
+              for p,h in expected.items():assert hashlib.sha256(original[p]).hexdigest()==h,'LIVE_CHANGED_STOP '+p
+              def once(p,a,b):
+                  s=original[p].decode();assert s.count(a)==1,'ANCHOR_MISSING '+p;return s.replace(a,b,1).encode()
+              modified={}
+              a='  const buyButton=action(container,(quote.kind==="subscription"?'
+              modified['wallet-client.js']=once('wallet-client.js',a,insert+a)
+              modified['moment/moment.js']=once('moment/moment.js','/wallet-client.js?v=repeat-purchase-20261206','/wallet-client.js?v=day-bonus-note-20261226')
+              modified['moment/index.html']=once('moment/index.html','moment.js?v=chance-public-20261226','moment.js?v=day-bonus-note-20261226')
+              for p in ['wallet-client.js','moment/moment.js']:subprocess.run(['node','--input-type=module','--check'],input=modified[p],check=True)
+              with tempfile.TemporaryDirectory() as td:
+                  d=pathlib.Path(td);(d/'test.js').write_text('''const vm=require('vm');const source=process.argv[2];
+          function run(state,amount=4900){let texts=[];const quote={test:false,kind:'question',bonus_state:state};vm.runInNewContext(source,{quote,amount,container:{append:x=>texts.push(x)},el:(tag,text)=>text,Number,Math});return texts.join(' ');}
+          const base={active:true,daily_bonus_limit_kopeks:10000,daily_bonus_used_kopeks:9800,balance_kopeks:93200};
+          if(!run(base).includes('Доступные баллы можно использовать')||!run(base).includes('денежного баланса'))throw Error('PARTIAL_LIMIT');
+          if(!run({...base,daily_bonus_used_kopeks:10000}).includes('Лимит исчерпан'))throw Error('EXHAUSTED');
+          if(run({...base,daily_bonus_limit_kopeks:null}))throw Error('MONTHLY_FALSE_POSITIVE');
+          if(run({...base,balance_kopeks:200}))throw Error('LOW_BALANCE_FALSE_POSITIVE');
+          if(run({...base,daily_bonus_used_kopeks:1000}))throw Error('UNDER_LIMIT_FALSE_POSITIVE');
+          console.log('BONUS_NOTE_TEST_OK');''')
+                  subprocess.run(['node',str(d/'test.js'),insert],check=True)
+              backup=home+'/private/numi-bonus-note-'+tag;f.mkd(backup);stages={};promoted=[]
+              try:
+                  for p in modified:put(backup+'/'+p.replace('/','__'),original[p]);stages[p]=home+'/private/numi-bonus-stage-'+tag+'-'+p.replace('/','__');put(stages[p],modified[p])
+                  for p in original:assert read(root+p)==original[p],'CONCURRENT_EDIT '+p
+                  for p in modified:assert read(root+p)==original[p];f.rename(stages[p],root+p);promoted.append(p);assert read(root+p)==modified[p]
+                  print('BONUS_NOTE_PUBLISHED')
+              except BaseException:
+                  for p in reversed(promoted):
+                      assert read(root+p)==modified[p];put(stages[p],original[p]);f.rename(stages[p],root+p);assert read(root+p)==original[p]
+                  raise
+          PY
