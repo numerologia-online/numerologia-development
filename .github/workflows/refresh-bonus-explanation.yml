@@ -1,0 +1,48 @@
+name: Refresh bonus explanation in shared purchase windows
+on:
+  push:
+    branches: ['fix/day-bonus-message-all-purchases']
+    paths: ['.github/workflows/refresh-bonus-explanation.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Refresh only purchase module versions
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import os,ftplib,ssl,io,json,subprocess
+          changes=json.loads(r'''{"store-entry.js":[["wallet-client.js?v=owner-material-20261116","wallet-client.js?v=day-bonus-note-20261226"]],"shared-offer.js":[["store-entry.js?v=native-report-20261215","store-entry.js?v=day-bonus-note-20261226"]],"pro/pro.js":[["store-entry.js?v=native-report-20261215","store-entry.js?v=day-bonus-note-20261226"]],"child/child.js":[["store-entry.js?v=native-report-20261215","store-entry.js?v=day-bonus-note-20261226"],["shared-offer.js?v=native-report-20261215","shared-offer.js?v=day-bonus-note-20261226"]],"year-feature.js":[["shared-offer.js?v=native-report-20261215","shared-offer.js?v=day-bonus-note-20261226"],["store-entry.js?v=native-report-20261215","store-entry.js?v=day-bonus-note-20261226"]],"destiny-code-feature.js":[["shared-offer.js?v=wallet-direct1","shared-offer.js?v=day-bonus-note-20261226"]],"compatibility-feature.js":[["shared-offer.js?v=native-report-20261215","shared-offer.js?v=day-bonus-note-20261226"]],"redflag-feature.js":[["wallet-client.js?v=redflag-sales-20261125","wallet-client.js?v=day-bonus-note-20261226"]],"app.js":[["year-feature.js?v=year-bot-pdf-name-20261226","year-feature.js?v=day-bonus-note-20261226"],["redflag-feature.js?v=redflag-prices-20261214","redflag-feature.js?v=day-bonus-note-20261226"],["compatibility-feature.js?v=compat-pdf-bot-20261226","compatibility-feature.js?v=day-bonus-note-20261226"],["destiny-code-feature.js?v=wealth-pdf-bot-20261226","destiny-code-feature.js?v=day-bonus-note-20261226"]],"index.html":[["app.js?v=compat-pdf-bot-20261226","app.js?v=day-bonus-note-20261226"]],"pro/index.html":[["pro/pro.js?v=life-pdf-bot-20261226","pro/pro.js?v=day-bonus-note-20261226"]],"child/index.html":[["child.js?v=child-pdf-name-20261226","child.js?v=day-bonus-note-20261226"]]}''')
+          tag=os.environ['GITHUB_RUN_ID']+'-'+os.environ.get('GITHUB_RUN_ATTEMPT','1')
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(p):
+                  b=io.BytesIO();f.retrbinary('RETR '+p,b.write);return b.getvalue()
+              def put(p,data):
+                  f.storbinary('STOR '+p,io.BytesIO(data));assert read(p)==data
+              wallet=read(root+'wallet-client.js').decode();assert 'daily_bonus_limit_kopeks' in wallet and 'На суточной подписке можно потратить' in wallet,'BONUS_MESSAGE_MISSING'
+              original={p:read(root+p) for p in changes};modified={}
+              for p,edits in changes.items():
+                  s=original[p].decode()
+                  for a,b in edits:
+                      assert s.count(a)==1,'LIVE_VERSION_DIFFERS '+p+' '+a
+                      s=s.replace(a,b,1)
+                  modified[p]=s.encode()
+                  if p.endswith('.js'):subprocess.run(['node','--input-type=module','--check'],input=modified[p],check=True)
+              backup=home+'/private/numi-bonus-refresh-'+tag;f.mkd(backup);stages={};done=[]
+              try:
+                  for p in changes:put(backup+'/'+p.replace('/','__'),original[p]);stages[p]=home+'/private/numi-bonus-refresh-stage-'+tag+'-'+p.replace('/','__');put(stages[p],modified[p])
+                  for p in changes:assert read(root+p)==original[p],'CONCURRENT_EDIT '+p
+                  for p in changes:
+                      assert read(root+p)==original[p],'CONCURRENT_EDIT '+p;f.rename(stages[p],root+p);done.append(p);assert read(root+p)==modified[p]
+                  print('BONUS_SHARED_WINDOWS_REFRESHED')
+              except BaseException:
+                  for p in reversed(done):
+                      assert read(root+p)==modified[p];put(stages[p],original[p]);f.rename(stages[p],root+p);assert read(root+p)==original[p]
+                  raise
+          PY
