@@ -31,9 +31,12 @@ jobs:
                   s=original[p].decode()
                   for a,b in edits:
                       prefix=a.split('?')[0]
-                      pattern=re.escape(prefix)+r'\?v=[A-Za-z0-9._-]+'
+                      pattern=re.escape(prefix)+r'(?:\?v=[A-Za-z0-9._-]+)?'
                       matches=list(re.finditer(pattern,s))
-                      assert len(matches)==1,'LIVE_VERSION_DIFFERS '+p+' '+prefix
+                      
+                      if len(matches)!=1:
+                          print('VERSION_CONTEXT',p,prefix,'count',len(matches),[x.strip()[:400] for x in s.splitlines() if prefix.split('/')[-1] in x][:5],flush=True)
+                          raise AssertionError('LIVE_VERSION_DIFFERS '+p+' '+prefix)
                       s=s[:matches[0].start()]+b+s[matches[0].end():]
                   modified[p]=s.encode()
                   if p.endswith('.js'):subprocess.run(['node','--input-type=module','--check'],input=modified[p],check=True)
