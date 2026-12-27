@@ -1,0 +1,44 @@
+name: Independent yes-no man block verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-yesno-man-block.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Read-only verification of live answers and semantics
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,json,re,os,collections
+          def verdict(s):
+              x=s.strip().lower()
+              for z in ('скорее нет','скорее да','нет','да'):
+                  if x.startswith(z+'.') or x.startswith(z+','):return z
+              return '?'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=70) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              base=f.pwd().rstrip('/')+'/private/numi-yesno-v1/'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+base+path,b.write);return json.loads(b.getvalue())
+              bank=read('uncensored/answer-bank.json')['questions']
+              counts=collections.Counter()
+              for idx in range(1,21):
+                  qid='yn-man-'+str(idx).zfill(3)
+                  a=read('answers/man/'+qid+'.json')['answers']
+                  b=bank[qid]['answers']
+                  assert len(a)==10 and len(b)==10
+                  for i in range(10):
+                      k=str(i);x,y=verdict(a[k]),verdict(b[k])
+                      assert x==y,('MISMATCH',qid,k,x,y)
+                      counts[x]+=1
+                  if idx>=15:
+                      print('QUESTION_VERIFIED',qid,bank[qid]['question'])
+              print('INDEPENDENT_VERIFICATION_OK questions=20 variants=200 verdicts='+json.dumps(counts,ensure_ascii=False))
+          PY
