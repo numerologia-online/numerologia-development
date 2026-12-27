@@ -1,0 +1,65 @@
+name: Audit one customer balance privately
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/private-balance-review.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read balance without changes and encrypt results
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          ID_CIPHER: 'GZufYjX/sv7M/UGPY5kRhYNyW8UGWzBHSjqf8CA3caFQTNIPN2tGQTBbWWLzZFh88p8jLXxk8TsU5LS4bsn9WRDsMQJw1rco8KxE+XIMTbuUZ2rfyb30+tOO3wHalSZBAxoWWnA6tC40MtiqAGdSp61HmOSMaXgyqm//JmaWISvhvgCK9IKCTZ3O0BtlEc6jOiOBBBxAsk/oOZ9xmnqxVnuLrPK+hLvG9PMm6bYcy8oBCmczAoU+5bxude2i+byXCWN0/bwZog6Psdy8oEL5jIROCSQ4GbE0dm8VJGYp9+OXvr1AWsAE2d9QtD6H3UfJvn/yalJi4YWvlH/9NgAH6w=='
+          RESULT_PUBLIC: 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUFsZm5HUUNMa2hxN2RlY2dUeUYwOQpGVUdhbWFuK2lMQ2d4U0x2ZzN0MmVLTTV3MG5EekVONVZHRmtqTTBLajMyZVhPN1hXR2tFVHZvT1pEQTRNY09UCnQ2akU0dnBwQ24vd3c2ekR6RXVOOHdVUnNGMWovU1lTbkZnRXJYcmNrWXpyYnhhYzNQd0hxOUdacmRVVE51OEUKUTlDMk54akphNDRGaHZiWE8wbFJ6SElOTTgxd05OS0FibFJyaFFvaU9Iczl2L0toc28vOG9aWUJMcU5kMVZHdwp2dkpFeit6eGdBdG5aNGVUZkdTcDNGRFBOUkdNZDJ5dEZpaFVHTE1qSzN1UjdMc29MSzV2ck5GZzcybDIrd0ZoCmZwOUZ6cmhZMlI0K2E5cDBOL3lzRTFzUzcrbEluUHc3UWRwSk9wNmJnMkZBaC83dE1VOVVNS2xXajAxRTV5Um0KbHdJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg=='
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,io,secrets,json,os,subprocess,base64,urllib.request
+          key='/tmp/numi-key.pem'
+          name='support-audit-'+secrets.token_hex(16)+'.php';token=secrets.token_hex(32)
+          source=r"""<?php
+          declare(strict_types=1);
+          header('Content-Type: application/json');header('Cache-Control: no-store');
+          if (($_SERVER['REQUEST_METHOD']??'')!=='POST' || !hash_equals('__TOKEN__',(string)($_SERVER['HTTP_X_GRANT_TOKEN']??''))) {http_response_code(404);exit;}
+          $base=dirname(__DIR__,2).'/private/numi-account-20261031/';
+          require_once $base.'core.php';require_once $base.'referral-redemptions.php';
+          try {
+            $db=naDB();
+            $q=$db->prepare("SELECT account_id FROM numi_identities WHERE provider='telegram' AND provider_user_id=?");$q->execute(['__ID__']);$rows=$q->fetchAll(PDO::FETCH_COLUMN);
+            if(count($rows)!==1){echo json_encode(['matches'=>count($rows)]);exit;}
+            $a=(string)$rows[0];
+            $q=$db->prepare("SELECT created_at FROM numi_referral_pilot_grants WHERE account_id=? AND grant_key LIKE 'support-20261227-gift-500-%' LIMIT 1");$q->execute([$a]);$at=$q->fetchColumn();
+            $q=$db->prepare("SELECT COUNT(*) n,COALESCE(SUM(d.bonus_kopeks),0) total FROM numi_referral_redemptions d JOIN numi_orders o ON o.id=d.order_id AND o.account_id=d.account_id WHERE d.account_id=? AND d.created_at>? AND o.status IN ('pending','paid')");$q->execute([$a,$at]);$debits=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$db->prepare("SELECT COUNT(*) n,COALESCE(SUM(r.reward_kopeks),0) total FROM numi_referral_rewards r JOIN numi_referral_bindings b ON b.invitee_id=r.invitee_id JOIN numi_orders o ON o.id=r.order_id AND o.account_id=r.invitee_id WHERE b.inviter_id=? AND b.state='active' AND b.inviter_id<>b.invitee_id AND r.release_at>? AND r.release_at<=UTC_TIMESTAMP() AND o.status='paid' AND o.verified_at IS NOT NULL AND o.currency='RUB' AND o.provider IN ('real_wallet','real_subscription') AND o.amount_kopeks=r.amount_kopeks");$q->execute([$a,$at]);$rewards=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$db->prepare("SELECT COUNT(*) n,COALESCE(SUM(bonus_kopeks),0) total FROM numi_referral_pilot_grants WHERE account_id=? AND created_at>?");$q->execute([$a,$at]);$grants=$q->fetch(PDO::FETCH_ASSOC);
+            echo json_encode(['debits'=>$debits,'rewards'=>$rewards,'grants'=>$grants,'raw'=>nrRawRedemptionBalance($db,$a)]);
+          }catch(Throwable $e){http_response_code(500);echo json_encode(['error'=>'AUDIT_FAILED']);}
+          """
+          target=None
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              try:
+                  with open(key,'wb') as out:f.retrbinary('RETR private/numi-customer-operation-temp.pem',out.write)
+                  ident=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',key,'-passin','env:FTP_PASSWORD','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=base64.b64decode(os.environ['ID_CIPHER'])).decode('ascii')
+                  assert ident.isdigit() and len(ident)<=20
+                  body=source.replace('__TOKEN__',token).replace('__ID__',ident).encode()
+                  target=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'+name
+                  f.storbinary('STOR '+target,io.BytesIO(body))
+                  req=urllib.request.Request('https://xn----8sbhhqijddjgdebdz2c2o.xn--p1ai/'+name,data=b'{}',method='POST',headers={'X-Grant-Token':token})
+                  with urllib.request.urlopen(req,timeout=45) as response:data=response.read()
+                  with open('/tmp/result-public.pem','wb') as out:out.write(base64.b64decode(os.environ['RESULT_PUBLIC']))
+                  encrypted=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/result-public.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=data)
+                  print('PRIVATE_AUDIT_RESULT '+base64.b64encode(encrypted).decode())
+              finally:
+                  if target:
+                      try:f.delete(target)
+                      except ftplib.error_perm:pass
+                  try:f.delete('private/numi-customer-operation-temp.pem')
+                  except ftplib.error_perm:pass
+                  try:os.remove(key)
+                  except FileNotFoundError:pass
+          PY
