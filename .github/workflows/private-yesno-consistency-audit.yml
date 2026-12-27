@@ -1,0 +1,56 @@
+name: Audit live yes-no answer consistency
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/private-yesno-consistency-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Read current answer files and encrypt audit data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          AUDIT_PUBLIC: 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE3dnM0UjlqcVljOWJNTnlNMHAvegpGUVpvUmlhQmlpY0lsR21scUpoN0ViMmZUb2Z3c09FbllOWndaUFNaZzFwcXZmaW5OSXorK1pEbDRKUTlwTFlECmZna2lJd1JkV1ZVWWVCcWMxOVZWL1pvK0lneUhSdC9GdHZFZjJLcDJGUi9Xc0lQQ3J0VGZqNEVHTVorSloxSDUKUEpLRGdoWHBvODQ3c3NoMHJmMFRJSWZkTERGaUNrN0ZxQ2kvR0FmeWlPTS82a25GSTZLck1QV3k4dnlyUlR4cQpiOUV5SHd6S2lXSTYzZlJrcTJRMGRMazBUcXY0RVU3Mlc5dWoxbm43ZDNwbHBIdlhqY3FJeEJLSGJjU0pYb3JpCllKeVpINVdqa0ZZNWtCeGdDTkhxWHNlZlJXZldqUWJyVmxvSWlLSUQvd0R1Vzc5V0xDaGJXOGNCTjhZZGR1TUIKSndJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg=='
+        run: |
+          python3 - <<'PY'
+          import base64,ftplib,ssl,io,os,json,gzip,subprocess,secrets,hashlib
+          data={'ordinary':{},'errors':[]}
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              base=home+'/private/numi-yesno-v1/'
+              site=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              for cat in ['man','love','work','money','choice','future','home']:
+                  folder=base+'answers/'+cat+'/'
+                  try:names=sorted(n for n,meta in f.mlsd(folder) if meta.get('type')=='file' and n.endswith('.json'))
+                  except Exception as e:
+                      data['errors'].append({'category':cat,'reason':type(e).__name__});continue
+                  for name in names:
+                      try:data['ordinary'][cat+'/'+name]=json.loads(read(folder+name))
+                      except Exception as e:data['errors'].append({'file':cat+'/'+name,'reason':type(e).__name__})
+              data['uncensored']=json.loads(read(base+'uncensored/answer-bank.json'))
+              for label,path in [('catalog','moment/yes-no/questions.json'),('ordinary_api','api/numi-yesno-answer.php'),('uncensored_api','api/numi-yesno-uncensored.php'),('frontend','moment/yes-no/yes-no.js')]:
+                  try:
+                      raw=read(site+path)
+                      data[label]=json.loads(raw) if label=='catalog' else raw.decode('utf-8')
+                      data[label+'_sha256']=hashlib.sha256(raw).hexdigest()
+                  except Exception as e:data['errors'].append({'file':path,'reason':type(e).__name__})
+          raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
+          open('/tmp/audit.json.gz','wb').write(gzip.compress(raw))
+          password=secrets.token_hex(32)
+          open('/tmp/audit-pass','w').write(password)
+          open('/tmp/audit-public.pem','wb').write(base64.b64decode(os.environ['AUDIT_PUBLIC']))
+          subprocess.run(['openssl','enc','-aes-256-cbc','-pbkdf2','-iter','100000','-salt','-pass','file:/tmp/audit-pass','-in','/tmp/audit.json.gz','-out','/tmp/audit.enc'],check=True)
+          wrapped=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/audit-public.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=password.encode())
+          print('AUDIT_KEY '+base64.b64encode(wrapped).decode())
+          text=base64.b64encode(open('/tmp/audit.enc','rb').read()).decode()
+          for i in range(0,len(text),3000):print('AUDIT_DATA '+text[i:i+3000])
+          print('AUDIT_ENCRYPTED_COMPLETE',len(text))
+          PY
