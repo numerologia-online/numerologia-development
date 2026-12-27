@@ -41,7 +41,7 @@ jobs:
               if read(api_path) is not None or read(page) is not None:raise RuntimeError('NEW_PATH_ALREADY_EXISTS')
               marker=b'<nav class="tabs"'
               if old.count(marker)!=1:raise RuntimeError('NAVIGATION_MARKER_CHANGED')
-              link=b'<p><a href="/insights/accounts/">Аккаунты и подписки</a></p>\\n'
+              link='<p><a href="/insights/accounts/">Аккаунты и подписки</a></p>\\n'.encode('utf-8')
               new=old.replace(marker,link+marker,1)
               backup=home+'/site-safeguard-backups'
               try:f.mkd(backup)
