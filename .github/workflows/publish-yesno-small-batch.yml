@@ -1,0 +1,106 @@
+name: Update one yes-no question safely
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-yesno-small-batch.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reg-ru-manual-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate, back up and update selected answers only
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          WRAPPED: 'nPv8g36CPIfz9qlebKQJnM52N7SBYirAWcvwEJJTeG0XAaNYTHhBIzoNnvqlBcRgQntRJXfdhGAM3IQl3ns1pQ1jpQtW070oRwNd8LZbA8r9BoJXzCNCn8aLD7qexj+EdQTerfNs4562ju15Pxh9Bd1fXKmRGSzxLlj4xHTyABrnZA2O3q/hOnIrmdx9GLJOM+oVEw57Zc9FkjMRaZWfSQhZO2P1rg2L0XIorEUzj0RcbpJotqeff5WL7hhHmksN6+1ypuYdmsu51krbrLSLfwwmtzRRHYIt9Fw+uLcAvegcsfDq7tLHChhIOgjCCjHDCvnXQQ61OrumbrLyqh87iQ=='
+          PAYLOAD: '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'
+        run: |
+          python3 - <<'PY'
+          import base64,ftplib,ssl,io,os,json,subprocess,re,hashlib,copy,datetime
+          home=None;stage=None
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=60) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p()
+              home=f.pwd().rstrip('/')
+              try:
+                  with open('/tmp/batch-key.pem','wb') as out:f.retrbinary('RETR '+home+'/private/numi-yesno-batch-temp.pem',out.write)
+                  pw=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey','/tmp/batch-key.pem','-passin','env:FTP_PASSWORD','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=base64.b64decode(os.environ['WRAPPED']))
+                  open('/tmp/batch-pass','wb').write(pw)
+                  plain=subprocess.check_output(['openssl','enc','-d','-aes-256-cbc','-pbkdf2','-iter','100000','-pass','file:/tmp/batch-pass'],input=base64.b64decode(os.environ['PAYLOAD']))
+                  p=json.loads(plain)
+                  assert p['id']=='yn-love-003' and set(p['changes'])=={'1','2','7','8'},'UNEXPECTED_SCOPE'
+                  private=home+'/private/numi-yesno-v1/'
+                  site=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+                  bankpath=private+'uncensored/answer-bank.json'
+                  normalpath=private+'answers/love/yn-love-003.json'
+                  def read(path):
+                      b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+                  def write(path,data):
+                      f.storbinary('STOR '+path,io.BytesIO(data))
+                      if read(path)!=data:raise RuntimeError('READBACK_MISMATCH')
+                  original=read(bankpath);normalraw=read(normalpath)
+                  bank=json.loads(original);normal=json.loads(normalraw)
+                  assert normal==p['ordinary'],'NORMAL_ANSWER_CHANGED'
+                  assert bank['questions'][p['id']]==p['uncensored'],'UNCENSORED_ANSWER_CHANGED'
+                  for path,sha in [('api/numi-yesno-answer.php','e52036387172937f3d0179babbdbf8bcb5b10c23300706a4f6dbe3b343cce092'),('api/numi-yesno-uncensored.php','42576c90f99804ddcc94a66f38b6dfb793c61e06654476aebd6c1e691f69786f')]:
+                      assert hashlib.sha256(read(site+path)).hexdigest()==sha,'ANSWER_API_CHANGED'
+                  text=original.decode('utf-8')
+                  pattern=re.compile(r'"yn-love-003"\\s*:\\s*')
+                  matches=list(pattern.finditer(text));assert len(matches)==1,'QUESTION_LOCATION'
+                  start=matches[0].end()
+                  obj,used=json.JSONDecoder().raw_decode(text[start:])
+                  end=start+used
+                  assert obj==p['uncensored'],'QUESTION_MISMATCH'
+                  section=text[start:end]
+                  for k,v in p['changes'].items():
+                      old=json.dumps(obj['answers'][k],ensure_ascii=False)
+                      new=json.dumps(v,ensure_ascii=False)
+                      assert section.count(old)==1,'ANSWER_LOCATION'
+                      section=section.replace(old,new,1)
+                  updated=(text[:start]+section+text[end:]).encode('utf-8')
+                  after=json.loads(updated)
+                  expected=copy.deepcopy(bank)
+                  expected['questions'][p['id']]['answers'].update(p['changes'])
+                  assert after==expected,'OTHER_CONTENT_CHANGED'
+                  def verdict(s):
+                      s=s.strip().lower()
+                      if s.startswith('скорее нет.'):return 'скорее нет'
+                      if s.startswith('скорее да.'):return 'скорее да'
+                      if s.startswith('да.'):return 'да'
+                      if s.startswith('нет.'):return 'нет'
+                      return 'неопределённо'
+                  a=normal['answers'];b=after['questions'][p['id']]['answers']
+                  assert all(verdict(a[str(i)])==verdict(b[str(i)]) for i in range(10)),'VERDICT_MISMATCH'
+                  def index(t):
+                      n=sum(map(int,t.replace(':','')))
+                      while n>9:n=sum(map(int,str(n)))
+                      return str(n)
+                  assert index('00:46')=='1' and verdict(b[index('00:46')])=='скорее нет','EXAMPLE_FAILED'
+                  backup=home+'/site-safeguard-backups'
+                  try:f.mkd(backup)
+                  except ftplib.error_perm:pass
+                  backup+='/yesno-love003-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+                  f.mkd(backup);write(backup+'/answer-bank.json',original)
+                  stage=bankpath+'.stage-'+os.urandom(8).hex()
+                  write(stage,updated)
+                  if read(bankpath)!=original:raise RuntimeError('BANK_CHANGED_DURING_RELEASE')
+                  try:
+                      f.rename(stage,bankpath);stage=None
+                      assert read(bankpath)==updated,'BANK_VERIFY_FAILED'
+                      assert read(normalpath)==normalraw,'NORMAL_CHANGED'
+                  except BaseException:
+                      write(bankpath,original)
+                      print('ROLLBACK_COMPLETED')
+                      raise
+                  print('YESNO_LOVE003_UPDATE_OK: 4 answers; all 10 verdicts checked; ordinary unchanged')
+              finally:
+                  if stage:
+                      try:f.delete(stage)
+                      except ftplib.error_perm:pass
+                  try:f.delete(home+'/private/numi-yesno-batch-temp.pem')
+                  except ftplib.error_perm:pass
+          PY
