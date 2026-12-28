@@ -74,11 +74,11 @@
       if(existing){if(existing.dataset.loaded==='1')return resolve();existing.addEventListener('load',resolve,{once:true});existing.addEventListener('error',reject,{once:true});return;}
       const sc=document.createElement('script');sc.src=src;sc.async=true;
       sc.addEventListener('load',()=>{sc.dataset.loaded='1';resolve();},{once:true});
-      sc.addEventListener('error',reject,{once:true});document.head.append(sc);
+      sc.addEventListener('error',error=>{sc.remove();reject(error);},{once:true});document.head.append(sc);
     });
   }
   async function pdfMake(){
-    if(window.pdfMake)return window.pdfMake;
+    if(window.pdfMake&&window.pdfMake.vfs&&window.pdfMake.vfs['Roboto-Regular.ttf'])return window.pdfMake;
     if(!pdfPromise)pdfPromise=loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js')
       .then(()=>loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js'))
       .then(()=>window.pdfMake);
