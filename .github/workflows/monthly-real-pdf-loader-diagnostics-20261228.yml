@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c9e68e21541eda65d872021816f016d9aa72faa7
+          ref: e81f7259209bd645f71da297a99af7b0a08c3b54
       - run: |
           node --check monthly-report/report.js
           curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js -o /tmp/pdfmake-real.min.js
