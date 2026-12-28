@@ -78,7 +78,7 @@ jobs:
               original=read(indexpath)
               assert original is not None
               page=original.decode('utf-8')
-              pattern=r'<script id="numi-monthly-magazine-owner-entry">[\\s\\S]*?</script>'
+              pattern=r'<script id="numi-monthly-magazine-owner-entry">[\s\S]*?</script>'
               matches=list(re.finditer(pattern,page))
               assert len(matches)==1 and page.count('id="monthly-magazine-entry"')==1
               existing=matches[0].group()
