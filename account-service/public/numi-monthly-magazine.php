@@ -33,6 +33,8 @@ try {
     $account=naCurrent($db);
     if (!$account)naReply(401,['ok'=>false,'error'=>'LOGIN_REQUIRED']);
 
+    $ownerPreview=naTestOwner($account);
+
     // The 990-RUB verified active payment is authoritative. Club 490, day,
     // free trial, gift bonuses and historical purchases never grant premium access.
     $premium=$db->prepare("SELECT 1
@@ -46,12 +48,12 @@ try {
           AND o.provider IN ('real_wallet','real_subscription')
         LIMIT 1");
     $premium->execute([(string)$account['id']]);
-    if(!$premium->fetchColumn()){
+    if(!$premium->fetchColumn() && !$ownerPreview){
         naReply(200,['ok'=>true,'state'=>'premium_required','price_rubles'=>990]);
     }
 
     $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'));
-    if($now < new DateTimeImmutable('2027-01-01 00:00:00',new DateTimeZone('Europe/Moscow'))){
+    if(!$ownerPreview && $now < new DateTimeImmutable('2027-01-01 00:00:00',new DateTimeZone('Europe/Moscow'))){
         naReply(200,['ok'=>true,'state'=>'not_yet_available','opens_on'=>'2027-01-01']);
     }
 
@@ -79,6 +81,14 @@ try {
         WHERE account_id=? AND calendar_year=2027 AND calendar_month=1 LIMIT 1");
     $select->execute([(string)$account['id']]);
     $claim=$select->fetch(PDO::FETCH_ASSOC);
+    if (!$claim && $mode==='open' && $ownerPreview) {
+        $reduce=static function(int $v): int {
+            while($v>9)$v=array_sum(array_map('intval',str_split((string)$v)));
+            return $v?:9;
+        };
+        $personalYear=$reduce((int)$m[3]+(int)$m[2]+2+0+2+7);
+        $claim=['birth_date'=>$birth,'personal_year'=>$personalYear,'personal_month'=>$reduce($personalYear+1)];
+    }
     if (!$claim && $mode==='open') {
         $reduce=static function(int $v): int {
             while($v>9)$v=array_sum(array_map('intval',str_split((string)$v)));
