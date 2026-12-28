@@ -1,0 +1,89 @@
+name: Stage January monthly magazine for verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-january-stage-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f5da106193dfab02b6067a47b221fe365d585c50
+      - run: |
+          php -l account-service/public/numi-monthly-magazine.php
+          node --check monthly-report/report.js
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('data/monthly-magazine')
+          for y in range(1,10):
+              m=y%9+1
+              j=json.loads((p/f'2027-01-{y}-{m}.json').read_text())
+              d=json.loads((p/f'dates-2027-01-{y}-{m}.json').read_text())
+              assert (j['calendar_year'],j['calendar_month'],j['personal_year'],j['personal_month'])==(2027,1,y,m)
+              assert len(j['chapters'])==10 and all(len(j['chapters'][str(i)]['text'])>650 for i in range(10))
+              assert (d['calendar_year'],d['calendar_month'],d['personal_year'],d['personal_month'])==(2027,1,y,m)
+              assert d['groups'] and all(g['dates'] and g['category'] and g['text'] for g in d['groups'])
+          PY
+      - name: Install isolated files without changing homepage
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              def ensure(p):
+                  try:f.mkd(p)
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+              api=root+'api/numi-monthly-magazine.php'
+              reader=root+'monthly-report/'
+              storage=private+'monthly-magazine/'
+              ensure(storage);ensure(reader)
+              files=[(api,pathlib.Path('account-service/public/numi-monthly-magazine.php').read_bytes())]
+              files += [(reader+p.name,p.read_bytes()) for p in (pathlib.Path('monthly-report/index.html'),pathlib.Path('monthly-report/report.js'))]
+              files += [(storage+p.name,p.read_bytes()) for p in sorted(pathlib.Path('data/monthly-magazine').glob('*2027-01-*.json'))]
+              assert len(files)==21,len(files)
+              for target,data in files:
+                  current=read(target)
+                  assert current is None or current==data,'Existing file differs; stopping before uploads: '+target
+              for target,data in files:
+                  if read(target)==data:continue
+                  temp=target+'.monthly-stage-20261228'
+                  assert read(temp) is None,'Temporary file already exists'
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,target)
+                  assert read(target)==data
+              print('INSTALLED',len(files),'ISOLATED FILES; HOMEPAGE UNCHANGED')
+          PY
+      - name: Verify reader and anonymous access
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          for path,expected in [('/monthly-report/',200),('/api/numi-monthly-magazine.php',401)]:
+              try:
+                  with urllib.request.urlopen('https://'+host+path,timeout=25) as r:status=r.status;body=r.read(1000)
+              except urllib.error.HTTPError as e:status=e.code;body=e.read(1000)
+              assert status==expected,(path,status)
+              if expected==401:assert b'LOGIN_REQUIRED' in body
+          print('READER INSTALLED; UNAUTHENTICATED ACCESS DENIED')
+          PY
