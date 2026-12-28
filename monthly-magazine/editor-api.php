@@ -89,8 +89,43 @@ function mmImportantDates(int $py,int $month,int $year): array {
         $groups[]=['id'=>$rule[0],'status'=>$rule[1],'title'=>$rule[2],'theme'=>$rule[5],
           'guidance'=>$rule[6],'dates'=>array_column($rows,'date'),'days'=>array_column($rows,'day')];
     }
+    $themes=[
+      1=>['дело','шанс','решения','деньги'],
+      2=>['отношения','ресурс','радость','деньги'],
+      3=>['радость','шанс','дело','отношения'],
+      4=>['решения','деньги','ресурс','дело'],
+      5=>['шанс','дело','отношения','деньги'],
+      6=>['отношения','радость','ресурс','деньги'],
+      7=>['ресурс','решения','отношения','шанс'],
+      8=>['деньги','дело','решения','ресурс'],
+      9=>['ресурс','отношения','решения','шанс']
+    ];
+    $themeOrder=$themes[$pm];
+    $sortScore=static function(array $g)use($themeOrder):int{
+        $position=array_search($g['theme'],$themeOrder,true);
+        return $position===false?9:(int)$position;
+    };
+    usort($groups,static function($a,$b)use($sortScore,$rules):int{
+        $statusOrder=['risk'=>0,'chance'=>1,'good'=>2];
+        $score=$sortScore($a)<=>$sortScore($b);
+        if($score!==0)return $score;
+        $rank=$statusOrder[$a['status']]<=>$statusOrder[$b['status']];
+        if($rank!==0)return $rank;
+        $aIndex=array_search($a['id'],array_column($rules,0),true);
+        $bIndex=array_search($b['id'],array_column($rules,0),true);
+        return $aIndex<=>$bIndex;
+    });
+    $selected=[];$count=0;
+    foreach($groups as $g){
+        if(count($selected)>=3)break;
+        if($count+count($g['dates'])>12)continue;
+        $selected[]=$g;$count+=count($g['dates']);
+    }
+    $marked=[];
+    foreach($selected as $g)foreach($g['dates'] as $date)$marked[]=$date;
+    sort($marked,SORT_STRING);
     return ['method'=>'monthly-magazine-significant-v3','calendar_year'=>$year,'calendar_month'=>$month,
-      'personal_year'=>$py,'personal_month'=>$pm,'marked_dates'=>$marked,'groups'=>$groups];
+      'personal_year'=>$py,'personal_month'=>$pm,'marked_dates'=>$marked,'groups'=>$selected];
 }
 function mmDatesPrompt(): string {
     return <<<'PROMPT'
