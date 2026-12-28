@@ -1,0 +1,191 @@
+name: Test monthly PDF after calendar move
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-calendar-pdf-test-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 17e56ffdfa0e9220dcdb62a922eca775f30fce75
+      - run: |
+          node --check monthly-report/report.js
+          curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js -o /tmp/pdfmake-real.min.js
+          curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js -o /tmp/vfs-fonts-real.js
+          php -l account-service/public/numi-monthly-send-bot.php
+          php -l account-service/public/numi-monthly-magazine.php
+          php -l monthly-magazine/editor-api.php
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html=Path('monthly-magazine/index.html').read_text()
+          scripts=re.findall(r'<script>(.*?)</script>',html,re.S)
+          assert len(scripts)==1
+          Path('/tmp/monthly-editor-script.js').write_text(scripts[0])
+          for token in ('generate-dates','preview-dates','dates_text','important_dates'):
+              assert token not in html,token
+          api=Path('monthly-magazine/editor-api.php').read_text()
+          for token in ('mmImportantDates','generate_dates','DATES_REQUIRED','будут отдельно добавлены'):
+              assert token not in api,token
+          reader=Path('monthly-report/report.js').read_text()
+          assert 'important_dates' not in reader and 'Важные даты января' not in reader
+          print('EDITOR_AND_READER_DATE_CONTROLS_REMOVED')
+          PY
+          node --check /tmp/monthly-editor-script.js
+          python3 -m pip install --user Pillow pypdf
+          python3 - <<'PY'
+          from PIL import Image,ImageOps
+          from pathlib import Path
+          root=Path('monthly-report/assets')
+          for kind in ('cover','page'):
+              with Image.open(root/('january-2027-'+kind+'.jpg')) as im:
+                  im=ImageOps.exif_transpose(im).convert('RGB')
+                  im.thumbnail((900,1272),Image.Resampling.LANCZOS)
+                  im.save(root/('january-2027-'+kind+'-light.jpg'),'JPEG',quality=78,optimize=True,progressive=False,subsampling=0)
+          PY
+          mkdir -p /tmp/pdf-check
+          cd /tmp/pdf-check
+          npm install --no-audit --no-fund pdfmake@0.2.20
+      - name: Test owner editor loads and saves ten chapters without dates
+        run: |
+          mkdir -p /tmp/mmtest/www/domain/monthly-magazine /tmp/mmtest/www/domain/data/year/odd /tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts
+          cp monthly-magazine/editor-api.php /tmp/mmtest/www/domain/monthly-magazine/
+          python3 -c "from pathlib import Path; Path('/tmp/mmtest/www/domain/data/year/odd/energy-2.txt').write_text('## Связка 2-3\\n' + 'Тестовый текст. ' * 60)"
+          cat > /tmp/mmtest/private/numi-account-20261031/core.php <<'PHP'
+          <?php
+          function naDB(){return null;}
+          function naCurrent($db){return ['id'=>1];}
+          function naTestOwner($account){return true;}
+          function naAllowedOrigins(){return ['https://example.test'];}
+          PHP
+          printf '%s\n' '<?php' > /tmp/mmtest/private/numi-account-20261031/moment-love001.php
+          python3 - <<'PY'
+          import json,pathlib
+          fixture=json.loads(pathlib.Path('data/monthly-magazine/2027-01-2-3.json').read_text())
+          fixture['important_dates']={'text':'OLD_DATES_MUST_NOT_BE_RETURNED'}
+          path=pathlib.Path('/tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts/2027-01-2-3.json')
+          path.write_text(json.dumps(fixture,ensure_ascii=False))
+          text='\n\n'.join('=== ГЛАВА '+str(i+1)+' ===\n'+fixture['chapters'][str(i)]['text'] for i in range(10))
+          pathlib.Path('/tmp/mmtest/post.json').write_text(json.dumps({'action':'approve_all','personal_year':2,'calendar_month':1,'calendar_year':2027,'text':text},ensure_ascii=False))
+          PY
+          php -S 127.0.0.1:18087 -t /tmp/mmtest/www/domain >/tmp/mmtest/php.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          python3 - <<'PY'
+          import json,time,urllib.request,pathlib
+          base='http://127.0.0.1:18087/monthly-magazine/editor-api.php'
+          for i in range(30):
+              try:
+                  with urllib.request.urlopen(base+'?personal_year=2&calendar_month=1&calendar_year=2027',timeout=2) as r:
+                      data=json.load(r)
+                  break
+              except OSError:
+                  time.sleep(.2)
+          else: raise RuntimeError('TEST_SERVER_UNAVAILABLE')
+          assert data['ok'] and len(data['draft']['chapters'])==10 and 'important_dates' not in data and 'important_dates' not in data['draft']
+          post=pathlib.Path('/tmp/mmtest/post.json').read_bytes()
+          req=urllib.request.Request(base,data=post,headers={'Content-Type':'application/json','Origin':'https://example.test'},method='POST')
+          with urllib.request.urlopen(req,timeout=10) as r: saved=json.load(r)
+          assert saved['ok'] and saved['chapters_saved']==10,saved
+          path=pathlib.Path('/tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts/2027-01-2-3.json')
+          draft=json.loads(path.read_text())
+          assert len(draft['chapters'])==10 and 'important_dates' not in draft
+          old=json.loads(pathlib.Path(str(path)+'.before-dates-removal.bak').read_text())
+          assert old['important_dates']['text']=='OLD_DATES_MUST_NOT_BE_RETURNED'
+          print('EDITOR_SAVES_TEN_CHAPTERS_WITHOUT_DATES_AND_BACKS_UP_OLD_DRAFT')
+          PY
+      - name: Test full illustrated PDF, existing panel and bot flow
+        run: |
+          cat > /tmp/pdf-check/test.cjs <<'JS'
+          process.on('uncaughtException',e=>{console.error('CAUGHT_RUNTIME',String(e));process.exit(1);});
+          process.on('unhandledRejection',e=>{console.error('CAUGHT_REJECTION',String(e));process.exit(1);});
+          const fs=require('fs'),vm=require('vm'),path=require('path');
+          let complete,failed;
+          const done=new Promise((resolve,reject)=>{complete=resolve;failed=reject;});
+          global.window=global;delete window.pdfMake;
+          const elements=new Map();
+          class El {
+            constructor(){this.classList={add(){},remove(){}};this.events={};this.textContent='';this.dataset={};this.style={};}
+            addEventListener(type,fn){this.events[type]=fn;}
+            replaceChildren(){} append(){} appendChild(){} insertAdjacentElement(_where,el){elements.set(el.id,el);} remove(){}
+          }
+          global.document={
+            getElementById(id){if(!elements.has(id))elements.set(id,new El());return elements.get(id);},
+            createElement(){return new El();},createTextNode(text){return text;},
+            querySelector(){return null;},head:{append(sc){
+              try {
+                const f=sc.src.includes('vfs_fonts')?'/tmp/vfs-fonts-real.js':'/tmp/pdfmake-real.min.js';
+                const code=fs.readFileSync(f,'utf8');
+                vm.runInThisContext('(function(module,exports,define){'+code+'\n}).call(globalThis,undefined,undefined,undefined)');
+                if(f.includes('vfs-fonts')){
+                  const original=window.pdfMake.createPdf.bind(window.pdfMake);
+                  window.pdfMake.createPdf=(doc,...args)=>{
+                    if(JSON.stringify(doc.content).includes('08.01.2027')||JSON.stringify(doc.content).includes('Важные даты января'))throw Error('Dates leaked into PDF'); if(!doc.images?.cover||!doc.images?.interior||doc.styles.body.fontSize!==22||doc.styles.tagline.fontSize!==21||doc.styles.recipient.fontSize!==22||!doc.styles.recipient.bold||!doc.styles.tagline.bold||doc.styles.recipient.color!=='#ffffff'||doc.content.some(x=>x.table))throw Error('Artwork or font size incorrect');
+                    const pdf=original(doc,...args);
+                    return {getBlob:cb=>pdf.getBlob(blob=>{cb(blob);blob.arrayBuffer().then(bytes=>{fs.writeFileSync('/tmp/monthly-large.pdf',Buffer.from(bytes));setTimeout(()=>complete(blob.size),0);});})};
+                  };
+                }
+                sc.events.load();
+              }catch(e){console.error('SCRIPT_LOAD',e);sc.events.error(e);}
+            }}
+          };
+          global.alert=(message)=>{failed(Error(message));};
+          global.FileReader=class {readAsDataURL(blob){blob.arrayBuffer().then(b=>{this.result='data:'+blob.type+';base64,'+Buffer.from(b).toString('base64');this.onload();}).catch(e=>{if(this.onerror)this.onerror(e)});}};
+          const journal=JSON.parse(fs.readFileSync('data/monthly-magazine/2027-01-2-3.json','utf8'));
+          const dates=JSON.parse(fs.readFileSync('data/monthly-magazine/dates-2027-01-2-3.json','utf8'));
+          const chapters=Array.from({length:10},(_,i)=>journal.chapters[String(i)]);
+          const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:dates.groups};
+          let botSends=0;
+          global.fetch=async (url,options)=>{
+            if(url==='/api/numi-monthly-send-bot.php'){
+              if(options.method!=='POST'||!options.headers['X-Telegram-Init-Data']||!(options.body instanceof Blob))throw Error('Invalid bot request');
+              botSends++;return {ok:true,json:async()=>({ok:true})};
+            }
+            if(url.includes('editor-api'))return {ok:false};
+            if(url.startsWith('/api/'))return {ok:true,json:async()=>fixture};
+            const filename=path.basename(url);
+            const bytes=fs.readFileSync(path.join(process.cwd(),'monthly-report/assets',filename));
+            return {ok:true,blob:async()=>new Blob([bytes],{type:filename.endsWith('.jpg')?'image/jpeg':'font/ttf'})};
+          };
+          let panelOpened=false, clickDone;
+          global.testPanel=({file,url,filename})=>{if(!(file instanceof File)||!url.startsWith('blob:')||!filename.endsWith('.pdf'))throw Error('Invalid PDF panel arguments');panelOpened=true;};
+          const source=fs.readFileSync('monthly-report/report.js','utf8').replace("await import('/pro/full-report-pdf-panel.js?v=life-pdf-single-save-20261116')","await Promise.resolve({openFullReportPdfPanel:global.testPanel})");
+          vm.runInThisContext(source);
+          setTimeout(()=>{
+            try{
+              const button=elements.get('download-pdf');
+              clickDone=button.events.click({currentTarget:button});
+            }catch(e){failed(e);}
+          },50);
+          Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF timeout')),30000))])
+            .then(async n=>{
+              if(n<100000)throw Error('PDF is too small');
+              await clickDone;
+              if(!panelOpened)throw Error('PDF preview did not open');
+              window.location={hash:''};
+              const button=elements.get('pdf-send-bot');
+              await button.events.click({currentTarget:button});
+              if(botSends!==0||!elements.get('pdf-bot-status').textContent.includes('откройте сайт'))throw Error('Missing Telegram guidance');
+              window.Telegram={WebApp:{initData:'test-signed-data'}};
+              await button.events.click({currentTarget:button});
+              if(botSends!==1||!elements.get('pdf-bot-status').textContent.includes('отправлен'))throw Error('Bot send status missing');
+              console.log('PDF_AND_BOT_FLOW_MOCK_PASSED bytes='+n);process.exit(0);
+            })
+            .catch(e=>{console.error(e);process.exit(1);});
+          JS
+          node /tmp/pdf-check/test.cjs
+          python3 - <<'PY'
+          from pypdf import PdfReader
+          from pathlib import Path
+          reader=PdfReader('/tmp/monthly-large.pdf')
+          cover=reader.pages[0].extract_text()
+          assert '09.09.1986' in cover and 'ЯНВАРЬ 2027' in cover and 'Подготовлено лично для вас' in cover, cover
+          assert len(reader.pages)>2
+          assert 'Содержание' in reader.pages[1].extract_text()
+          print('COVER_TEXT_ON_FIRST_PAGE_OK pages=',len(reader.pages),'bytes=',Path('/tmp/monthly-large.pdf').stat().st_size)
+          PY
