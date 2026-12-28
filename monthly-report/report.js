@@ -102,8 +102,8 @@
     preparingPdf=(async()=>{
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
       const [coverImage,pageImage,serifData]=await Promise.all([
-        assetDataUrl('/monthly-report/assets/january-2027-cover.jpg'),
-        assetDataUrl('/monthly-report/assets/january-2027-page.jpg'),
+        assetDataUrl('/monthly-report/assets/january-2027-cover-light.jpg'),
+        assetDataUrl('/monthly-report/assets/january-2027-page-light.jpg'),
         assetDataUrl('/monthly-report/assets/january-serif.ttf')
       ]);
       pdf.vfs=pdf.vfs||{};
