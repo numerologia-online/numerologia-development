@@ -21,6 +21,14 @@ button{border:0;border-radius:11px;padding:11px 20px;cursor:pointer;background:#
 <textarea id="text" spellcheck="true" placeholder="Здесь появятся все десять глав. Можно прочитать и отредактировать весь текст перед сохранением."></textarea>
 <div class="actions"><button id="generate" type="button">Написать весь разбор с Gemini</button><button id="approve" type="button" class="secondary">Сохранить весь разбор в JSON</button></div>
 <div id="status" role="status" aria-live="polite"></div><p class="fine">Одна генерация расходует токены Cloud.ru за полный журнал. Нажатие «Сохранить» ничего не генерирует. Тексты хранятся в закрытом серверном JSON и пока недоступны покупателям.</p>
+</section>
+<section style="margin-top:22px"><div class="tag">Персональное дополнение · без генерации Gemini</div>
+<h2>Ваши важные даты января</h2>
+<p class="fine">Проверка календаря для конкретной даты рождения. Данные не отправляются на сервер, расчёт совпадает с утверждёнными «Важными числами месяца». Основные десять глав не меняются.</p>
+<div class="controls"><div><label for="birthday">Дата рождения для проверки</label><input id="birthday" type="text" inputmode="numeric" placeholder="ДД.ММ.ГГГГ" autocomplete="off" style="width:100%;padding:10px;border:1px solid #b9b29f;border-radius:9px"></div>
+<div><label>Индивидуальный календарь</label><button id="preview-dates" type="button" class="secondary">Показать январские даты</button></div></div>
+<div id="dates-status" class="fine" role="status" aria-live="polite"></div><div id="dates-result"></div>
+<p class="fine">Это предварительный просмотр только для владельца. Покупателям персональные даты пока не подключены.</p>
 </section></main>
 <script>
 (()=>{'use strict';
@@ -73,3 +81,36 @@ approve.addEventListener('click',async()=>{
 year.dataset.previous=year.value;load();
 })();
 </script></body></html>
+<script type="module">
+import {parseMagazineBirth,buildImportantDates} from "./important-dates.js?v=1";
+const button=document.getElementById("preview-dates");
+const result=document.getElementById("dates-result");
+const message=document.getElementById("dates-status");
+button.addEventListener("click",()=>{
+ result.replaceChildren();
+ try {
+  const birth=parseMagazineBirth(document.getElementById("birthday").value);
+  const dates=buildImportantDates(birth,1,2027);
+  const selected=Number(document.getElementById("year").value);
+  if(dates.personalYear!==selected){
+    message.textContent="Для этой даты рождения личный год "+dates.personalYear+". Выберите в редакторе этот год, чтобы сравнивать с правильным журналом.";
+    return;
+  }
+  const risk=dates.events.filter(x=>x.status==="risk").length;
+  const good=dates.events.length-risk;
+  message.textContent="Найдено "+dates.events.length+" отмеченных дат. Предупреждений "+risk+", благоприятных возможностей "+good+".";
+  const list=document.createElement("div");
+  for(const entry of dates.events){
+    const box=document.createElement("article");
+    box.style.cssText="margin:15px 0;padding:14px;border:1px solid #d5c9b5;border-radius:12px;background:white";
+    const title=document.createElement("strong");
+    title.textContent=entry.date+" · "+entry.title;
+    const desc=document.createElement("p");desc.textContent=entry.description;
+    const category=document.createElement("small");category.textContent=entry.category;
+    box.append(title,desc,category);list.appendChild(box);
+  }
+  if(!dates.events.length){const p=document.createElement("p");p.textContent="В выбранном месяце нет специально отмеченных связок.";list.append(p);}
+  result.append(list);
+ } catch(e){message.textContent="Не удалось рассчитать даты: "+e.message;}
+});
+</script>
