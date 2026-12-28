@@ -216,6 +216,29 @@
         :'Не удалось отправить PDF в бот. Откройте чат с ботом, нажмите «Начать» и попробуйте ещё раз.');
     }finally{btn.disabled=false;btn.textContent=old;}
   }
+  async function showMonthCalendar(event){
+    if(!payload)return;
+    const button=event.currentTarget,host=$('month-calendar');
+    if(!host.classList.contains('hidden')){
+      host.classList.add('hidden');
+      button.setAttribute('aria-expanded','false');
+      return;
+    }
+    const parts=String(payload.birth_date||'').match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+    if(!parts){alert('Не удалось определить дату рождения для календаря.');return;}
+    const birth={day:Number(parts[1]),month:Number(parts[2]),year:Number(parts[3])};
+    const old=button.textContent;
+    button.disabled=true;button.textContent='Открываем календарь…';
+    try{
+      const {renderMonthlyCalendar}=await import('/personal-day-feature.js?v=month-calendar-20261228');
+      host.innerHTML=renderMonthlyCalendar(birth,new Date(2027,0,1));
+      host.classList.remove('hidden');
+      button.setAttribute('aria-expanded','true');
+      host.scrollIntoView({behavior:'smooth',block:'start'});
+    }catch(error){console.error('MONTHLY_CALENDAR_UNAVAILABLE',error);alert('Не удалось открыть календарь. Попробуйте ещё раз.');}
+    finally{button.disabled=false;button.textContent=old;}
+  }
+  $('show-month-calendar').addEventListener('click',showMonthCalendar);
   $('download-pdf').addEventListener('click',savePdf);
   $('download-pdf-bottom').addEventListener('click',savePdf);
   $('pdf-send-bot').addEventListener('click',sendPdfToBot);
