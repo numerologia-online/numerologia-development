@@ -52,7 +52,7 @@ jobs:
               try {
                 const f=sc.src.includes('vfs_fonts')?'/tmp/vfs-fonts-real.js':'/tmp/pdfmake-real.min.js';
                 const code=fs.readFileSync(f,'utf8');
-                vm.runInThisContext('(function(module,exports,define){'+code+'\\n}).call(globalThis,undefined,undefined,undefined)');
+                vm.runInThisContext('(function(module,exports,define){'+code+'\n}).call(globalThis,undefined,undefined,undefined)');
                 if(f.includes('vfs-fonts')){
                   const original=window.pdfMake.createPdf.bind(window.pdfMake);
                   window.pdfMake.createPdf=(doc)=>{
