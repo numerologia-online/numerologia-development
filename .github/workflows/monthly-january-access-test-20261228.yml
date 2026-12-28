@@ -1,0 +1,70 @@
+name: Test monthly magazine access and rendering data
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-january-access-test-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f5da106193dfab02b6067a47b221fe365d585c50
+      - run: |
+          mkdir -p /tmp/magazine-test/private/numi-account-20261031/monthly-magazine
+          cp data/monthly-magazine/*2027-01-*.json /tmp/magazine-test/private/numi-account-20261031/monthly-magazine/
+          cat > /tmp/magazine-test/private/numi-account-20261031/core.php <<'PHP'
+          <?php
+          function naHeaders():void {}
+          function naAllowedOrigins():array {return ['https://example.test'];}
+          function naReply(int $status,array $body):never {echo json_encode(['status'=>$status]+$body,JSON_UNESCAPED_UNICODE);exit;}
+          function naCurrent($db):?array {
+              if(getenv('TEST_CASE')==='anonymous')return null;
+              return ['id'=>'11111111-1111-4111-8111-111111111111','display_name'=>'Test','birth_date'=>getenv('TEST_CASE')==='birth' ? null:'1986-09-09'];
+          }
+          class FakeDb {
+              public ?array $claim=null;
+              public function prepare($sql){return new FakeStmt($this,$sql);}
+              public function exec($sql){return 0;}
+          }
+          class FakeStmt {
+              public function __construct(public FakeDb $db,public string $sql){}
+              public function execute($args=[]):bool {
+                  if(str_contains($this->sql,'INSERT IGNORE'))$this->db->claim=['birth_date'=>$args[1],'personal_year'=>$args[2],'personal_month'=>$args[3]];
+                  return true;
+              }
+              public function fetchColumn(){return getenv('TEST_CASE')==='no_premium'?false:1;}
+              public function fetch($mode=null){return $this->db->claim ?: false;}
+          }
+          function naDB(){return new FakeDb();}
+          PHP
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('account-service/public/numi-monthly-magazine.php').read_text()
+          s=s.replace('dirname(__DIR__,3)',"'/tmp/magazine-test'")
+          s=s.replace('2027-01-01 00:00:00','2000-01-01 00:00:00')
+          Path('/tmp/magazine-test/api.php').write_text(s)
+          PY
+          cat >/tmp/magazine-test/run.php <<'PHP'
+          <?php
+          $_SERVER['REQUEST_METHOD']=getenv('TEST_CASE')==='open'?'POST':'GET';
+          $_SERVER['HTTP_ORIGIN']='https://example.test';
+          $_SERVER['HTTP_SEC_FETCH_SITE']='same-origin';
+          require '/tmp/magazine-test/api.php';
+          PHP
+          for case in anonymous no_premium birth ready open; do
+            TEST_CASE="$case" php /tmp/magazine-test/run.php > "/tmp/magazine-test/$case.json"
+          done
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('/tmp/magazine-test')
+          d={k:json.loads((p/(k+'.json')).read_text()) for k in ('anonymous','no_premium','birth','ready','open')}
+          assert d['anonymous']['status']==401 and d['anonymous']['error']=='LOGIN_REQUIRED'
+          assert d['no_premium']['state']=='premium_required'
+          assert d['birth']['state']=='birth_required'
+          assert d['ready']['state']=='ready_to_open'
+          assert d['open']['state']=='open' and len(d['open']['chapters'])==10 and d['open']['important_dates']
+          print('FIXTURE TESTS PASS: anonymous, premium gate, birth date, ready, open and important dates')
+          PY
