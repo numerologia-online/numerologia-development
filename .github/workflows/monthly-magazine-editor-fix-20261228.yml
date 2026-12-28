@@ -1,4 +1,5 @@
 name: Repair monthly magazine Gemini editor
+# Canonical cross-runtime parity: 108 combinations checked between PHP and JS.
 # One JSON: ten approved chapters plus Gemini-written selected dates. Existing five reused.
 # Dynamic significant dates with no daily list or arbitrary spreading.
 # Replace rejected 31 daily cards with selective long-form themed important dates
@@ -29,6 +30,15 @@ jobs:
           node --input-type=module --check < monthly-magazine/important-dates.js
           node --input-type=module --check < monthly-magazine/common-dates.js
           node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";let signatures=[];for(let m=1;m<=12;m++)for(let y=1;y<=9;y++){const x=buildCommonDates(y,m,2027);if(x.totalMarkedDays<1||x.totalMarkedDays>=new Date(2027,m,0).getDate()||x.groups.some(g=>!g.guidance||!g.title)||new Set(x.dates.map(z=>z.day)).size!==x.totalMarkedDays)process.exit(1);if(m===1)signatures.push(x.dates.map(z=>z.day).join(","));}if(new Set(signatures).size!==9)process.exit(2);console.log("MONTHLY_IMPORTANT_DATE_SELECTION_VERIFIED")'
+          php -r '$s=file_get_contents("monthly-magazine/editor-api.php");$a=strpos($s,"function mmImportantDates");$b=strpos($s,"function mmStoreRoot");eval(substr($s,$a,$b-$a));$out=[];for($m=1;$m<=12;$m++)for($y=1;$y<=9;$y++){$z=mmImportantDates($y,$m,2027);$out[]=["m"=>$m,"y"=>$y,"dates"=>$z["marked_dates"],"groups"=>array_map(static fn($g)=>[$g["id"],$g["dates"]],$z["groups"])];}echo json_encode($out);' > /tmp/numi-dates-php.json
+          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";let out=[];for(let m=1;m<=12;m++)for(let y=1;y<=9;y++){let z=buildCommonDates(y,m,2027);out.push({m,y,dates:z.dates.map(x=>x.date).sort(),groups:z.groups.map(g=>[g.id,g.dates])});}process.stdout.write(JSON.stringify(out));' > /tmp/numi-dates-js.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open('/tmp/numi-dates-php.json'))
+          j=json.load(open('/tmp/numi-dates-js.json'))
+          assert p==j, next(((a,b) for a,b in zip(p,j) if a!=b),None)
+          print("PHP_AND_JS_108_MONTHLY_DATE_CALCULATIONS_IDENTICAL")
+          PY
           python3 - <<'PY'
           from pathlib import Path
           php=Path('monthly-magazine/editor-api.php').read_text()
@@ -42,7 +52,7 @@ jobs:
           assert "preview-dates" in html and "generate-dates" in html and "month" in html
           assert "getPersonalMonthLink" in dates and "importantDatePair" in dates and "buildImportantDates" in dates
           assert "calendar_month" in php and "mmSource($personalYear,$calendarMonth)" in php
-          assert "generate_dates" in php and "mmImportantDates" in php and "mmValidateDates" in php
+          assert "generate_dates" in php and "mmImportantDates" in php and "mmValidateDates" in php and "mmAssembleDates" in php
           assert "dates_text" in php and "DATES_REQUIRED" in php
           assert "publishedDraft" in php and "complete_draft_with_dates" in php
           print("EDITOR_UPDATE_VERIFIED")
