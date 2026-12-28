@@ -97,7 +97,7 @@ PROMPT;
         $answer=niCloudCall([
             ['role'=>'system','content'=>$prompt],
             ['role'=>'user','content'=>json_encode($input,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]
-        ],2800,'google/gemini-3-flash-preview','mmValidate');
+        ],4400,'google/gemini-3-flash-preview','mmValidate');
         mmReply(200,['ok'=>true,'chapter'=>$chapter,'title'=>$chapters[$chapter],'text'=>$answer,'saved'=>false]);
     }
     if($action==='approve'){
@@ -114,5 +114,8 @@ PROMPT;
     mmReply(400,['ok'=>false,'error'=>'ACTION_INVALID']);
 }catch(Throwable $e){
     error_log('MONTHLY_MAGAZINE_EDITOR:'.get_class($e).':'.$e->getMessage());
-    mmReply(503,['ok'=>false,'error'=>'EDITOR_UNAVAILABLE']);
+    // Owner-only diagnostic: disclose safe error class and a provider-independent reason code, never credentials.
+    $reason=$e->getMessage();
+    $safe=preg_match('/\\A[A-Z][A-Z0-9_]{2,80}\\z/D',$reason)===1?$reason:'EDITOR_INTERNAL_ERROR';
+    mmReply(503,['ok'=>false,'error'=>'EDITOR_UNAVAILABLE','reason'=>$safe]);
 }
