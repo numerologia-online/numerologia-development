@@ -12,9 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2fb7bcf5f88cafb84fbcc8bf0ad98f707ea026dd
+          ref: 805c0898c36bb80b704de84b36dbac5afc61b02b
       - run: |
           node --check monthly-report/report.js
+          php -l account-service/public/numi-monthly-send-bot.php
           mkdir -p /tmp/pdf-check
           cd /tmp/pdf-check
           npm install --no-audit --no-fund pdfmake@0.2.20
@@ -51,7 +52,12 @@ jobs:
           const dates=JSON.parse(fs.readFileSync('data/monthly-magazine/dates-2027-01-2-3.json','utf8'));
           const chapters=Array.from({length:10},(_,i)=>journal.chapters[String(i)]);
           const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:dates.groups};
-          global.fetch=async (url)=>{
+          let botSends=0;
+          global.fetch=async (url,options)=>{
+            if(url==='/api/numi-monthly-send-bot.php'){
+              if(options.method!=='POST'||!options.headers['X-Telegram-Init-Data']||!(options.body instanceof Blob))throw Error('Invalid bot request');
+              botSends++;return {ok:true,json:async()=>({ok:true})};
+            }
             if(url.includes('editor-api'))return {ok:false};
             if(url.startsWith('/api/'))return {ok:true,json:async()=>fixture};
             const filename=path.basename(url);
@@ -66,7 +72,19 @@ jobs:
             }catch(e){failed(e);}
           },50);
           Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF timeout')),30000))])
-            .then(n=>{if(n<100000)throw Error('PDF is too small');const link=elements.get('download-pdf-ready');if(!link||!link.href.startsWith('blob:')||link.textContent!=='Открыть готовый PDF')throw Error('PDF opening link missing');console.log('PDF_GENERATED_AND_LINK_READY bytes='+n);process.exit(0);})
+            .then(async n=>{
+              if(n<100000)throw Error('PDF is too small');
+              const link=elements.get('download-pdf-ready');
+              if(!link||!link.href.startsWith('blob:')||link.textContent!=='Открыть готовый PDF')throw Error('PDF opening link missing');
+              window.location={hash:''};
+              const button=elements.get('pdf-send-bot');
+              await button.events.click({currentTarget:button});
+              if(botSends!==0||!elements.get('pdf-bot-status').textContent.includes('откройте сайт'))throw Error('Missing Telegram guidance');
+              window.Telegram={WebApp:{initData:'test-signed-data'}};
+              await button.events.click({currentTarget:button});
+              if(botSends!==1||!elements.get('pdf-bot-status').textContent.includes('отправлен'))throw Error('Bot send status missing');
+              console.log('PDF_AND_BOT_FLOW_MOCK_PASSED bytes='+n);process.exit(0);
+            })
             .catch(e=>{console.error(e);process.exit(1);});
           JS
           node /tmp/pdf-check/test.cjs
