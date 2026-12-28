@@ -136,5 +136,7 @@
   }
   $('download-pdf').addEventListener('click',savePdf);
   $('download-pdf-bottom').addEventListener('click',savePdf);
+  fetch('/monthly-magazine/editor-api.php?check=1',{credentials:'same-origin',cache:'no-store'})
+    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.owner===true)$('owner-editor-link').classList.remove('hidden');}).catch(()=>{});
   request().then(handle).catch(()=>showState('Временно недоступно','Не удалось проверить подписку. Попробуйте позже.'));
 })();
