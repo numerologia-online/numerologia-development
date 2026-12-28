@@ -58,6 +58,7 @@ try{
     $db=naDB();
     $account=naCurrent($db);
     if(!$account||!naTestOwner($account))mmReply(403,['ok'=>false,'error'=>'OWNER_ONLY']);
+    if(($_SERVER['REQUEST_METHOD']??'')==='GET' && isset($_GET['check']))mmReply(200,['ok'=>true,'owner'=>true]);
     $method=$_SERVER['REQUEST_METHOD']??'';
     $body=[];
     if($method==='POST'){
