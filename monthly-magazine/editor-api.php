@@ -177,6 +177,19 @@ try{
     [$personalMonth,$source]=mmSource($personalYear,$calendarMonth);
     $path=mmPath($personalYear,$calendarYear,$calendarMonth);
     $draft=is_file($path)?json_decode((string)file_get_contents($path),true):null;
+    // Previously approved January materials remain in the main content repository.
+    // Read-only fallback makes them editable without regenerating or overwriting them.
+    if(!is_array($draft)){
+        $publishedDraft=dirname(__DIR__).'/data/monthly-magazine/'.sprintf('%04d-%02d-%d-%d',$calendarYear,$calendarMonth,$personalYear,$personalMonth).'.json';
+        if(is_file($publishedDraft)){
+            $candidate=json_decode((string)file_get_contents($publishedDraft),true);
+            if(is_array($candidate)&&($candidate['calendar_year']??null)===$calendarYear
+              &&($candidate['calendar_month']??null)===$calendarMonth
+              &&($candidate['personal_year']??null)===$personalYear
+              &&($candidate['personal_month']??null)===$personalMonth
+              &&count($candidate['chapters']??[])===10)$draft=$candidate;
+        }
+    }
     if(!is_array($draft))$draft=[
         'schema_version'=>1,'product'=>'Большой разбор месяца','calendar_year'=>$calendarYear,'calendar_month'=>$calendarMonth,
         'personal_year'=>$personalYear,'personal_month'=>$personalMonth,'status'=>'draft',
@@ -233,11 +246,12 @@ PROMPT;
         $parts=mmSplitJournal($text);
         $datesText=$body['dates_text']??($draft['important_dates']['text']??'');
         if(!is_string($datesText)||strlen($datesText)>70000)mmReply(400,['ok'=>false,'error'=>'DATES_TEXT_INVALID']);
-        if($datesText!=='')$datesText=mmValidateDates($datesText,$dates['groups']);
+        if($datesText==='')mmReply(400,['ok'=>false,'error'=>'DATES_REQUIRED']);
+        $datesText=mmValidateDates($datesText,$dates['groups']);
         $time=gmdate('c');
         foreach($parts as $i=>$part)$draft['chapters'][(string)$i]=['title'=>$chapters[$i],'text'=>$part,'approved_at'=>$time];
         $draft['important_dates']=['method'=>$dates['method'],'groups'=>$dates['groups'],'text'=>$datesText,'approved_at'=>$datesText!==''?$time:null];
-        $draft['status']=$datesText!==''?'complete_draft_with_dates':'complete_draft';
+        $draft['status']='complete_draft_with_dates';
         $json=json_encode($draft,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $tmp=tempnam(mmStoreRoot(),'mag-');
         if($tmp===false||file_put_contents($tmp,$json,LOCK_EX)===false||!rename($tmp,$path))throw new RuntimeException('DRAFT_SAVE_FAILED');
