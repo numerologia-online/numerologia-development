@@ -20,15 +20,19 @@ jobs:
       - name: Validate PHP and expected owner-only behavior
         run: |
           php -l monthly-magazine/editor-api.php
+          node --input-type=module --check < monthly-magazine/important-dates.js
           python3 - <<'PY'
           from pathlib import Path
           php=Path('monthly-magazine/editor-api.php').read_text()
           html=Path('monthly-magazine/index.html').read_text()
+          dates=Path('monthly-magazine/important-dates.js').read_text()
           assert "naTestOwner($account)" in php and "ORIGIN_DENIED" in php
           assert "isset($_GET['check'])" in php and "'reason'=>$safe" in php
           assert "20000,'google/gemini-3-flash-preview'" in php
           assert "mmSplitJournal" in php and "generate_all" in php and "approve_all" in php
           assert "d.reason" in html and "generate_all" in html and "approve_all" in html
+          assert "preview-dates" in html and "important-dates.js" in html
+          assert "getPersonalMonthLink" in dates and "importantDatePair" in dates and "buildImportantDates" in dates
           print("EDITOR_UPDATE_VERIFIED")
           PY
       - name: Upload only magazine editor files
@@ -45,17 +49,24 @@ jobs:
               f.prot_p();f.set_pasv(True)
               home=f.pwd().rstrip('/')
               folder=home+'/www/xn--c1adkkdfjbp1a4l.online/monthly-magazine'
-              for name in ['editor-api.php','index.html']:
+              for name in ['editor-api.php','index.html','important-dates.js']:
                   path=folder+'/'+name
                   data=Path('monthly-magazine/'+name).read_bytes()
-                  old=io.BytesIO();f.retrbinary('RETR '+path,old.write)
-                  if old.getvalue()==data:continue
-                  backup=home+'/private/numi-monthly-editor-pre-fix-20261228-'+name
+                  old=io.BytesIO()
                   try:
-                      saved=io.BytesIO();f.retrbinary('RETR '+backup,saved.write)
+                      f.retrbinary('RETR '+path,old.write)
+                      existed=True
                   except ftplib.error_perm as e:
                       if not str(e).startswith('550'):raise
-                      f.storbinary('STOR '+backup,io.BytesIO(old.getvalue()))
+                      existed=False
+                  if existed and old.getvalue()==data:continue
+                  if existed:
+                      backup=home+'/private/numi-monthly-editor-pre-fix-20261228-'+name
+                      try:
+                          saved=io.BytesIO();f.retrbinary('RETR '+backup,saved.write)
+                      except ftplib.error_perm as e:
+                          if not str(e).startswith('550'):raise
+                          f.storbinary('STOR '+backup,io.BytesIO(old.getvalue()))
                   staging=path+'.editor-fix-upload'
                   f.storbinary('STOR '+staging,io.BytesIO(data))
                   check=io.BytesIO();f.retrbinary('RETR '+staging,check.write)
@@ -71,7 +82,7 @@ jobs:
           from urllib.request import Request,urlopen
           from urllib.error import HTTPError
           host='нумерология-онлайн.рф'.encode('idna').decode()
-          checks=[('/monthly-magazine/',200),('/monthly-magazine/editor-api.php?check=1',403)]
+          checks=[('/monthly-magazine/',200),('/monthly-magazine/editor-api.php?check=1',403),('/monthly-magazine/important-dates.js',200)]
           for path,expected in checks:
               try:
                   with urlopen(Request('https://'+host+path,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r:status=r.status
