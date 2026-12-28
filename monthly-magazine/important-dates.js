@@ -40,7 +40,7 @@ export function importantDatePair(birth, calendarDay, month = 1, year = 2027) {
   const universal = reduce9(calendarDay + month + digitSum(year));
   const energy = reduce22(pd + pm + universal + birth.day + month);
   const position = reduce31(lifePathNumber(birth) + birth.day + calendarDay + digitSum(birth.year));
-  return {energy, position, personalYear: py, personalMonth: pm};
+  return {energy, position, personalYear: py, personalMonth: pm, personalDayNumber: pd};
 }
 const advice = {
   "Дни риска": ["День повышенной внимательности", "Оставьте запас времени, не принимайте важные решения в раздражении и внимательно проверяйте то, что подписываете или оплачиваете. Не нужно пугаться даты или отменять обычную жизнь, достаточно избегать неоправданного риска."],
@@ -54,7 +54,9 @@ const advice = {
   "Для тишины и предчувствия": ["День для тишины и восстановления", "Устройте себе спокойный час без чужих советов и информационного шума. Можно погулять, записать мысли или просто отдохнуть. Не торопитесь с выводами, если пока не хватает фактов."],
   "Рука Бога. Это событие для тебя.": ["Заметьте необычную возможность", "Обратите внимание на неожиданное приглашение, подсказку или полезное знакомство. Не считайте совпадение гарантией успеха, но исследуйте возможность и сделайте небольшой разумный шаг."],
   "Счастливое совпадение. Заметь его.": ["Шанс, который легко пропустить", "Оставьте немного места для спонтанности. Интересный разговор, новая идея или маленькое изменение планов могут подсказать удачное направление, если вы заметите их и проверите на практике."],
-  "Скажи ДА": ["День открытости новым возможностям", "Если появляется интересное предложение, не отвергайте его автоматически из осторожности. Узнайте подробности, оцените условия и разрешите себе попробовать то, что действительно вам подходит."]
+  "Скажи ДА": ["День открытости новым возможностям", "Если появляется интересное предложение, не отвергайте его автоматически из осторожности. Узнайте подробности, оцените условия и разрешите себе попробовать то, что действительно вам подходит."],
+  "День обновления и новых начинаний": ["Обновление и новое начало", "Уделите внимание себе и переменам, к которым давно готовы. В существующем календаре этот день отмечен также как подходящий для стрижки и смены образа."],
+  "День избавления от лишнего": ["Завершение и освобождение пространства", "Наведите порядок, закончите старое дело и уберите из дома ненужное. Не торопитесь начинать новое, если можно спокойно закрыть то, что уже давно требует внимания."]
 };
 export function buildImportantDates(birth, month = 1, year = 2027) {
   if (month < 1 || month > 12 || year < 2000 || year > 2100) throw Error("Неверный месяц.");
@@ -63,11 +65,21 @@ export function buildImportantDates(birth, month = 1, year = 2027) {
   for (let day = 1; day <= total; day++) {
     const pair = importantDatePair(birth, day, month, year);
     const match = getPersonalMonthLink(pair.energy, pair.position);
-    if (!match) continue;
-    const editorial = advice[match.group];
-    if (!editorial) throw Error("Нет описания для утверждённой категории: " + match.group);
-    events.push({date: String(day).padStart(2, "0")+"."+String(month).padStart(2, "0")+"."+year,
-      day, status: match.status, category: match.group, title: editorial[0], description: editorial[1]});
+    if (match) {
+      const editorial = advice[match.group];
+      if (!editorial) throw Error("Нет описания для утверждённой категории: " + match.group);
+      events.push({date: String(day).padStart(2, "0")+"."+String(month).padStart(2, "0")+"."+year,
+        day, status: match.status, category: match.group, title: editorial[0], description: editorial[1]});
+    }
+    // The existing realMonthCalendar also displays two additional personal-day groups.
+    // These can coincide with a linked day and MUST not replace its category.
+    const extra = pair.personalDayNumber === 1 ? "День обновления и новых начинаний"
+      : pair.personalDayNumber === 9 ? "День избавления от лишнего" : null;
+    if (extra) {
+      const editorial = advice[extra];
+      events.push({date: String(day).padStart(2, "0")+"."+String(month).padStart(2, "0")+"."+year,
+        day, status: "good", category: extra, title: editorial[0], description: editorial[1]});
+    }
   }
   return {personalYear: reduce9(birth.day+birth.month+digitSum(year)),
     personalMonth: reduce9(reduce9(birth.day+birth.month+digitSum(year))+month),events};
