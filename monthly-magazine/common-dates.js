@@ -110,7 +110,9 @@ export function buildCommonDates(personalYear, calendarMonth=1, calendarYear=202
   const count=new Date(Date.UTC(year,month,0)).getUTCDate();
   const used=new Set();
   const groups=[];
-  for(const [key,rule] of Object.entries(editorial)) {
+  for(const [index,[key,rule]] of Object.entries(editorial).entries()) {
+    // Spread editorial highlights through the ENTIRE month, not only its first two weeks.
+    const targetDay=1+((index*11+2)%count);
     const scored=[];
     for(let day=1;day<=count;day++){
       const personalDay=reduce9(personalMonth+day);
@@ -118,7 +120,7 @@ export function buildCommonDates(personalYear, calendarMonth=1, calendarYear=202
       if(personalDay!==rule.personalDay)continue;
       // Prefer the category's reference universal day. Never invent a date.
       const distance=Math.min((universal-rule.universal+9)%9,(rule.universal-universal+9)%9);
-      scored.push({day,personalDay,universal,score:distance});
+      scored.push({day,personalDay,universal,score:Math.abs(day-targetDay)*10+distance});
     }
     scored.sort((a,b)=>a.score-b.score||a.day-b.day);
     const choice=scored.find(x=>!used.has(x.day));
