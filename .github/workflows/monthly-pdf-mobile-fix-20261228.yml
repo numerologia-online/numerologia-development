@@ -1,0 +1,77 @@
+name: Fix mobile January PDF opening
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-pdf-mobile-fix-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2fb7bcf5f88cafb84fbcc8bf0ad98f707ea026dd
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: 7552b4e925e2d3fa478ba5389615014b75eb34b9
+          path: old
+      - run: node --check new/monthly-report/report.js
+      - name: Update only magazine reader
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/monthly-report/'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files=['report.js','index.html']
+              for name in files:
+                  live=read(root+name)
+                  old=pathlib.Path('old/monthly-report/'+name).read_bytes()
+                  new=pathlib.Path('new/monthly-report/'+name).read_bytes()
+                  assert live in (old,new),'LIVE_READER_CHANGED: '+name
+              for name in files:
+                  target=root+name
+                  data=pathlib.Path('new/monthly-report/'+name).read_bytes()
+                  live=read(target)
+                  b=backup+'before-mobile-pdf-fix-'+name
+                  if read(b) is None:
+                      f.storbinary('STOR '+b,io.BytesIO(live))
+                      assert read(b)==live
+                  if live==data:continue
+                  temp=target+'.mobile-pdf-fix'
+                  assert read(temp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,target)
+                  assert read(target)==data
+              print('MOBILE PDF PREPARATION AND OPENING LINK INSTALLED')
+          PY
+      - name: Verify published reader
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          with urlopen('https://'+host+'/monthly-report/',timeout=25) as r:
+              assert b'report.js?v=20261228-3' in r.read()
+          with urlopen('https://'+host+'/monthly-report/report.js?v=20261228-3',timeout=25) as r:
+              s=r.read()
+              assert b'getBlob' in s and b'createObjectURL' in s
+          print('PUBLISHED MOBILE PDF FIX CONFIRMED')
+          PY
