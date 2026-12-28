@@ -35,6 +35,8 @@ jobs:
       - name: Test full illustrated PDF, existing panel and bot flow
         run: |
           cat > /tmp/pdf-check/test.cjs <<'JS'
+          process.on('uncaughtException',e=>{console.error('CAUGHT_RUNTIME',String(e));process.exit(1);});
+          process.on('unhandledRejection',e=>{console.error('CAUGHT_REJECTION',String(e));process.exit(1);});
           const fs=require('fs'),vm=require('vm'),path=require('path');
           let complete,failed;
           const done=new Promise((resolve,reject)=>{complete=resolve;failed=reject;});
