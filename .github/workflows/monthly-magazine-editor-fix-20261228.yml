@@ -20,8 +20,9 @@ jobs:
           html=Path('monthly-magazine/index.html').read_text()
           assert "naTestOwner($account)" in php and "ORIGIN_DENIED" in php
           assert "isset($_GET['check'])" in php and "'reason'=>$safe" in php
-          assert "4400,'google/gemini-3-flash-preview'" in php
-          assert "d.reason" in html
+          assert "20000,'google/gemini-3-flash-preview'" in php
+          assert "mmSplitJournal" in php and "generate_all" in php and "approve_all" in php
+          assert "d.reason" in html and "generate_all" in html and "approve_all" in html
           print("EDITOR_UPDATE_VERIFIED")
           PY
       - name: Upload only magazine editor files
