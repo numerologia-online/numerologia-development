@@ -1,0 +1,31 @@
+<script id="numi-monthly-magazine-owner-entry">
+(()=>{
+  const card=document.getElementById('monthly-magazine-entry');
+  if(!card)return;
+  card.addEventListener('click',()=>{if(!card.disabled)window.location.assign('/monthly-magazine/');});
+  let serial=0;
+  async function checkOwner(){
+    const n=++serial;
+    try{
+      const response=await fetch('/monthly-magazine/editor-api.php?check=1',{
+        method:'GET',credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}
+      });
+      const data=response.ok?await response.json():null;
+      if(n!==serial)return;
+      const owner=!!(response.ok&&data&&data.ok&&data.owner===true);
+      card.hidden=!owner;
+      card.disabled=!owner;
+      card.style.setProperty('display',owner?'flex':'none','important');
+    }catch(_){
+      if(n!==serial)return;
+      card.hidden=true;
+      card.disabled=true;
+      card.style.setProperty('display','none','important');
+    }
+  }
+  const schedule=()=>{if('requestIdleCallback' in window)requestIdleCallback(checkOwner,{timeout:3500});else setTimeout(checkOwner,1800);};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',schedule,{once:true});else schedule();
+  window.addEventListener('numi:account-session-changed',checkOwner);
+  window.addEventListener('pageshow',checkOwner);
+})();
+</script>
