@@ -78,10 +78,26 @@
     });
   }
   async function pdfMake(){
-    if(window.pdfMake&&window.pdfMake.vfs&&window.pdfMake.vfs['Roboto-Regular.ttf'])return window.pdfMake;
-    if(!pdfPromise)pdfPromise=loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js')
-      .then(()=>loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js'))
-      .then(()=>window.pdfMake);
+    if(!pdfPromise)pdfPromise=(async()=>{
+      if(!window.pdfMake || !window.pdfMake.createPdf)
+        await loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js');
+      const engine=window.pdfMake;
+      if(!engine)throw new Error('Модуль PDF недоступен');
+      if(typeof engine.addVirtualFileSystem==='function'){
+        const original=engine.addVirtualFileSystem;
+        engine.addVirtualFileSystem=function(fonts){
+          engine.monthlyStandardVfs=fonts;
+          return original.call(this,fonts);
+        };
+        try{await loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js?monthly-journal=1');}
+        finally{engine.addVirtualFileSystem=original;}
+      }else{
+        await loadScript('https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js?monthly-journal=1');
+        engine.monthlyStandardVfs=engine.vfs;
+      }
+      if(!engine.monthlyStandardVfs || !engine.monthlyStandardVfs['Roboto-Regular.ttf'])throw new Error('Не удалось загрузить шрифты PDF');
+      return engine;
+    })();
     return pdfPromise;
   }
   function paragraphBlocks(text){return String(text).split(/\n\s*\n/).filter(Boolean).map(p=>({text:p.replace(/\s*\n\s*/g,' '),style:'body',margin:[0,0,0,13]}));}
@@ -106,18 +122,11 @@
         assetDataUrl('/monthly-report/assets/january-2027-page-light.jpg'),
         assetDataUrl('/monthly-report/assets/january-serif.ttf')
       ]);
-      const storybook={normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'};
-      const extraFont={'january-serif.ttf':serifData.split(',')[1]};
-      if(typeof pdf.addVirtualFileSystem==='function'){
-        pdf.addVirtualFileSystem(extraFont);
-        pdf.addFonts({Roboto:{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'},Storybook:storybook});
-      }else{
-        pdf.vfs=pdf.vfs||{};
-        Object.assign(pdf.vfs,extraFont);
-        pdf.fonts=pdf.fonts||{};
-        pdf.fonts.Roboto=pdf.fonts.Roboto||{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'};
-        pdf.fonts.Storybook=storybook;
-      }
+      const monthlyFonts={
+        Roboto:{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'},
+        Storybook:{normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'}
+      };
+      const monthlyVfs={...pdf.monthlyStandardVfs,'january-serif.ttf':serifData.split(',')[1]};
       const rawName=(payload.name||'').trim();
       const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
       const content=[
@@ -163,7 +172,7 @@
       const blob=await new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),60000);
         try{
-          pdf.createPdf(doc).getBlob(result=>{
+          pdf.createPdf(doc, undefined, monthlyFonts, monthlyVfs).getBlob(result=>{
             clearTimeout(timeout);
             if(!result || !result.size)reject(new Error('Файл PDF пуст'));
             else resolve(result);
