@@ -37,6 +37,78 @@ a{color:inherit}.shell{max-width:850px;margin:0 auto;padding:18px 16px 70px}
 .footer{text-align:center;padding:27px;font:12px/1.5 system-ui;color:#8b907f}
 @media(max-width:500px){.shell{padding:11px 11px 60px}.cover{padding:47px 24px;min-height:290px}.panel{padding:21px 17px}.chapter{padding:27px 19px}.chapter p{font-size:16.5px;line-height:1.8}.actions .button{width:100%}}
 @media print{body{background:white}.shell{padding:0;max-width:none}.top,.actions,.note,.state,.footer{display:none!important}.cover{break-after:page;print-color-adjust:exact;-webkit-print-color-adjust:exact;box-shadow:none;border-radius:0;height:100vh}.panel{box-shadow:none}.chapter{break-before:page;border:0;margin:0;padding:12mm 7mm}.chapter p{font-size:11.5pt;line-height:1.65}}
+.personal-month-important .personal-month-teaser{
+  padding:20px 19px 19px;
+  border:1px solid rgba(177,164,194,.28);
+  border-radius:23px;
+  background:linear-gradient(151deg,#fffdfb,#f4f0fa 59%,#eaf0fc);
+  box-shadow:0 12px 32px rgba(37,50,83,.11),inset 0 1px rgba(255,255,255,.95);
+}
+.personal-month-teaser-kicker{
+  margin:0 0 8px;
+  color:#866fa6;
+  font:800 11px/1.2 Inter,system-ui,sans-serif;
+  letter-spacing:.16em;
+  text-align:center;
+}
+.personal-month-important .personal-month-teaser-title{
+  margin:0 0 7px;
+  color:#273f6f;
+  font:700 clamp(27px,6.3vw,35px)/1.12 Georgia,serif;
+  letter-spacing:-.04em;
+  text-align:center;
+}
+.personal-month-teaser-subtitle{
+  margin:0 0 17px;
+  color:#963646;
+  font-size:16px;
+  line-height:1.35;
+  font-weight:800;
+  text-align:center;
+}
+.personal-month-teaser-board{
+  padding:15px 11px 13px;
+  border:1px solid #e4e7f0;
+  border-radius:20px;
+  background:#fff;
+  box-shadow:0 5px 19px rgba(43,57,90,.06);
+}
+.personal-month-teaser-weekdays,
+.personal-month-teaser-grid{
+  display:grid;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  gap:5px;
+}
+.personal-month-teaser-weekdays{margin-bottom:8px}
+.personal-month-teaser-weekdays span{
+  color:#8793a7;
+  text-align:center;
+  font-size:11px;
+  font-weight:800;
+}
+.personal-month-teaser-day,
+.personal-month-teaser-empty{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-width:0;
+  aspect-ratio:1;
+  border:1px solid transparent;
+  border-radius:11px;
+  font-size:14px;
+  font-weight:800;
+}
+.personal-month-teaser-day{background:#eef1f6;color:#4d6280}
+.personal-month-teaser-good{
+  color:#08743e;border-color:#95dab1;background:linear-gradient(155deg,#c0f3d4,#e9faf0);
+}
+.personal-month-teaser-risk{
+  color:#b72429;border-color:#efaaa9;background:linear-gradient(155deg,#ffccc8,#fff0ee);
+}
+.personal-month-teaser-chance{
+  color:#9b6d13;border-color:#e5cc83;background:linear-gradient(155deg,#ffe2a1,#fff5dc);
+}
 </style>
 </head>
 <body>
@@ -62,6 +134,7 @@ a{color:inherit}.shell{max-width:850px;margin:0 auto;padding:18px 16px 70px}
 <div class="actions">
 <button type="button" class="button gold" id="download-pdf">Сохранить полный журнал в PDF</button>
 <button type="button" class="button alt" id="pdf-send-bot">Сохранить в бот</button>
+<button type="button" class="button alt" id="show-month-calendar" aria-expanded="false">Важные числа месяца</button>
 <a class="button alt" href="#chapter-1">Начать читать</a>
 </div>
 <p class="note">Если не получается сохранить PDF в браузере Telegram, нажмите «Сохранить в бот» и скачайте разбор из чата.</p>
@@ -70,11 +143,12 @@ a{color:inherit}.shell{max-width:850px;margin:0 auto;padding:18px 16px 70px}
 <h3 style="margin-top:24px">Содержание</h3>
 <ol id="toc" class="toc"></ol>
 </div>
+<div id="month-calendar" class="hidden"></div>
 <div id="chapters"></div>
 <div class="panel actions"><button type="button" class="button gold" id="download-pdf-bottom">Сохранить PDF</button><button type="button" class="button alt" id="pdf-send-bot-bottom">Сохранить в бот</button><a class="button alt" href="#toc">К содержанию</a><p class="note" id="pdf-bot-status-bottom" role="status" aria-live="polite"></p></div>
 </div>
 <footer class="footer">© Нумерология онлайн · Персональный журнал</footer>
 </main>
 <script src="/assets/telegram-web-app-20261102.js" defer></script>
-<script src="/monthly-report/report.js?v=20261228-12" defer></script>
+<script src="/monthly-report/report.js?v=20261228-13" defer></script>
 </body></html>
