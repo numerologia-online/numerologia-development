@@ -1,0 +1,43 @@
+name: Audit current day and monthly files
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-calendar-live-audit-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8ba582760e9fe78ed3c947488fd76812eb5dcb88
+      - name: Compare live files without changing site
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,hashlib
+          pairs=[
+            ('personal-day-feature.js','transfer/personal-day-original.js'),
+            ('app.js','transfer/baseline-app.js'),
+            ('day.html','transfer/baseline-day.html'),
+            ('index.html','transfer/baseline-index.html'),
+            ('monthly-report/report.js','monthly-report/report.js'),
+            ('monthly-report/index.html','monthly-report/index.html')
+          ]
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              for remote,local in pairs:
+                  b=io.BytesIO();f.retrbinary('RETR '+root+remote,b.write)
+                  live=b.getvalue();base=pathlib.Path(local).read_bytes()
+                  print(remote,'MATCHES',live==base,'LIVE_SHA256',hashlib.sha256(live).hexdigest(),'BASE_SHA256',hashlib.sha256(base).hexdigest(),flush=True)
+                  if remote in ('app.js','day.html','index.html'):
+                      for line in live.decode('utf-8').splitlines():
+                          if 'personal-day-feature.js?' in line or ('app.js?v=' in line and remote=='index.html'):print('REFERENCE',remote,line.strip()[:250],flush=True)
+          PY
