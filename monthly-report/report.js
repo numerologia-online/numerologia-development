@@ -184,17 +184,10 @@
     try{
       const blob=await createMonthlyPdf();
       if(!preparedUrl)preparedUrl=URL.createObjectURL(blob);
-      for(const id of ['download-pdf','download-pdf-bottom']){
-        const original=$(id);
-        const previous=document.getElementById(id+'-ready');
-        if(previous)previous.remove();
-        const link=document.createElement('a');
-        link.id=id+'-ready';link.className=original.className;
-        link.href=preparedUrl;link.download='Личный-разбор-январь-2027.pdf';
-        link.textContent='Открыть готовый PDF';
-        original.insertAdjacentElement('afterend',link);
-        original.style.display='none';
-      }
+      const filename='Личный-разбор-январь-2027.pdf';
+      const file=new File([blob],filename,{type:'application/pdf'});
+      const {openFullReportPdfPanel}=await import('/pro/full-report-pdf-panel.js?v=life-pdf-single-save-20261116');
+      openFullReportPdfPanel({file,url:preparedUrl,filename});
     }catch(error){alert('Не удалось подготовить PDF. Проверьте соединение и попробуйте ещё раз.');}
     finally{btn.disabled=false;btn.textContent=old;}
   }
