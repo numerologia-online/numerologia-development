@@ -124,26 +124,12 @@ try {
           throw new RuntimeException('MAGAZINE_INVALID_CHAPTER');
         $chapters[]=['number'=>$i+1,'title'=>$chapter['title'],'text'=>$chapter['text']];
     }
-    $datesFile=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine/dates-2027-01-'.$py.'-'.$pm.'.json';
-    if(!is_file($datesFile))throw new RuntimeException('MAGAZINE_DATES_NOT_INSTALLED');
-    $dateSource=file_get_contents($datesFile);
-    if(!is_string($dateSource)||strlen($dateSource)>500000)throw new RuntimeException('MAGAZINE_DATES_INVALID');
-    $dateData=json_decode($dateSource,true,512,JSON_THROW_ON_ERROR);
-    if(($dateData['calendar_year']??null)!==2027||($dateData['calendar_month']??null)!==1||
-       ($dateData['personal_year']??null)!==$py||($dateData['personal_month']??null)!==$pm||
-       !is_array($dateData['groups']??null)||count($dateData['groups'])===0)throw new RuntimeException('MAGAZINE_DATES_INVALID');
-    $importantDates=[];
-    foreach($dateData['groups'] as $g){
-        if(!is_string($g['category']??null)||!is_string($g['text']??null)||!is_array($g['dates']??null))
-            throw new RuntimeException('MAGAZINE_DATES_INVALID');
-        $importantDates[]=['category'=>$g['category'],'dates'=>$g['dates'],'text'=>$g['text']];
-    }
     $d=explode('-', (string)$claim['birth_date']);
     $date=sprintf('%02d.%02d.%04d',(int)$d[2],(int)$d[1],(int)$d[0]);
     naReply(200,[
         'ok'=>true,'state'=>'open','month'=>'Январь 2027',
         'birth_date'=>$date,'name'=>(string)($account['display_name']??''),
-        'chapters'=>$chapters,'important_dates'=>$importantDates,
+        'chapters'=>$chapters,
         'claim_frozen'=>true,'no_generation'=>true
     ]);
 } catch(Throwable $e) {
