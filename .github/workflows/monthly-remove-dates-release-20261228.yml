@@ -1,0 +1,102 @@
+name: Remove unapproved dates from monthly journal
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-remove-dates-release-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: reg-ru-manual-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 787de43acd330e21c1819533b62347a7dcf88f97
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: d1c0c9f0c8877aeefd61b2030b76af7a2165984a
+          path: old
+      - name: Verify edited files
+        run: |
+          php -l new/account-service/public/numi-monthly-magazine.php
+          php -l new/monthly-magazine/editor-api.php
+          node --check new/monthly-report/report.js
+      - name: Publish only monthly reader and editor changes
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          pairs=[
+              ('api/numi-monthly-magazine.php','account-service/public/numi-monthly-magazine.php'),
+              ('monthly-magazine/editor-api.php','monthly-magazine/editor-api.php'),
+              ('monthly-magazine/index.html','monthly-magazine/index.html'),
+              ('monthly-report/report.js','monthly-report/report.js'),
+              ('monthly-report/index.html','monthly-report/index.html')
+          ]
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              for target,source in pairs:
+                  live=read(root+target)
+                  old=pathlib.Path('old/'+source).read_bytes()
+                  new=pathlib.Path('new/'+source).read_bytes()
+                  assert live in (old,new),'LIVE_FILE_CHANGED: '+target
+              for target,source in pairs:
+                  live=read(root+target)
+                  b=backup+'before-remove-unapproved-dates-'+target.replace('/','-')
+                  existing=read(b)
+                  if existing is None:
+                      f.storbinary('STOR '+b,io.BytesIO(live))
+                      assert read(b)==live
+              for target,source in pairs:
+                  dest=root+target
+                  data=pathlib.Path('new/'+source).read_bytes()
+                  if read(dest)==data:continue
+                  temp=dest+'.remove-dates-release'
+                  assert read(temp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,dest)
+                  assert read(dest)==data
+              print('MONTHLY_DATES_REMOVED_WITH_BACKUPS')
+          PY
+      - name: Verify published reader and access protection
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          base='https://'+host
+          with urlopen(base+'/monthly-report/',timeout=25) as r:
+              assert b'report.js?v=20261228-12' in r.read()
+          with urlopen(base+'/monthly-report/report.js?v=20261228-12',timeout=25) as r:
+              data=r.read()
+              assert b'important_dates' not in data and b'numi-monthly-send-bot.php' in data
+          with urlopen(base+'/monthly-magazine/',timeout=25) as r:
+              editor=r.read()
+              assert b'generate-dates' not in editor and b'preview-dates' not in editor
+          for p,expected in [('/api/numi-monthly-magazine.php',401),('/monthly-magazine/editor-api.php?check=1',403)]:
+              try:
+                  with urlopen(Request(base+p,headers={'Cache-Control':'no-cache'}),timeout=25) as r:status=r.status
+              except HTTPError as e:status=e.code
+              assert status==expected,(p,status)
+          print('PUBLISHED_MONTHLY_JOURNAL_WITHOUT_DATES_AND_ACCESS_PROTECTED')
+          PY
