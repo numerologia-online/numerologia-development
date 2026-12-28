@@ -101,16 +101,21 @@
     if(preparingPdf)return preparingPdf;
     preparingPdf=(async()=>{
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
-      const [coverImage,pageImage,serifData]=await Promise.all([
-        assetDataUrl('/monthly-report/assets/january-2027-cover.jpg'),
-        assetDataUrl('/monthly-report/assets/january-2027-page.jpg'),
-        assetDataUrl('/monthly-report/assets/january-serif.ttf')
+      // Keep the approved artwork when it can be loaded; use a lightweight
+      // printable layout if a phone cannot load one of the artwork assets.
+      const [coverImage,pageImage,serifData]=await Promise.race([
+        Promise.all([
+          assetDataUrl('/monthly-report/assets/january-2027-cover.jpg'),
+          assetDataUrl('/monthly-report/assets/january-2027-page.jpg'),
+          assetDataUrl('/monthly-report/assets/january-serif.ttf')
+        ]).catch(()=>[null,null,null]),
+        new Promise(resolve=>setTimeout(()=>resolve([null,null,null]),12000))
       ]);
       pdf.vfs=pdf.vfs||{};
-      pdf.vfs['january-serif.ttf']=serifData.split(',')[1];
+      if(serifData)pdf.vfs['january-serif.ttf']=serifData.split(',')[1];
       pdf.fonts=pdf.fonts||{};
       pdf.fonts.Roboto=pdf.fonts.Roboto||{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'};
-      pdf.fonts.Storybook={normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'};
+      pdf.fonts.Storybook=serifData?{normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'}:pdf.fonts.Roboto;
       const rawName=(payload.name||'').trim();
       const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
       const content=[
@@ -153,16 +158,35 @@
         footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:8,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
-      const blob=await new Promise((resolve,reject)=>{
-        const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),60000);
+      const plainDoc=()=>{
+        const simple={...doc,styles:{...doc.styles}};
+        delete simple.images;
+        simple.background=(page,size)=>page===1?{canvas:[{type:'rect',x:20,y:20,w:size.width-40,h:size.height-40,lineColor:'#b99a62',lineWidth:1}]}:undefined;
+        simple.styles.brand={...doc.styles.brand,font:'Roboto',color:'#9b7948'};
+        simple.styles.coverTitle={...doc.styles.coverTitle,font:'Roboto',color:'#21473f'};
+        simple.styles.coverMonth={...doc.styles.coverMonth,font:'Roboto',color:'#a47f43'};
+        simple.styles.tagline={...doc.styles.tagline,color:'#627771'};
+        simple.styles.recipient={...doc.styles.recipient,color:'#456057'};
+        simple.styles.chapterTitle={...doc.styles.chapterTitle,font:'Roboto'};
+        return simple;
+      };
+      const makeBlob=(definition,ms)=>new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),ms);
         try{
-          pdf.createPdf(doc).getBlob(result=>{
+          pdf.createPdf(definition).getBlob(result=>{
             clearTimeout(timeout);
             if(!result || !result.size)reject(new Error('Файл PDF пуст'));
             else resolve(result);
           });
         }catch(error){clearTimeout(timeout);reject(error);}
       });
+      // Some mobile browsers cannot render the images or extra font. Retry
+      // the same content without them, so the journal is still available.
+      let blob;
+      if(coverImage && pageImage && serifData){
+        try{blob=await makeBlob(doc,20000);}
+        catch(_){blob=await makeBlob(plainDoc(),60000);}
+      }else blob=await makeBlob(plainDoc(),60000);
       return blob;
     })();
     try{preparedPdf=await preparingPdf;return preparedPdf;}
