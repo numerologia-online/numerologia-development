@@ -1,0 +1,122 @@
+name: Test large-print illustrated monthly PDF
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-large-print-test-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 60bced78e0c95fda45aed3bf01ff60446c93dbf5
+      - run: |
+          node --check monthly-report/report.js
+          curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js -o /tmp/pdfmake-real.min.js
+          curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js -o /tmp/vfs-fonts-real.js
+          php -l account-service/public/numi-monthly-send-bot.php
+          python3 -m pip install --user Pillow
+          python3 - <<'PY'
+          from PIL import Image,ImageOps
+          from pathlib import Path
+          root=Path('monthly-report/assets')
+          for kind in ('cover','page'):
+              with Image.open(root/('january-2027-'+kind+'.jpg')) as im:
+                  im=ImageOps.exif_transpose(im).convert('RGB')
+                  im.thumbnail((900,1272),Image.Resampling.LANCZOS)
+                  im.save(root/('january-2027-'+kind+'-light.jpg'),'JPEG',quality=78,optimize=True,progressive=False,subsampling=0)
+          PY
+          mkdir -p /tmp/pdf-check
+          cd /tmp/pdf-check
+          npm install --no-audit --no-fund pdfmake@0.2.20
+      - name: Test full illustrated PDF, existing panel and bot flow
+        run: |
+          cat > /tmp/pdf-check/test.cjs <<'JS'
+          process.on('uncaughtException',e=>{console.error('CAUGHT_RUNTIME',String(e));process.exit(1);});
+          process.on('unhandledRejection',e=>{console.error('CAUGHT_REJECTION',String(e));process.exit(1);});
+          const fs=require('fs'),vm=require('vm'),path=require('path');
+          let complete,failed;
+          const done=new Promise((resolve,reject)=>{complete=resolve;failed=reject;});
+          global.window=global;delete window.pdfMake;
+          const elements=new Map();
+          class El {
+            constructor(){this.classList={add(){},remove(){}};this.events={};this.textContent='';this.dataset={};this.style={};}
+            addEventListener(type,fn){this.events[type]=fn;}
+            replaceChildren(){} append(){} appendChild(){} insertAdjacentElement(_where,el){elements.set(el.id,el);} remove(){}
+          }
+          global.document={
+            getElementById(id){if(!elements.has(id))elements.set(id,new El());return elements.get(id);},
+            createElement(){return new El();},createTextNode(text){return text;},
+            querySelector(){return null;},head:{append(sc){
+              try {
+                const f=sc.src.includes('vfs_fonts')?'/tmp/vfs-fonts-real.js':'/tmp/pdfmake-real.min.js';
+                const code=fs.readFileSync(f,'utf8');
+                vm.runInThisContext('(function(module,exports,define){'+code+'\n}).call(globalThis,undefined,undefined,undefined)');
+                if(f.includes('vfs-fonts')){
+                  const original=window.pdfMake.createPdf.bind(window.pdfMake);
+                  window.pdfMake.createPdf=(doc,...args)=>{
+                    if(!doc.images?.cover||!doc.images?.interior||doc.styles.body.fontSize!==22||doc.styles.tagline.fontSize!==19||doc.styles.recipient.fontSize!==20)throw Error('Artwork or font size incorrect');
+                    const pdf=original(doc,...args);
+                    return {getBlob:cb=>pdf.getBlob(blob=>{cb(blob);blob.arrayBuffer().then(bytes=>{fs.writeFileSync('/tmp/monthly-large.pdf',Buffer.from(bytes));setTimeout(()=>complete(blob.size),0);});})};
+                  };
+                }
+                sc.events.load();
+              }catch(e){console.error('SCRIPT_LOAD',e);sc.events.error(e);}
+            }}
+          };
+          global.alert=(message)=>{failed(Error(message));};
+          global.FileReader=class {readAsDataURL(blob){blob.arrayBuffer().then(b=>{this.result='data:'+blob.type+';base64,'+Buffer.from(b).toString('base64');this.onload();}).catch(e=>{if(this.onerror)this.onerror(e)});}};
+          const journal=JSON.parse(fs.readFileSync('data/monthly-magazine/2027-01-2-3.json','utf8'));
+          const dates=JSON.parse(fs.readFileSync('data/monthly-magazine/dates-2027-01-2-3.json','utf8'));
+          const chapters=Array.from({length:10},(_,i)=>journal.chapters[String(i)]);
+          const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:dates.groups};
+          let botSends=0;
+          global.fetch=async (url,options)=>{
+            if(url==='/api/numi-monthly-send-bot.php'){
+              if(options.method!=='POST'||!options.headers['X-Telegram-Init-Data']||!(options.body instanceof Blob))throw Error('Invalid bot request');
+              botSends++;return {ok:true,json:async()=>({ok:true})};
+            }
+            if(url.includes('editor-api'))return {ok:false};
+            if(url.startsWith('/api/'))return {ok:true,json:async()=>fixture};
+            const filename=path.basename(url);
+            const bytes=fs.readFileSync(path.join(process.cwd(),'monthly-report/assets',filename));
+            return {ok:true,blob:async()=>new Blob([bytes],{type:filename.endsWith('.jpg')?'image/jpeg':'font/ttf'})};
+          };
+          let panelOpened=false, clickDone;
+          global.testPanel=({file,url,filename})=>{if(!(file instanceof File)||!url.startsWith('blob:')||!filename.endsWith('.pdf'))throw Error('Invalid PDF panel arguments');panelOpened=true;};
+          const source=fs.readFileSync('monthly-report/report.js','utf8').replace("await import('/pro/full-report-pdf-panel.js?v=life-pdf-single-save-20261116')","await Promise.resolve({openFullReportPdfPanel:global.testPanel})");
+          vm.runInThisContext(source);
+          setTimeout(()=>{
+            try{
+              const button=elements.get('download-pdf');
+              clickDone=button.events.click({currentTarget:button});
+            }catch(e){failed(e);}
+          },50);
+          Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF timeout')),30000))])
+            .then(async n=>{
+              if(n<100000)throw Error('PDF is too small');
+              await clickDone;
+              if(!panelOpened)throw Error('PDF preview did not open');
+              window.location={hash:''};
+              const button=elements.get('pdf-send-bot');
+              await button.events.click({currentTarget:button});
+              if(botSends!==0||!elements.get('pdf-bot-status').textContent.includes('откройте сайт'))throw Error('Missing Telegram guidance');
+              window.Telegram={WebApp:{initData:'test-signed-data'}};
+              await button.events.click({currentTarget:button});
+              if(botSends!==1||!elements.get('pdf-bot-status').textContent.includes('отправлен'))throw Error('Bot send status missing');
+              console.log('PDF_AND_BOT_FLOW_MOCK_PASSED bytes='+n);process.exit(0);
+            })
+            .catch(e=>{console.error(e);process.exit(1);});
+          JS
+          node /tmp/pdf-check/test.cjs
+          pdfinfo /tmp/monthly-large.pdf | grep -E 'Pages:|File size:'
+          pdftotext -f 1 -l 1 -layout /tmp/monthly-large.pdf /tmp/monthly-cover.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          cover=Path('/tmp/monthly-cover.txt').read_text()
+          assert '09.09.1986' in cover and 'ЯНВАРЬ 2027' in cover and 'Подготовлено лично для вас' in cover, cover
+          print('COVER_TEXT_ON_FIRST_PAGE_OK')
+          PY
