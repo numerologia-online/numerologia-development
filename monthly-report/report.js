@@ -152,9 +152,32 @@
         footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:8,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
-      pdf.createPdf(doc).download('Личный-разбор-январь-2027.pdf');
-    }catch(error){alert('Не удалось скачать PDF. Попробуйте ещё раз или воспользуйтесь печатью страницы и сохранением в PDF.');}
-    finally{btn.disabled=false;btn.textContent=old;}
+      const blob=await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),60000);
+        try{
+          pdf.createPdf(doc).getBlob(result=>{
+            clearTimeout(timeout);
+            if(!result || !result.size)reject(new Error('Файл PDF пуст'));
+            else resolve(result);
+          });
+        }catch(error){clearTimeout(timeout);reject(error);}
+      });
+      const url=URL.createObjectURL(blob);
+      for(const id of ['download-pdf','download-pdf-bottom']){
+        const original=$(id);
+        const previous=document.getElementById(id+'-ready');
+        if(previous)previous.remove();
+        const link=document.createElement('a');
+        link.id=id+'-ready';link.className=original.className;
+        link.href=url;link.download='Личный-разбор-январь-2027.pdf';
+        link.textContent='Открыть готовый PDF';
+        original.insertAdjacentElement('afterend',link);
+        original.style.display='none';
+      }
+    }catch(error){
+      pdfPromise=null;
+      alert('Не удалось подготовить PDF. Проверьте соединение и попробуйте ещё раз.');
+    }finally{btn.disabled=false;btn.textContent=old;}
   }
   $('download-pdf').addEventListener('click',savePdf);
   $('download-pdf-bottom').addEventListener('click',savePdf);
