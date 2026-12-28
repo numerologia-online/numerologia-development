@@ -115,7 +115,7 @@ button.addEventListener("click",async()=>{
     when.style.cssText="font:bold 15px system-ui;color:#886835;margin:0 0 14px";
     when.textContent="Важные даты: "+entry.days.join(", ")+" "+["","января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"][month];
     const prose=document.createElement("div");
-    for(const paragraph of entry.text.split(/\\n\\s*\\n/)){
+    for(const paragraph of entry.text.split(/\n\s*\n/)){
       if(!paragraph.trim())continue;
       const p=document.createElement("p");
       p.textContent=paragraph.trim();
