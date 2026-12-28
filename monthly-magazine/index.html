@@ -86,9 +86,14 @@ import {parseMagazineBirth,buildImportantDates} from "./important-dates.js?v=1";
 const button=document.getElementById("preview-dates");
 const result=document.getElementById("dates-result");
 const message=document.getElementById("dates-status");
-button.addEventListener("click",()=>{
+button.addEventListener("click",async()=>{
  result.replaceChildren();
+ message.textContent="Проверяю доступ владельца…";
  try {
+  const access=await fetch("./editor-api.php?check=1",{credentials:"same-origin",cache:"no-store"});
+  if(!access.ok)throw Error("Персональный календарь доступен только владельцу.");
+  const accessData=await access.json();
+  if(!accessData.ok||!accessData.owner)throw Error("Персональный календарь доступен только владельцу.");
   const birth=parseMagazineBirth(document.getElementById("birthday").value);
   const dates=buildImportantDates(birth,1,2027);
   const selected=Number(document.getElementById("year").value);
