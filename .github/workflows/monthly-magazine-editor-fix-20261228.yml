@@ -23,6 +23,8 @@ jobs:
         run: |
           php -l monthly-magazine/editor-api.php
           node --input-type=module --check < monthly-magazine/important-dates.js
+          node --input-type=module --check < monthly-magazine/common-dates.js
+          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";const a=buildCommonDates(5,1,2027),b=buildCommonDates(6,1,2027);if(a.events.length!==31||b.events.length!==31||a.personalMonth!==6||b.personalMonth!==7||a.events.every((x,i)=>x.category===b.events[i].category))process.exit(1);for(const n of [1,2,3,4,5,6,7,8,9]){const z=buildCommonDates(n,1,2027);if(z.events.some((x,i)=>x.day!==i+1||!x.description))process.exit(2)}console.log("COMMON_MAGAZINE_DATES_VERIFIED")'
           python3 - <<'PY'
           from pathlib import Path
           php=Path('monthly-magazine/editor-api.php').read_text()
@@ -33,8 +35,9 @@ jobs:
           assert "20000,'google/gemini-3-flash-preview'" in php
           assert "mmSplitJournal" in php and "generate_all" in php and "approve_all" in php
           assert "d.reason" in html and "generate_all" in html and "approve_all" in html
-          assert "preview-dates" in html and "important-dates.js" in html
+          assert "preview-dates" in html and "common-dates.js" in html and "month" in html
           assert "getPersonalMonthLink" in dates and "importantDatePair" in dates and "buildImportantDates" in dates
+          assert "calendar_month" in php and "mmSource($personalYear,$calendarMonth)" in php
           print("EDITOR_UPDATE_VERIFIED")
           PY
       - name: Upload only magazine editor files
@@ -51,7 +54,7 @@ jobs:
               f.prot_p();f.set_pasv(True)
               home=f.pwd().rstrip('/')
               folder=home+'/www/xn--c1adkkdfjbp1a4l.online/monthly-magazine'
-              for name in ['editor-api.php','index.html','important-dates.js']:
+              for name in ['editor-api.php','index.html','important-dates.js','common-dates.js']:
                   path=folder+'/'+name
                   data=Path('monthly-magazine/'+name).read_bytes()
                   old=io.BytesIO()
@@ -84,7 +87,7 @@ jobs:
           from urllib.request import Request,urlopen
           from urllib.error import HTTPError
           host='нумерология-онлайн.рф'.encode('idna').decode()
-          checks=[('/monthly-magazine/',200),('/monthly-magazine/editor-api.php?check=1',403),('/monthly-magazine/important-dates.js',200)]
+          checks=[('/monthly-magazine/',200),('/monthly-magazine/editor-api.php?check=1',403),('/monthly-magazine/important-dates.js',200),('/monthly-magazine/common-dates.js',200)]
           for path,expected in checks:
               try:
                   with urlopen(Request('https://'+host+path,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r:status=r.status
