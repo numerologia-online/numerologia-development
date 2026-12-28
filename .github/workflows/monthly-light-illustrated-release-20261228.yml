@@ -1,0 +1,179 @@
+name: Publish lightweight illustrated monthly PDF
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-light-illustrated-release-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: reg-ru-manual-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ba7363cc42e61d550c18c407eaf7496b80107ae
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c325a01de99cb91caf1a3486bf540e79811ed7d
+          path: old
+      - name: Optimize artwork and verify the full PDF
+        run: |
+          python3 -m pip install --user Pillow
+          python3 - <<'PY'
+          from PIL import Image,ImageOps
+          from pathlib import Path
+          root=Path('new/monthly-report/assets')
+          for kind in ('cover','page'):
+              src=root/('january-2027-'+kind+'.jpg')
+              dst=root/('january-2027-'+kind+'-light.jpg')
+              with Image.open(src) as im:
+                  im=ImageOps.exif_transpose(im).convert('RGB')
+                  im.thumbnail((900,1272),Image.Resampling.LANCZOS)
+                  im.save(dst,'JPEG',quality=78,optimize=True,progressive=False,subsampling=0)
+              assert dst.stat().st_size>10000 and dst.stat().st_size<src.stat().st_size,kind
+              print(kind,src.stat().st_size,dst.stat().st_size)
+          PY
+          node --check new/monthly-report/report.js
+          php -l new/account-service/public/numi-monthly-send-bot.php
+          mkdir -p /tmp/pdf-check
+          cd /tmp/pdf-check
+          npm install --no-audit --no-fund pdfmake@0.2.20
+      - name: Generate the illustrated PDF and test bot flow
+        working-directory: new
+        run: |
+          cat > /tmp/pdf-check/test.cjs <<'JS'
+          const fs=require('fs'),vm=require('vm'),path=require('path');
+          const pdf=require('/tmp/pdf-check/node_modules/pdfmake/build/pdfmake');
+          const fonts=require('/tmp/pdf-check/node_modules/pdfmake/build/vfs_fonts');
+          pdf.vfs=fonts.pdfMake?fonts.pdfMake.vfs:fonts;
+          let complete,failed;
+          const done=new Promise((resolve,reject)=>{complete=resolve;failed=reject;});
+          const original=pdf.createPdf.bind(pdf);
+          pdf.createPdf=(doc)=>{
+            if(!doc.images?.cover||!doc.images?.interior)throw Error('Missing artwork');
+            const real=original(doc);
+            return {getBlob:(callback)=>real.getBlob(blob=>{callback(blob);setTimeout(()=>complete(blob.size),0);})};
+          };
+          global.window=global;window.pdfMake=pdf;
+          const elements=new Map();
+          class El {
+            constructor(){this.classList={add(){},remove(){}};this.events={};this.textContent='';this.dataset={};this.style={};}
+            addEventListener(type,fn){this.events[type]=fn;}
+            replaceChildren(){} append(){} appendChild(){} insertAdjacentElement(_where,el){elements.set(el.id,el);} remove(){}
+          }
+          global.document={
+            getElementById(id){if(!elements.has(id))elements.set(id,new El());return elements.get(id);},
+            createElement(){return new El();},createTextNode(text){return text;},
+            querySelector(){return null;},head:new El()
+          };
+          global.alert=(message)=>{failed(Error(message));};
+          global.FileReader=class {readAsDataURL(blob){blob.arrayBuffer().then(b=>{this.result='data:'+blob.type+';base64,'+Buffer.from(b).toString('base64');this.onload();}).catch(e=>{if(this.onerror)this.onerror(e)});}};
+          const journal=JSON.parse(fs.readFileSync('data/monthly-magazine/2027-01-2-3.json','utf8'));
+          const dates=JSON.parse(fs.readFileSync('data/monthly-magazine/dates-2027-01-2-3.json','utf8'));
+          const chapters=Array.from({length:10},(_,i)=>journal.chapters[String(i)]);
+          const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:dates.groups};
+          let botSends=0;
+          global.fetch=async (url,options)=>{
+            if(url==='/api/numi-monthly-send-bot.php'){
+              if(options.method!=='POST'||!options.headers['X-Telegram-Init-Data']||!(options.body instanceof Blob))throw Error('Invalid bot request');
+              botSends++;return {ok:true,json:async()=>({ok:true})};
+            }
+            if(url.includes('editor-api'))return {ok:false};
+            if(url.startsWith('/api/'))return {ok:true,json:async()=>fixture};
+            const filename=path.basename(url);
+            const bytes=fs.readFileSync(path.join(process.cwd(),'monthly-report/assets',filename));
+            return {ok:true,blob:async()=>new Blob([bytes],{type:filename.endsWith('.jpg')?'image/jpeg':'font/ttf'})};
+          };
+          vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
+          setTimeout(()=>{
+            try{
+              const button=elements.get('download-pdf');
+              button.events.click({currentTarget:button});
+            }catch(e){failed(e);}
+          },50);
+          Promise.race([done,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF timeout')),30000))])
+            .then(async n=>{
+              if(n<100000)throw Error('PDF is too small');
+              const link=elements.get('download-pdf-ready');
+              if(!link||!link.href.startsWith('blob:')||link.textContent!=='Открыть готовый PDF')throw Error('PDF opening link missing');
+              window.location={hash:''};
+              const button=elements.get('pdf-send-bot');
+              await button.events.click({currentTarget:button});
+              if(botSends!==0||!elements.get('pdf-bot-status').textContent.includes('откройте сайт'))throw Error('Missing Telegram guidance');
+              window.Telegram={WebApp:{initData:'test-signed-data'}};
+              await button.events.click({currentTarget:button});
+              if(botSends!==1||!elements.get('pdf-bot-status').textContent.includes('отправлен'))throw Error('Bot send status missing');
+              console.log('PDF_AND_BOT_FLOW_MOCK_PASSED bytes='+n);process.exit(0);
+            })
+            .catch(e=>{console.error(e);process.exit(1);});
+          JS
+          node /tmp/pdf-check/test.cjs
+      - name: Publish only monthly PDF assets and reader
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files=['monthly-report/report.js','monthly-report/index.html']
+              for name in files:
+                  live=read(root+name)
+                  assert live in (pathlib.Path('old/'+name).read_bytes(),pathlib.Path('new/'+name).read_bytes()),'LIVE_READER_CHANGED: '+name
+              assets=['monthly-report/assets/january-2027-cover-light.jpg','monthly-report/assets/january-2027-page-light.jpg']
+              for name in assets:
+                  data=pathlib.Path('new/'+name).read_bytes()
+                  assert read(root+name) in (None,data),'ASSET_COLLISION: '+name
+              def put(p,data):
+                  if read(p)==data:return
+                  temp=p+'.light-pdf-release'
+                  assert read(temp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,p)
+                  assert read(p)==data
+              for name in files:
+                  live=read(root+name)
+                  b=backup+'before-light-illustrated-'+name.split('/')[-1]
+                  if read(b) is None:
+                      f.storbinary('STOR '+b,io.BytesIO(live))
+                      assert read(b)==live
+              for name in assets+files:put(root+name,pathlib.Path('new/'+name).read_bytes())
+              print('LIGHT_ILLUSTRATED_MONTHLY_PDF_INSTALLED')
+          PY
+      - name: Verify published files
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          base='https://'+host
+          with urlopen(base+'/monthly-report/',timeout=25) as r:
+              html=r.read()
+              assert b'pdf-send-bot' in html and b'report.js?v=20261228-6' in html
+          with urlopen(base+'/monthly-report/report.js?v=20261228-6',timeout=25) as r:
+              js=r.read()
+              assert b'january-2027-cover-light.jpg' in js and b'january-2027-page-light.jpg' in js
+          for p in ('cover','page'):
+              with urlopen(base+'/monthly-report/assets/january-2027-'+p+'-light.jpg',timeout=25) as r:
+                  data=r.read()
+                  assert data[:2]==b'\xff\xd8' and len(data)>10000
+          print('PUBLISHED_ILLUSTRATED_LIGHT_PDF_VERIFIED')
+          PY
