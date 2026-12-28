@@ -1,0 +1,40 @@
+name: Diagnose monthly magazine editor errors
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-magazine-diagnose-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inspect recent editor errors without exposing user data
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online'
+              paths=[root+'/error_log',root+'/monthly-magazine/error_log',home+'/error_log',home+'/logs/error_log',home+'/private/error_log']
+              for path in paths:
+                  buf=io.BytesIO()
+                  try:f.retrbinary('RETR '+path,buf.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):continue
+                      raise
+                  entries=buf.getvalue()[-200000:].decode('utf-8','replace').splitlines()
+                  matches=[line for line in entries if 'MONTHLY_MAGAZINE_EDITOR:' in line]
+                  print('LOG_FOUND',path.replace(home,'~'),'MATCHES',len(matches))
+                  for line in matches[-6:]:
+                      # Exception class and error tag only: omit all arbitrary strings.
+                      m=re.search(r'MONTHLY_MAGAZINE_EDITOR:([A-Za-z_\\]+):([A-Z][A-Z0-9_]{2,80})',line)
+                      print('EDITOR_ERROR',m.group(1),m.group(2)) if m else print('EDITOR_ERROR_PRESENT_REDACTED')
+          PY
