@@ -24,7 +24,7 @@ button{border:0;border-radius:11px;padding:11px 20px;cursor:pointer;background:#
 </section>
 <section style="margin-top:22px"><div class="tag">Авторские даты · одна схема для личного года и месяца</div>
 <h2>Важные даты выбранного месяца</h2>
-<p class="fine">Календарь одинаковый для всех читательниц одной связки личного года и личного месяца. Дата рождения не нужна. Новый авторский расчёт не использует и не меняет старый календарь сайта. Даты считаются без Gemini, текст описаний готов заранее.</p>
+<p class="fine">Здесь только избранные важные даты, а не ежедневный прогноз. В каждой тематической подборке выделены свои даты с подробной авторской трактовкой, почему этот период заслуживает внимания, что делать и чего избегать. Это новая редакционная схема, отдельно от старого календаря сайта.</p>
 <div class="actions"><button id="preview-dates" type="button" class="secondary">Показать даты выбранной связки</button></div>
 <div id="dates-status" class="fine" role="status" aria-live="polite"></div><div id="dates-result"></div>
 <p class="fine">Это предварительный просмотр только для владельца. Автоматическую выдачу покупателям следует включать только после утверждения схемы и проверок.</p>
@@ -102,20 +102,31 @@ button.addEventListener("click",async()=>{
   const year=Number(document.getElementById("year").value);
   const month=Number(document.getElementById("month").value);
   const dates=buildCommonDates(year,month,2027);
-  const risks=dates.events.filter(x=>x.status==="risk").length;
-  message.textContent="Связка "+dates.personalYear+"–"+dates.personalMonth+". Всего "+dates.events.length+" дней, в том числе "+risks+" дней осторожности. Одна отметка на каждый день.";
+  const risks=dates.groups.filter(x=>x.status==="risk").length;
+  message.textContent="Связка "+dates.personalYear+"–"+dates.personalMonth+". Выбрано "+dates.totalMarkedDays+" важных дат и "+dates.groups.length+" тематических подборок. Предупреждений "+risks+". Остальные дни не разбираются.";
   const list=document.createElement("div");
-  for(const entry of dates.events){
+  for(const entry of dates.groups){
     const box=document.createElement("article");
-    box.style.cssText="margin:15px 0;padding:14px;border:1px solid #d5c9b5;border-radius:12px;background:white";
-    const title=document.createElement("strong");
-    title.textContent=entry.date+" · "+entry.category;
-    const desc=document.createElement("p");desc.textContent=entry.description;
+    box.style.cssText="margin:22px 0;padding:19px;border:1px solid #d5c9b5;border-radius:16px;background:white";
+    const title=document.createElement("h3");
+    title.style.cssText="font-size:23px;margin:0 0 7px;line-height:1.35;font-weight:600";
+    title.textContent=entry.category;
+    const when=document.createElement("p");
+    when.style.cssText="font:bold 15px system-ui;color:#886835;margin:0 0 14px";
+    when.textContent="Важные даты: "+entry.days.join(", ")+" "+["","января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"][month];
+    const prose=document.createElement("div");
+    for(const paragraph of entry.text.split(/\\n\\s*\\n/)){
+      if(!paragraph.trim())continue;
+      const p=document.createElement("p");
+      p.textContent=paragraph.trim();
+      p.style.cssText="font-size:17px;line-height:1.75;margin:10px 0 17px";
+      prose.appendChild(p);
+    }
     const note=document.createElement("small");
-    note.textContent=entry.status==="risk"?"День осторожности":entry.status==="chance"?"Возможность":"Благоприятный акцент";
-    box.append(title,desc,note);list.appendChild(box);
+    note.textContent=entry.status==="risk"?"Когда стоит проявить особую осторожность":entry.status==="chance"?"Возможность месяца":"Благоприятный период";
+    box.append(title,when,prose,note);list.appendChild(box);
   }
-  result.append(list);
+    result.append(list);
  } catch(e){message.textContent="Ошибка календаря: "+e.message;}
 });
 </script>
