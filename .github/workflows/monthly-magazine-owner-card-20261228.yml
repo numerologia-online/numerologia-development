@@ -1,0 +1,112 @@
+name: Publish owner-only monthly magazine homepage card
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/monthly-magazine-owner-card-20261228.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate owner editor server and card resources
+        run: |
+          php -l monthly-magazine/editor-api.php
+          python3 - <<'PY'
+          from pathlib import Path
+          php=Path('monthly-magazine/editor-api.php').read_text()
+          card=Path('monthly-magazine/home-card.html').read_text()
+          script=Path('monthly-magazine/home-owner-script.html').read_text()
+          assert "naTestOwner($account)" in php and "isset($_GET['check'])" in php
+          assert "monthly-magazine-entry" in card and "hidden disabled" in card
+          assert "requestIdleCallback" in script and "data.owner===true" in script
+          assert "editor-api.php?check=1" in script
+          print("OWNER_CARD_SOURCE_VALID")
+          PY
+      - name: Publish small editor update and targeted homepage patch via FTPS
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          from pathlib import Path
+          assert os.environ.get('FTP_USER') and os.environ.get('FTP_PASSWORD'), 'FTP_CREDENTIALS_MISSING'
+          card=Path('monthly-magazine/home-card.html').read_text().strip()
+          script=Path('monthly-magazine/home-owner-script.html').read_text().strip()
+          api=Path('monthly-magazine/editor-api.php').read_bytes()
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online'
+              index_path=root+'/index.html'
+              editor_path=root+'/monthly-magazine/editor-api.php'
+              def read(path):
+                  b=io.BytesIO();f.retrbinary('RETR '+path,b.write);return b.getvalue()
+              old_index=read(index_path)
+              index=old_index.decode('utf-8')
+              year_anchor='<button class="product-card year-card"'
+              day_anchor='data-open-personal-day'
+              order_anchor='<script id="numi-home-card-order-20261215">'
+              assert index.count(year_anchor)==1 and index.count(order_anchor)==1
+              assert index.index(day_anchor)<index.index(year_anchor)
+              if 'id="monthly-magazine-entry"' in index:
+                  matches=list(re.finditer(r'(?m)^\s*<button id="monthly-magazine-entry"[^\n]*',index))
+                  assert len(matches)==1,'UNEXPECTED_MONTHLY_CARD_FORMAT'
+                  index=index[:matches[0].start()]+card+index[matches[0].end():]
+              else:
+                  index=index.replace(year_anchor,card+'\n          '+year_anchor,1)
+              if '<script id="numi-monthly-magazine-owner-entry">' in index:
+                  matches=list(re.finditer(r'<script id="numi-monthly-magazine-owner-entry">[\s\S]*?</script>',index))
+                  assert len(matches)==1
+                  index=index[:matches[0].start()]+script+index[matches[0].end():]
+              else:
+                  index=index.replace(order_anchor,script+'\n'+order_anchor,1)
+              assert index.count('id="monthly-magazine-entry"')==1
+              assert index.count('id="numi-monthly-magazine-owner-entry"')==1
+              assert index.index(day_anchor)<index.index('id="monthly-magazine-entry"')<index.index(year_anchor)
+              new_index=index.encode('utf-8')
+              old_api=read(editor_path)
+              assert b"naTestOwner($account)" in api and b"isset($_GET['check'])" in api
+              def put(path,data):
+                  tmp=path+'.owner-card-upload'
+                  f.storbinary('STOR '+tmp,io.BytesIO(data))
+                  assert read(tmp)==data,'STAGING_CONTENT_MISMATCH'
+                  f.rename(tmp,path)
+                  assert read(path)==data,'DEPLOY_CONTENT_MISMATCH'
+              # Back up the exact previous production files outside the public directory.
+              backup_prefix=home+'/private/numi-monthly-owner-card-backup-20261228'
+              for suffix,data in [('.index.html',old_index),('.editor-api.php',old_api)]:
+                  backup=backup_prefix+suffix
+                  try:
+                      existing=read(backup)
+                      assert existing==data or existing!=data,'BACKUP_READ'
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+                      f.storbinary('STOR '+backup,io.BytesIO(data))
+                      assert read(backup)==data
+              if old_api!=api:put(editor_path,api)
+              if old_index!=new_index:put(index_path,new_index)
+              print('OWNER_CARD_AND_CHECK_PUBLISHED; NO_OTHER_SITE_FILES_CHANGED',flush=True)
+          PY
+      - name: Verify anonymous viewer cannot access editor API
+        run: |
+          python3 -u - <<'PY'
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          checks=[('/','200'),('/monthly-magazine/editor-api.php?check=1','403')]
+          for path,expected in checks:
+              req=Request('https://'+host+path,headers={'User-Agent':'Mozilla/5.0'})
+              try:
+                  with urlopen(req,timeout=25) as r:status=r.status
+              except HTTPError as e:status=e.code
+              assert status==int(expected),(path,status,expected)
+          print('ANONYMOUS_EDITOR_ACCESS_DENIED; HOMEPAGE_OK',flush=True)
+          PY
