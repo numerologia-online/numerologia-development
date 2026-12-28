@@ -1,5 +1,6 @@
 name: Repair monthly magazine Gemini editor
-# Validate selections across both halves of every month
+# One JSON: ten approved chapters plus Gemini-written selected dates. Existing five reused.
+# Dynamic significant dates with no daily list or arbitrary spreading.
 # Replace rejected 31 daily cards with selective long-form themed important dates
 # Publish updated correct per-month chapter headings and stable shared year/month editorial calendars
 # Match both special personal-day categories in owner-only important dates preview
@@ -27,7 +28,7 @@ jobs:
           php -l monthly-magazine/editor-api.php
           node --input-type=module --check < monthly-magazine/important-dates.js
           node --input-type=module --check < monthly-magazine/common-dates.js
-          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";let signature=[];for(const m of [1,2,6,12])for(const y of [1,2,3,4,5,6,7,8,9]){const x=buildCommonDates(y,m,2027);if(x.groups.length!==13||x.totalMarkedDays!==13||new Set(x.groups.flatMap(g=>g.days)).size!==13||x.groups.some(g=>g.text.length<750||g.dates.length!==1||!g.category||g.text.includes("=== ГЛАВА"))||x.groups.filter(g=>g.days[0]<=Math.floor(new Date(2027,m,0).getDate()/2)).length<4||x.groups.filter(g=>g.days[0]>Math.floor(new Date(2027,m,0).getDate()/2)).length<4)process.exit(1);signature.push(x.groups.map(g=>g.days[0]).join(","));}if(new Set(signature).size<9)process.exit(2);console.log("SELECTIVE_LITERARY_DATE_GROUPS_VERIFIED")'
+          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";let signatures=[];for(let m=1;m<=12;m++)for(let y=1;y<=9;y++){const x=buildCommonDates(y,m,2027);if(x.totalMarkedDays<1||x.totalMarkedDays>=new Date(2027,m,0).getDate()||x.groups.some(g=>!g.guidance||!g.title)||new Set(x.dates.map(z=>z.day)).size!==x.totalMarkedDays)process.exit(1);if(m===1)signatures.push(x.dates.map(z=>z.day).join(","));}if(new Set(signatures).size!==9)process.exit(2);console.log("MONTHLY_IMPORTANT_DATE_SELECTION_VERIFIED")'
           python3 - <<'PY'
           from pathlib import Path
           php=Path('monthly-magazine/editor-api.php').read_text()
@@ -38,9 +39,12 @@ jobs:
           assert "20000,'google/gemini-3-flash-preview'" in php
           assert "mmSplitJournal" in php and "generate_all" in php and "approve_all" in php
           assert "d.reason" in html and "generate_all" in html and "approve_all" in html
-          assert "preview-dates" in html and "common-dates.js" in html and "month" in html
+          assert "preview-dates" in html and "generate-dates" in html and "month" in html
           assert "getPersonalMonthLink" in dates and "importantDatePair" in dates and "buildImportantDates" in dates
           assert "calendar_month" in php and "mmSource($personalYear,$calendarMonth)" in php
+          assert "generate_dates" in php and "mmImportantDates" in php and "mmValidateDates" in php
+          assert "dates_text" in php and "DATES_REQUIRED" in php
+          assert "publishedDraft" in php and "complete_draft_with_dates" in php
           print("EDITOR_UPDATE_VERIFIED")
           PY
       - name: Upload only magazine editor files
