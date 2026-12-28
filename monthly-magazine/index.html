@@ -22,13 +22,12 @@ button{border:0;border-radius:11px;padding:11px 20px;cursor:pointer;background:#
 <div class="actions"><button id="generate" type="button">Написать весь разбор с Gemini</button><button id="approve" type="button" class="secondary">Сохранить весь разбор в JSON</button></div>
 <div id="status" role="status" aria-live="polite"></div><p class="fine">Одна генерация расходует токены Cloud.ru за полный журнал. Нажатие «Сохранить» ничего не генерирует. Тексты хранятся в закрытом серверном JSON и пока недоступны покупателям.</p>
 </section>
-<section style="margin-top:22px"><div class="tag">Персональное дополнение · без генерации Gemini</div>
-<h2>Ваши важные даты выбранного месяца</h2>
-<p class="fine">Проверка календаря для конкретной даты рождения. Данные не отправляются на сервер, расчёт совпадает с утверждёнными «Важными числами месяца». Основные десять глав не меняются.</p>
-<div class="controls"><div><label for="birthday">Дата рождения для проверки</label><input id="birthday" type="text" inputmode="numeric" placeholder="ДД.ММ.ГГГГ" autocomplete="off" style="width:100%;padding:10px;border:1px solid #b9b29f;border-radius:9px"></div>
-<div><label>Индивидуальный календарь</label><button id="preview-dates" type="button" class="secondary">Показать личные даты</button></div></div>
+<section style="margin-top:22px"><div class="tag">Авторские даты · одна схема для личного года и месяца</div>
+<h2>Важные даты выбранного месяца</h2>
+<p class="fine">Календарь одинаковый для всех читательниц одной связки личного года и личного месяца. Дата рождения не нужна. Новый авторский расчёт не использует и не меняет старый календарь сайта. Даты считаются без Gemini, текст описаний готов заранее.</p>
+<div class="actions"><button id="preview-dates" type="button" class="secondary">Показать даты выбранной связки</button></div>
 <div id="dates-status" class="fine" role="status" aria-live="polite"></div><div id="dates-result"></div>
-<p class="fine">Это предварительный просмотр только для владельца. Покупателям персональные даты пока не подключены.</p>
+<p class="fine">Это предварительный просмотр только для владельца. Автоматическую выдачу покупателям следует включать только после утверждения схемы и проверок.</p>
 </section></main>
 <script>
 (()=>{'use strict';
@@ -88,7 +87,7 @@ year.dataset.previous=year.value;month.dataset.previous=month.value;load();
 })();
 </script></body></html>
 <script type="module">
-import {parseMagazineBirth,buildImportantDates} from "./important-dates.js?v=1";
+import {buildCommonDates} from "./common-dates.js?v=1";
 const button=document.getElementById("preview-dates");
 const result=document.getElementById("dates-result");
 const message=document.getElementById("dates-status");
@@ -97,31 +96,26 @@ button.addEventListener("click",async()=>{
  message.textContent="Проверяю доступ владельца…";
  try {
   const access=await fetch("./editor-api.php?check=1",{credentials:"same-origin",cache:"no-store"});
-  if(!access.ok)throw Error("Персональный календарь доступен только владельцу.");
+  if(!access.ok)throw Error("Предпросмотр доступен только владельцу.");
   const accessData=await access.json();
-  if(!accessData.ok||!accessData.owner)throw Error("Персональный календарь доступен только владельцу.");
-  const birth=parseMagazineBirth(document.getElementById("birthday").value);
-  const dates=buildImportantDates(birth,Number(document.getElementById('month').value),2027);
-  const selected=Number(document.getElementById("year").value);
-  if(dates.personalYear!==selected){
-    message.textContent="Для этой даты рождения личный год "+dates.personalYear+". Выберите в редакторе этот год, чтобы сравнивать с правильным журналом.";
-    return;
-  }
-  const risk=dates.events.filter(x=>x.status==="risk").length;
-  const good=dates.events.length-risk;
-  message.textContent="Найдено "+new Set(dates.events.map(x=>x.day)).size+" уникальных отмеченных дат и "+dates.events.length+" отметок по категориям. Предупреждений "+risk+", благоприятных возможностей "+good+".";
+  if(!accessData.ok||!accessData.owner)throw Error("Предпросмотр доступен только владельцу.");
+  const year=Number(document.getElementById("year").value);
+  const month=Number(document.getElementById("month").value);
+  const dates=buildCommonDates(year,month,2027);
+  const risks=dates.events.filter(x=>x.status==="risk").length;
+  message.textContent="Связка "+dates.personalYear+"–"+dates.personalMonth+". Всего "+dates.events.length+" дней, в том числе "+risks+" дней осторожности. Одна отметка на каждый день.";
   const list=document.createElement("div");
   for(const entry of dates.events){
     const box=document.createElement("article");
     box.style.cssText="margin:15px 0;padding:14px;border:1px solid #d5c9b5;border-radius:12px;background:white";
     const title=document.createElement("strong");
-    title.textContent=entry.date+" · "+entry.title;
+    title.textContent=entry.date+" · "+entry.category;
     const desc=document.createElement("p");desc.textContent=entry.description;
-    const category=document.createElement("small");category.textContent=entry.category;
-    box.append(title,desc,category);list.appendChild(box);
+    const note=document.createElement("small");
+    note.textContent=entry.status==="risk"?"День осторожности":entry.status==="chance"?"Возможность":"Благоприятный акцент";
+    box.append(title,desc,note);list.appendChild(box);
   }
-  if(!dates.events.length){const p=document.createElement("p");p.textContent="В выбранном месяце нет специально отмеченных связок.";list.append(p);}
   result.append(list);
- } catch(e){message.textContent="Не удалось рассчитать даты: "+e.message;}
+ } catch(e){message.textContent="Ошибка календаря: "+e.message;}
 });
 </script>
