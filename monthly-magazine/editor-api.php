@@ -9,11 +9,25 @@ function mmReply(int $status,array $payload): never {
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     exit;
 }
+function mmSplitJournal(string $raw): array {
+    $text=trim($raw);
+    preg_match_all('/^=== ГЛАВА (10|[1-9]) ===[ \t]*$/mu',$text,$markers,PREG_OFFSET_CAPTURE);
+    if(count($markers[0])!==10)throw new RuntimeException('MAGAZINE_CHAPTER_COUNT');
+    $chapters=[];
+    foreach($markers[0] as $i=>$entry){
+        if((int)$markers[1][$i][0]!==$i+1)throw new RuntimeException('MAGAZINE_CHAPTER_ORDER');
+        $from=$entry[1]+strlen($entry[0]);
+        $to=$i===9?strlen($text):$markers[0][$i+1][1];
+        $part=trim(substr($text,$from,$to-$from));
+        if(mb_strlen($part)<650||mb_strlen($part)>8500)throw new RuntimeException('MAGAZINE_CHAPTER_LENGTH');
+        $chapters[]=$part;
+    }
+    return $chapters;
+}
 function mmValidate(string $text,string $finish): string {
-    $text=trim($text);
-    if($finish!=='stop'||mb_strlen($text)<450||mb_strlen($text)>7000||!preg_match('/[а-яё]/iu',$text))
-        throw new RuntimeException('MAGAZINE_GENERATION_INCOMPLETE');
-    return $text;
+    if($finish!=='stop')throw new RuntimeException('MAGAZINE_GENERATION_INCOMPLETE');
+    mmSplitJournal($text);
+    return trim($text);
 }
 function mmReduce(int $n): int {
     while($n>9)$n=array_sum(array_map('intval',str_split((string)$n)));
@@ -81,35 +95,39 @@ try{
     if($method==='GET')mmReply(200,['ok'=>true,'personal_year'=>$personalYear,'personal_month'=>$personalMonth,'chapter_titles'=>$chapters,'draft'=>$draft]);
     if($method!=='POST')mmReply(405,['ok'=>false,'error'=>'METHOD_NOT_ALLOWED']);
     $action=(string)($body['action']??'');
-    $chapter=(int)($body['chapter']??-1);
-    if($chapter<0||$chapter>=count($chapters))mmReply(400,['ok'=>false,'error'=>'CHAPTER_RANGE']);
-    if($action==='generate'){
+    if($action==='generate_all'){
         $prompt=<<<'PROMPT'
-Ты опытный автор женского журнала и практикующий редактор нумерологических прогнозов. Пишешь персональную главу большого разбора месяца на основании готовой авторской трактовки, которую тебе передали.
-Главное в тексте: глубокая нумерологическая интерпретация именно этой связки и конкретные сценарии того, что может происходить в соответствующей сфере жизни. Красота языка помогает раскрыть смысл, но никогда не заменяет его психологическими советами.
-Сохраняй индивидуальные особенности, возможности, риски, тон и выводы исходной трактовки. Расширяй существующие мысли, не выдумывай новые значения чисел, конкретные факты о читательнице или обещания событий. Возможные события описывай условно, ярко и узнаваемо: встречи, разговоры, предложения, сомнения, решения, неожиданные развороты повседневной жизни. Используй точные метафоры и живые примеры, с теплотой и заботой, без навязчивого утешения.
-Пиши как целостную главу дорогого печатного журнала: 3–5 полноценных литературных абзацев, с разнообразным ритмом и естественными переходами. Не разбивай каждое предложение на отдельный абзац. Не превращай текст в список указаний, не повторяй одно и то же. Избегай сухого коучинга, клише, назидательности, длинных тире, технических обозначений вроде «связка 1-2», упоминаний ИИ. Не пиши вступительные комментарии от модели, списки и Markdown.
-В каждой главе делай упор на её конкретную тему. В первую очередь рассказывай о возможных жизненных сюжетах, опираясь на исходную нумерологическую трактовку, и только затем предлагай разумные действия. Не выдавай нумерологию за научно подтверждённое предсказание.
-Напиши 450–650 слов. Обращайся на «вы», не используй гендерно маркированное предположение о личных обстоятельствах.
+Ты опытный автор персональных нумерологических разборов и редактор большого женского журнала. По одной ПОЛНОЙ АВТОРСКОЙ трактовке личного года и личного месяца напиши один целостный подробный разбор месяца из десяти глав. Это именно нумерологический разбор, а не мотивационная литература. Авторские значения, связи, возможности и предостережения главнее красоты речи.
+
+Используй только смысл переданной трактовки, включая основной текст и тематические разделы. Не придумывай другие значения чисел, факты о личной жизни читательницы, гарантированные события или точные даты. Раскрывай вероятные повседневные сценарии: ситуация могла бы выглядеть так; возможна встреча, разговор, новое предложение, задержка, развилка или решение. Показывай подробные живые примеры и эмоциональные нюансы, но не превращай примеры в обещания. Метафоры используй бережно, как способ лучше понять нумерологический смысл. Тон тёплый, увлекательный, заботливый, без назидательности и искусственного пафоса.
+
+СТРОГО запрещено показывать формулы, способы вычисления, номера энергий, числа личного года и месяца, номер связки, технические названия исходных показателей, шаги расчёта. Нумерологическая основа должна ощущаться в содержании, а не в перечислении цифр. Не упоминай ИИ и генерацию.
+
+Напиши ровно десять глав по переданному плану и в том же порядке. Каждая глава должна давать новые конкретные выводы по своей теме. Не повторяй мысли в разных главах, не заменяй разбор коучингом. Пиши полными литературными абзацами, без списков, длинных тире, Markdown и лишних заголовков. Обращайся на «вы». Без выдуманных личных обстоятельств.
+
+ОБЯЗАТЕЛЬНЫЙ ФОРМАТ, нужен для автоматического сохранения:
+Каждая глава начинается с отдельной строки === ГЛАВА N ===, где N от 1 до 10. Между главами обычный текст, без других служебных разделителей. Ни вступления, ни заключения вне десяти глав. Каждая глава 350–450 слов, 4–6 содержательных абзацев. Не обрывай текст.
 PROMPT;
-        $input=['месяц'=>'Январь 2027','глава'=>$chapters[$chapter],'исходная_авторская_трактовка'=>$source];
+        $input=['месяц'=>'Январь 2027','план_глав'=>$chapters,'полная_авторская_трактовка'=>$source];
         if(function_exists('set_time_limit'))@set_time_limit(125);
         $answer=niCloudCall([
             ['role'=>'system','content'=>$prompt],
             ['role'=>'user','content'=>json_encode($input,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]
-        ],4400,'google/gemini-3-flash-preview','mmValidate');
-        mmReply(200,['ok'=>true,'chapter'=>$chapter,'title'=>$chapters[$chapter],'text'=>$answer,'saved'=>false]);
+        ],20000,'google/gemini-3-flash-preview','mmValidate');
+        mmReply(200,['ok'=>true,'text'=>$answer,'chapters'=>10,'saved'=>false]);
     }
-    if($action==='approve'){
+    if($action==='approve_all'){
         $text=$body['text']??null;
-        if(!is_string($text)||mb_strlen(trim($text))<450||mb_strlen($text)>8500)mmReply(400,['ok'=>false,'error'=>'TEXT_INVALID']);
-        $draft['chapters'][(string)$chapter]=['title'=>$chapters[$chapter],'text'=>trim($text),'approved_at'=>gmdate('c')];
-        $draft['status']=count($draft['chapters'])===count($chapters)?'complete_draft':'draft';
+        if(!is_string($text)||strlen($text)>125000)mmReply(400,['ok'=>false,'error'=>'TEXT_INVALID']);
+        $parts=mmSplitJournal($text);
+        $time=gmdate('c');
+        foreach($parts as $i=>$part)$draft['chapters'][(string)$i]=['title'=>$chapters[$i],'text'=>$part,'approved_at'=>$time];
+        $draft['status']='complete_draft';
         $json=json_encode($draft,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $tmp=tempnam(mmStoreRoot(),'mag-');
         if($tmp===false||file_put_contents($tmp,$json,LOCK_EX)===false||!rename($tmp,$path))throw new RuntimeException('DRAFT_SAVE_FAILED');
         @chmod($path,0600);
-        mmReply(200,['ok'=>true,'saved'=>true,'chapters_saved'=>count($draft['chapters']),'status'=>$draft['status']]);
+        mmReply(200,['ok'=>true,'saved'=>true,'chapters_saved'=>10,'status'=>$draft['status']]);
     }
     mmReply(400,['ok'=>false,'error'=>'ACTION_INVALID']);
 }catch(Throwable $e){
