@@ -156,7 +156,7 @@
       const blob=await new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),60000);
         try{
-          pdf.createPdf(doc).getBlob(result=>{
+          pdf.createPdf(doc, undefined, pdf.fonts, pdf.vfs).getBlob(result=>{
             clearTimeout(timeout);
             if(!result || !result.size)reject(new Error('Файл PDF пуст'));
             else resolve(result);
