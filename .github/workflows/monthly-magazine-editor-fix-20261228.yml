@@ -1,4 +1,5 @@
 name: Repair monthly magazine Gemini editor
+# Replace rejected 31 daily cards with selective long-form themed important dates
 # Publish updated correct per-month chapter headings and stable shared year/month editorial calendars
 # Match both special personal-day categories in owner-only important dates preview
 # Owner verification for personalized important-date preview
@@ -25,7 +26,7 @@ jobs:
           php -l monthly-magazine/editor-api.php
           node --input-type=module --check < monthly-magazine/important-dates.js
           node --input-type=module --check < monthly-magazine/common-dates.js
-          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";const a=buildCommonDates(5,1,2027),b=buildCommonDates(6,1,2027);if(a.events.length!==31||b.events.length!==31||a.personalMonth!==6||b.personalMonth!==7||a.events.every((x,i)=>x.category===b.events[i].category))process.exit(1);for(const n of [1,2,3,4,5,6,7,8,9]){const z=buildCommonDates(n,1,2027);if(z.events.some((x,i)=>x.day!==i+1||!x.description))process.exit(2)}console.log("COMMON_MAGAZINE_DATES_VERIFIED")'
+          node --experimental-default-type=module --input-type=module -e 'import {buildCommonDates} from "./monthly-magazine/common-dates.js";let signature=[];for(const m of [1,2,6,12])for(const y of [1,2,3,4,5,6,7,8,9]){const x=buildCommonDates(y,m,2027);if(x.groups.length!==13||x.totalMarkedDays!==13||new Set(x.groups.flatMap(g=>g.days)).size!==13||x.groups.some(g=>g.text.length<750||g.dates.length!==1||!g.category||g.text.includes("=== ГЛАВА")))process.exit(1);signature.push(x.groups.map(g=>g.days[0]).join(","));}if(new Set(signature).size<9)process.exit(2);console.log("SELECTIVE_LITERARY_DATE_GROUPS_VERIFIED")'
           python3 - <<'PY'
           from pathlib import Path
           php=Path('monthly-magazine/editor-api.php').read_text()
