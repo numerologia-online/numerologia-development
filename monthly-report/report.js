@@ -231,7 +231,7 @@
     button.disabled=true;button.textContent='Открываем календарь…';
     try{
       const {renderMonthlyCalendar}=await import('/personal-day-feature.js?v=month-calendar-20261228');
-      host.innerHTML=renderMonthlyCalendar(birth,new Date(2027,0,1));
+      host.innerHTML=renderMonthlyCalendar(birth);
       host.classList.remove('hidden');
       button.setAttribute('aria-expanded','true');
       host.scrollIntoView({behavior:'smooth',block:'start'});
