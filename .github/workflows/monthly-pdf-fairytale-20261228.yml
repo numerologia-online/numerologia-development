@@ -1,0 +1,86 @@
+name: Publish January fairytale PDF design
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-pdf-fairytale-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7552b4e925e2d3fa478ba5389615014b75eb34b9
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: 9359a8fa4c431e460fff46a9780d56e51888633e
+          path: old
+      - run: |
+          node --check new/monthly-report/report.js
+          test -s new/monthly-report/assets/january-2027-cover.jpg
+          test -s new/monthly-report/assets/january-2027-page.jpg
+          test -s new/monthly-report/assets/january-serif.ttf
+      - name: Publish only PDF assets and reader files
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/monthly-report/'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files=['report.js','index.html']
+              for name in files:
+                  live=read(root+name)
+                  assert live in (pathlib.Path('old/monthly-report/'+name).read_bytes(),pathlib.Path('new/monthly-report/'+name).read_bytes()),'LIVE_READER_CHANGED: '+name
+              try:f.mkd(root+'assets')
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              for name in files:
+                  path=backup+'before-fairytale-'+name
+                  if read(path) is None:
+                      data=read(root+name)
+                      f.storbinary('STOR '+path,io.BytesIO(data))
+                      assert read(path)==data
+              def put(target,data):
+                  if read(target)==data:return
+                  temp=target+'.fairytale-upload'
+                  assert read(temp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,target)
+                  assert read(target)==data
+              for p in sorted(pathlib.Path('new/monthly-report/assets').iterdir()):
+                  target=root+'assets/'+p.name
+                  existing=read(target)
+                  assert existing is None or existing==p.read_bytes(),'ASSET_COLLISION'
+                  put(target,p.read_bytes())
+              for name in files:put(root+name,pathlib.Path('new/monthly-report/'+name).read_bytes())
+              print('FAIRYTALE PDF READER AND ASSETS INSTALLED; HOMEPAGE UNCHANGED')
+          PY
+      - name: Verify published file access
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          for p in ['/monthly-report/','/monthly-report/report.js?v=20261228-2','/monthly-report/assets/january-2027-cover.jpg','/monthly-report/assets/january-2027-page.jpg','/monthly-report/assets/january-serif.ttf']:
+              with urlopen('https://'+host+p,timeout=25) as r:
+                  assert r.status==200,(p,r.status)
+                  if p.endswith('v=20261228-2'):assert b'january-2027-cover.jpg' in r.read()
+          print('PUBLISHED READER AND PDF ASSETS AVAILABLE')
+          PY
