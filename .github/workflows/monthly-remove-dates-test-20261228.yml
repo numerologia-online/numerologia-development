@@ -51,6 +51,54 @@ jobs:
           mkdir -p /tmp/pdf-check
           cd /tmp/pdf-check
           npm install --no-audit --no-fund pdfmake@0.2.20
+      - name: Test owner editor loads and saves ten chapters without dates
+        run: |
+          mkdir -p /tmp/mmtest/www/domain/monthly-magazine /tmp/mmtest/www/domain/data/year/odd /tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts
+          cp monthly-magazine/editor-api.php /tmp/mmtest/www/domain/monthly-magazine/
+          cp data/year/odd/energy-2.txt /tmp/mmtest/www/domain/data/year/odd/
+          cat > /tmp/mmtest/private/numi-account-20261031/core.php <<'PHP'
+          <?php
+          function naDB(){return null;}
+          function naCurrent($db){return ['id'=>1];}
+          function naTestOwner($account){return true;}
+          function naAllowedOrigins(){return ['https://example.test'];}
+          PHP
+          printf '%s\n' '<?php' > /tmp/mmtest/private/numi-account-20261031/moment-love001.php
+          python3 - <<'PY'
+          import json,pathlib
+          fixture=json.loads(pathlib.Path('data/monthly-magazine/2027-01-2-3.json').read_text())
+          fixture['important_dates']={'text':'OLD_DATES_MUST_NOT_BE_RETURNED'}
+          path=pathlib.Path('/tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts/2027-01-2-3.json')
+          path.write_text(json.dumps(fixture,ensure_ascii=False))
+          text='\n\n'.join('=== ГЛАВА '+str(i+1)+' ===\n'+fixture['chapters'][str(i)]['text'] for i in range(10))
+          pathlib.Path('/tmp/mmtest/post.json').write_text(json.dumps({'action':'approve_all','personal_year':2,'calendar_month':1,'calendar_year':2027,'text':text},ensure_ascii=False))
+          PY
+          php -S 127.0.0.1:18087 -t /tmp/mmtest/www/domain >/tmp/mmtest/php.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          python3 - <<'PY'
+          import json,time,urllib.request,pathlib
+          base='http://127.0.0.1:18087/monthly-magazine/editor-api.php'
+          for i in range(30):
+              try:
+                  with urllib.request.urlopen(base+'?personal_year=2&calendar_month=1&calendar_year=2027',timeout=2) as r:
+                      data=json.load(r)
+                  break
+              except OSError:
+                  time.sleep(.2)
+          else: raise RuntimeError('TEST_SERVER_UNAVAILABLE')
+          assert data['ok'] and len(data['draft']['chapters'])==10 and 'important_dates' not in data and 'important_dates' not in data['draft']
+          post=pathlib.Path('/tmp/mmtest/post.json').read_bytes()
+          req=urllib.request.Request(base,data=post,headers={'Content-Type':'application/json','Origin':'https://example.test'},method='POST')
+          with urllib.request.urlopen(req,timeout=10) as r: saved=json.load(r)
+          assert saved['ok'] and saved['chapters_saved']==10,saved
+          path=pathlib.Path('/tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts/2027-01-2-3.json')
+          draft=json.loads(path.read_text())
+          assert len(draft['chapters'])==10 and 'important_dates' not in draft
+          old=json.loads(pathlib.Path(str(path)+'.before-dates-removal.bak').read_text())
+          assert old['important_dates']['text']=='OLD_DATES_MUST_NOT_BE_RETURNED'
+          print('EDITOR_SAVES_TEN_CHAPTERS_WITHOUT_DATES_AND_BACKS_UP_OLD_DRAFT')
+          PY
       - name: Test full illustrated PDF, existing panel and bot flow
         run: |
           cat > /tmp/pdf-check/test.cjs <<'JS'
