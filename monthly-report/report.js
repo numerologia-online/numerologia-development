@@ -108,6 +108,7 @@
       pdf.vfs=pdf.vfs||{};
       pdf.vfs['january-serif.ttf']=serifData.split(',')[1];
       pdf.fonts=pdf.fonts||{};
+      pdf.fonts.Roboto=pdf.fonts.Roboto||{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'};
       pdf.fonts.Storybook={normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'};
       const rawName=(payload.name||'').trim();
       const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
