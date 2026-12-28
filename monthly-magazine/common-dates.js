@@ -23,6 +23,19 @@ export const significantDateRules = Object.freeze([
   {id:"serendipity", status:"chance", title:"Не упустите необычную возможность", personalDays:[3,5], universalDays:[1,5], theme:"шанс", guidance:"Внимательно рассмотреть новое предложение или знакомство, не обещая чудес и не игнорируя проверку фактов."},
 ]);
 const priority={risk:0,chance:1,good:2};
+// Themes vary with the personal month. Every selected date must first satisfy
+// a real day-pair rule. We curate groups, never manufacture or move dates.
+export const personalMonthThemes=Object.freeze({
+  1:["дело","шанс","решения","деньги"],
+  2:["отношения","ресурс","радость","деньги"],
+  3:["радость","шанс","дело","отношения"],
+  4:["решения","деньги","ресурс","дело"],
+  5:["шанс","дело","отношения","деньги"],
+  6:["отношения","радость","ресурс","деньги"],
+  7:["ресурс","решения","отношения","шанс"],
+  8:["деньги","дело","решения","ресурс"],
+  9:["ресурс","отношения","решения","шанс"]
+});
 export function buildCommonDates(personalYear,calendarMonth=1,calendarYear=2027){
   const py=Number(personalYear),month=Number(calendarMonth),year=Number(calendarYear);
   if(!Number.isInteger(py)||py<1||py>9||!Number.isInteger(month)||month<1||month>12||!Number.isInteger(year)||year!==2027)
@@ -46,6 +59,21 @@ export function buildCommonDates(personalYear,calendarMonth=1,calendarYear=2027)
     return dates.length?{id:rule.id,title:rule.title,status:rule.status,theme:rule.theme,
       dates:dates.map(d=>d.date),days:dates.map(d=>d.day),guidance:rule.guidance}:null;
   }).filter(Boolean);
+  const themes=personalMonthThemes[pm];
+  const ranked=[...groups].sort((a,b)=>{
+    const ta=themes.indexOf(a.theme),tb=themes.indexOf(b.theme);
+    const sa=ta<0?9:ta,sb=tb<0?9:tb;
+    return sa-sb||priority[a.status]-priority[b.status]||significantDateRules.findIndex(r=>r.id===a.id)-significantDateRules.findIndex(r=>r.id===b.id);
+  });
+  const featured=[];
+  let total=0;
+  for(const g of ranked){
+    if(featured.length>=3)break;
+    if(total+g.days.length>12)continue;
+    featured.push(g);total+=g.days.length;
+  }
+  const featuredIds=new Set(featured.map(g=>g.id));
+  const significant=matches.filter(m=>featuredIds.has(m.ruleId));
   return {method:"monthly-magazine-significant-v3",status:"editorial_draft",calendarYear:year,calendarMonth:month,
-    personalYear:py,personalMonth:pm,totalMarkedDays:matches.length,groups,dates:matches};
+    personalYear:py,personalMonth:pm,totalMarkedDays:significant.length,groups:featured,dates:significant};
 }
