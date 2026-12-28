@@ -1,0 +1,74 @@
+name: Repair monthly magazine Gemini editor
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-magazine-editor-fix-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PHP and expected owner-only behavior
+        run: |
+          php -l monthly-magazine/editor-api.php
+          python3 - <<'PY'
+          from pathlib import Path
+          php=Path('monthly-magazine/editor-api.php').read_text()
+          html=Path('monthly-magazine/index.html').read_text()
+          assert "naTestOwner($account)" in php and "ORIGIN_DENIED" in php
+          assert "isset($_GET['check'])" in php and "'reason'=>$safe" in php
+          assert "4400,'google/gemini-3-flash-preview'" in php
+          assert "d.reason" in html
+          print("EDITOR_UPDATE_VERIFIED")
+          PY
+      - name: Upload only magazine editor files
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os
+          from pathlib import Path
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              folder=home+'/www/xn--c1adkkdfjbp1a4l.online/monthly-magazine'
+              for name in ['editor-api.php','index.html']:
+                  path=folder+'/'+name
+                  data=Path('monthly-magazine/'+name).read_bytes()
+                  old=io.BytesIO();f.retrbinary('RETR '+path,old.write)
+                  if old.getvalue()==data:continue
+                  backup=home+'/private/numi-monthly-editor-pre-fix-20261228-'+name
+                  try:
+                      saved=io.BytesIO();f.retrbinary('RETR '+backup,saved.write)
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+                      f.storbinary('STOR '+backup,io.BytesIO(old.getvalue()))
+                  staging=path+'.editor-fix-upload'
+                  f.storbinary('STOR '+staging,io.BytesIO(data))
+                  check=io.BytesIO();f.retrbinary('RETR '+staging,check.write)
+                  assert check.getvalue()==data
+                  f.rename(staging,path)
+                  verify=io.BytesIO();f.retrbinary('RETR '+path,verify.write)
+                  assert verify.getvalue()==data
+                  print('UPDATED',name)
+          PY
+      - name: Verify editor and anonymous denial
+        run: |
+          python3 -u - <<'PY'
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          checks=[('/monthly-magazine/',200),('/monthly-magazine/editor-api.php?check=1',403)]
+          for path,expected in checks:
+              try:
+                  with urlopen(Request('https://'+host+path,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r:status=r.status
+              except HTTPError as e:status=e.code
+              assert status==expected,(path,status,expected)
+          print('EDITOR_REPAIR_PUBLISHED_AND_OWNER_GATE_INTACT')
+          PY
