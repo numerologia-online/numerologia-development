@@ -61,16 +61,20 @@ a{color:inherit}.shell{max-width:850px;margin:0 auto;padding:18px 16px 70px}
 <p id="journal-meta" class="note"></p>
 <div class="actions">
 <button type="button" class="button gold" id="download-pdf">Сохранить полный журнал в PDF</button>
+<button type="button" class="button alt" id="pdf-send-bot">Сохранить в бот</button>
 <a class="button alt" href="#chapter-1">Начать читать</a>
 </div>
+<p class="note">Если не получается сохранить PDF в браузере Telegram, нажмите «Сохранить в бот» и скачайте разбор из чата.</p>
+<p class="note" id="pdf-bot-status" role="status" aria-live="polite"></p>
 <p class="note">Ваш разбор закреплён за одной датой рождения на январь. Его можно читать и скачивать повторно, но получить второй журнал за этот месяц нельзя.</p>
 <h3 style="margin-top:24px">Содержание</h3>
 <ol id="toc" class="toc"></ol>
 </div>
 <div id="chapters"></div>
-<div class="panel actions"><button type="button" class="button gold" id="download-pdf-bottom">Сохранить PDF</button><a class="button alt" href="#toc">К содержанию</a></div>
+<div class="panel actions"><button type="button" class="button gold" id="download-pdf-bottom">Сохранить PDF</button><button type="button" class="button alt" id="pdf-send-bot-bottom">Сохранить в бот</button><a class="button alt" href="#toc">К содержанию</a><p class="note" id="pdf-bot-status-bottom" role="status" aria-live="polite"></p></div>
 </div>
 <footer class="footer">© Нумерология онлайн · Персональный журнал</footer>
 </main>
-<script src="/monthly-report/report.js?v=20261228-3" defer></script>
+<script src="/assets/telegram-web-app-20261102.js" defer></script>
+<script src="/monthly-report/report.js?v=20261228-4" defer></script>
 </body></html>
