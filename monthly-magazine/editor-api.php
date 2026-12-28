@@ -137,13 +137,28 @@ function mmDatesPrompt(): string {
 
 Технический формат строго:
 === ДАТЫ 1 ===
-ИМЯ ТЕМЫ
-ДАТЫ: 02.01.2027, 11.01.2027
-Два-три полноценных литературных абзаца.
+Два-три полноценных литературных абзаца БЕЗ заголовков и календарных чисел.
 === ДАТЫ 2 ===
-...
-Один маркер и один раздел на каждую переданную категорию, без иных разделов. Строго сохраняй количество, порядок и даты каждой категории. В литературных абзацах без списков, без длинных тире, без формул и математических объяснений, без утверждений о гарантированных событиях. Маркеры, заголовки и строка ДАТЫ являются служебными исключениями из требования к стилю. Не добавляй ничего до первого маркера или после последнего абзаца.
+Следующие два-три литературных абзаца.
+Один маркер и один раздел на каждую переданную категорию, без иных разделов. Система САМА автоматически добавит после генерации точные заголовки и числа из расчёта, поэтому НЕ ПИШИ заголовки, строку ДАТЫ и конкретные числа в своём ответе. Строго сохраняй порядок смысловых категорий. В литературных абзацах без списков, без длинных тире, без формул и математических объяснений, без утверждений о гарантированных событиях. Маркеры, заголовки и строка ДАТЫ являются служебными исключениями из требования к стилю. Не добавляй ничего до первого маркера или после последнего абзаца.
 PROMPT;
+}
+function mmAssembleDates(string $raw,array $groups): string {
+    $raw=trim($raw);
+    preg_match_all('/^=== ДАТЫ ([1-9][0-9]*) ===[ \\t]*$/mu',$raw,$found,PREG_OFFSET_CAPTURE);
+    if(count($found[0])!==count($groups))throw new RuntimeException('DATES_SECTION_COUNT');
+    $parts=[];
+    foreach($found[0] as $i=>$entry){
+        if((int)$found[1][$i][0]!==$i+1)throw new RuntimeException('DATES_SECTION_ORDER');
+        $from=$entry[1]+strlen($entry[0]);
+        $to=$i+1<count($found[0])?$found[0][$i+1][1]:strlen($raw);
+        $prose=trim(substr($raw,$from,$to-$from));
+        if(mb_strlen($prose)<450||mb_strlen($prose)>4000)throw new RuntimeException('DATES_SECTION_LENGTH');
+        if(preg_match('/\\b\\d{1,2}\\.\\d{1,2}\\.\\d{4}\\b/u',$prose))
+          throw new RuntimeException('DATES_EXTRA_CALENDAR_DATE');
+        $parts[]='=== ДАТЫ '.($i+1)." ===\n".$groups[$i]['title']."\nДАТЫ: ".implode(', ',$groups[$i]['dates'])."\n".$prose;
+    }
+    return mmValidateDates(implode("\n\n",$parts),$groups);
 }
 function mmValidateDates(string $raw,array $groups): string {
     $raw=trim($raw);
@@ -238,7 +253,7 @@ try{
         if(!count($dates['groups']))mmReply(400,['ok'=>false,'error'=>'NO_IMPORTANT_DATES']);
         $input=['месяц'=>$monthLabel.' '.$calendarYear,'связка'=>$personalYear.'-'.$personalMonth,
           'авторская_трактовка_месяца'=>$source,'группы_дат'=>$dates['groups']];
-        $validator=static fn($text,$finish)=>$finish==='stop'?mmValidateDates((string)$text,$dates['groups']):throw new RuntimeException('DATES_GENERATION_INCOMPLETE');
+        $validator=static fn($text,$finish)=>$finish==='stop'?mmAssembleDates((string)$text,$dates['groups']):throw new RuntimeException('DATES_GENERATION_INCOMPLETE');
         if(function_exists('set_time_limit'))@set_time_limit(125);
         $answer=niCloudCall([['role'=>'system','content'=>mmDatesPrompt()],
           ['role'=>'user','content'=>json_encode($input,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]],
