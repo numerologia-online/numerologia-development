@@ -57,16 +57,7 @@
       String(c.text).split(/\n\s*\n/).filter(Boolean).forEach(part=>{const p=document.createElement('p');p.textContent=part.replace(/\s*\n\s*/g,' ');section.append(p);});
       host.append(section);
     });
-    if(Array.isArray(payload.important_dates)&&payload.important_dates.length){
-      const section=document.createElement('section');section.className='chapter';section.id='important-dates';
-      const heading=document.createElement('h2');heading.textContent='Важные даты января';section.append(heading);
-      payload.important_dates.forEach(g=>{
-        const title=document.createElement('h3');title.textContent=g.category;section.append(title);
-        const dates=document.createElement('p');dates.textContent=(g.dates||[]).join(', ');section.append(dates);
-        const text=document.createElement('p');text.textContent=g.text;section.append(text);
-      });host.append(section);
-      const li=document.createElement('li'),a=document.createElement('a');a.href='#important-dates';a.textContent='Важные даты января';li.append(a);toc.append(li);
-    }
+
   }
   function loadScript(src){
     return new Promise((resolve,reject)=>{
@@ -143,14 +134,6 @@
         content.push({text:c.title,style:'chapterTitle',margin:[0,5,0,22]});
         content.push(...paragraphBlocks(c.text));
       });
-      if(Array.isArray(payload.important_dates)&&payload.important_dates.length){
-        content.push({text:'Важные даты января',style:'chapterTitle',margin:[0,24,0,16]});
-        payload.important_dates.forEach(g=>{
-          content.push({text:g.category,style:'toc',margin:[0,14,0,6]});
-          content.push({text:(g.dates||[]).join(', '),style:'body',margin:[0,0,0,6]});
-          content.push(...paragraphBlocks(g.text));
-        });
-      }
       const doc={
         pageSize:'A4',pageMargins:[58,80,58,90],content,
         images:{cover:coverImage,interior:pageImage},
