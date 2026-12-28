@@ -110,7 +110,7 @@
       const extraFont={'january-serif.ttf':serifData.split(',')[1]};
       if(typeof pdf.addVirtualFileSystem==='function'){
         pdf.addVirtualFileSystem(extraFont);
-        pdf.addFonts({Storybook:storybook});
+        pdf.addFonts({Roboto:{normal:'Roboto-Regular.ttf',bold:'Roboto-Medium.ttf',italics:'Roboto-Italic.ttf',bolditalics:'Roboto-MediumItalic.ttf'},Storybook:storybook});
       }else{
         pdf.vfs=pdf.vfs||{};
         Object.assign(pdf.vfs,extraFont);
