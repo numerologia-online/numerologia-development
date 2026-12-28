@@ -56,7 +56,7 @@ jobs:
                 if(f.includes('vfs-fonts')){
                   const original=window.pdfMake.createPdf.bind(window.pdfMake);
                   window.pdfMake.createPdf=(doc,...args)=>{
-                    if(!doc.images?.cover||!doc.images?.interior)throw Error('Missing artwork');
+                    if(!doc.images?.cover||!doc.images?.interior)throw Error('Missing artwork'); console.log('VFS_DIAGNOSTIC',Object.keys(window.pdfMake.vfs||{}).slice(0,12), 'params',args.map(x=>typeof x==='object'?Object.keys(x).slice(0,12):typeof x));
                     const pdf=original(doc,...args);
                     return {getBlob:cb=>pdf.getBlob(blob=>{cb(blob);setTimeout(()=>complete(blob.size),0);})};
                   };
