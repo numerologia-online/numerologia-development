@@ -1,0 +1,124 @@
+name: Connect owner preview to existing monthly button
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-january-owner-preview-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9359a8fa4c431e460fff46a9780d56e51888633e
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: f5da106193dfab02b6067a47b221fe365d585c50
+          path: old
+      - run: |
+          php -l new/account-service/public/numi-monthly-magazine.php
+          node --check new/monthly-report/report.js
+      - name: Update isolated preview and existing owner button
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,re
+          newscript='''<script id="numi-monthly-magazine-owner-entry">
+          (()=>{
+            const card=document.getElementById('monthly-magazine-entry');
+            if(!card)return;
+            card.addEventListener('click',()=>{if(!card.disabled)window.location.assign('/monthly-report/');});
+            let serial=0;
+            async function checkOwner(){
+              const n=++serial;
+              try{
+                const response=await fetch('/monthly-magazine/editor-api.php?check=1',{
+                  method:'GET',credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}
+                });
+                const data=response.ok?await response.json():null;
+                if(n!==serial)return;
+                const owner=!!(response.ok&&data&&data.ok&&data.owner===true);
+                card.hidden=!owner;card.disabled=!owner;
+                card.style.setProperty('display',owner?'flex':'none','important');
+              }catch(_){
+                if(n!==serial)return;
+                card.hidden=true;card.disabled=true;card.style.setProperty('display','none','important');
+              }
+            }
+            const schedule=()=>{if('requestIdleCallback' in window)requestIdleCallback(checkOwner,{timeout:3500});else setTimeout(checkOwner,1800);};
+            if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',schedule,{once:true});else schedule();
+            window.addEventListener('numi:account-session-changed',checkOwner);
+            window.addEventListener('pageshow',checkOwner);
+          })();
+          </script>'''
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              private=home+'/private/numi-account-20261031/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files=[
+                  ('account-service/public/numi-monthly-magazine.php',root+'api/numi-monthly-magazine.php'),
+                  ('monthly-report/index.html',root+'monthly-report/index.html'),
+                  ('monthly-report/report.js',root+'monthly-report/report.js')]
+              indexpath=root+'index.html'
+              original=read(indexpath)
+              assert original is not None
+              page=original.decode('utf-8')
+              pattern=r'<script id="numi-monthly-magazine-owner-entry">[\\s\\S]*?</script>'
+              matches=list(re.finditer(pattern,page))
+              assert len(matches)==1 and page.count('id="monthly-magazine-entry"')==1
+              existing=matches[0].group()
+              expected=pathlib.Path('new/monthly-magazine/home-owner-script.html').read_text().strip()
+              assert existing.strip() in (expected,newscript.strip()),'OWNER_ENTRY_CHANGED'
+              updated=(page[:matches[0].start()]+newscript+page[matches[0].end():]).encode()
+              for rel,target in files:
+                  current=read(target);old=pathlib.Path('old/'+rel).read_bytes();new=pathlib.Path('new/'+rel).read_bytes()
+                  assert current in (old,new),'LIVE_FILE_CHANGED: '+rel
+              backup=private+'monthly-magazine/homepage-before-owner-preview-20261228.html'
+              previous=read(backup)
+              if previous is None:
+                  f.storbinary('STOR '+backup,io.BytesIO(original))
+                  assert read(backup)==original
+              def put(target,data):
+                  temp=target+'.monthly-preview-20261228'
+                  assert read(temp) is None
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data
+                  f.rename(temp,target)
+                  assert read(target)==data
+              for rel,target in files:
+                  data=pathlib.Path('new/'+rel).read_bytes()
+                  if read(target)!=data:put(target,data)
+              if original!=updated:put(indexpath,updated)
+              print('EXISTING OWNER BUTTON CONNECTED TO PREVIEW; OTHER HOMEPAGE CONTENT PRESERVED')
+          PY
+      - name: Verify homepage and anonymous gate
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.error
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          def get(path):
+              try:
+                  with urllib.request.urlopen('https://'+host+path,timeout=25) as r:return r.status,r.read()
+              except urllib.error.HTTPError as e:return e.code,e.read()
+          status,index=get('/')
+          assert status==200 and index.count(b'id="monthly-magazine-entry"')==1
+          assert b"window.location.assign('/monthly-report/')" in index
+          status,body=get('/api/numi-monthly-magazine.php')
+          assert status==401 and b'LOGIN_REQUIRED' in body
+          print('OWNER BUTTON PRESENT; ANONYMOUS MAGAZINE ACCESS DENIED')
+          PY
