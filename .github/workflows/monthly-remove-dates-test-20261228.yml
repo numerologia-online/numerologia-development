@@ -55,7 +55,7 @@ jobs:
         run: |
           mkdir -p /tmp/mmtest/www/domain/monthly-magazine /tmp/mmtest/www/domain/data/year/odd /tmp/mmtest/private/numi-account-20261031/monthly-magazine-drafts
           cp monthly-magazine/editor-api.php /tmp/mmtest/www/domain/monthly-magazine/
-          cp data/year/odd/energy-2.txt /tmp/mmtest/www/domain/data/year/odd/
+          python3 -c "from pathlib import Path; Path('/tmp/mmtest/www/domain/data/year/odd/energy-2.txt').write_text('## Связка 2-3\\n' + 'Тестовый текст. ' * 60)"
           cat > /tmp/mmtest/private/numi-account-20261031/core.php <<'PHP'
           <?php
           function naDB(){return null;}
