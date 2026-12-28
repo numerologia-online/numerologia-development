@@ -1,0 +1,65 @@
+name: Diagnose Cloud.ru monthly magazine 500 without model calls
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-magazine-provider-diagnostics-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inspect installed provider function limits and logs without exposing keys
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,re
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online'
+              def read(path):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+path,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files=[
+                  root+'/monthly-magazine/editor-api.php',
+                  home+'/private/numi-account-20261031/moment-love001.php',
+                  root+'/moment/owner-situation.php',
+                  home+'/private/numi-account-20261031/core.php'
+              ]
+              for path in files:
+                  raw=read(path)
+                  if raw is None:
+                      print('MODULE',path.split('/')[-1],'NOT_FOUND');continue
+                  s=raw.decode('utf-8','replace')
+                  print('MODULE',path.split('/')[-1],'PRESENT')
+                  for function in ['niCloudCall','niCloudFailure','niCloudAnswer']:
+                      m=re.search(r'function\s+'+function+r'\s*\(([^)]{0,180})\)',s)
+                      if m:
+                          # Parameter names only, redact default values.
+                          args=re.sub(r'=\s*[^,]+','',m.group(1))
+                          print('FUNC',function,'ARGS',args[:150])
+                  if path.endswith('editor-api.php'):
+                      for term in ['20000,','mmSplitJournal','generate_all']:
+                          print('EDITOR',term,term in s)
+              paths=[root+'/error_log',root+'/monthly-magazine/error_log',home+'/error_log',home+'/logs/error_log',home+'/private/error_log']
+              for path in paths:
+                  raw=read(path)
+                  if raw is None:continue
+                  lines=raw[-300000:].decode('utf-8','replace').splitlines()
+                  matches=[l for l in lines if 'MONTHLY_MAGAZINE_EDITOR:' in l]
+                  print('ERROR_LOG',path.replace(home,'~'),'COUNT',len(matches))
+                  for l in matches[-10:]:
+                      # Restrict output to known symbolic uppercase error reason codes.
+                      m=re.search(r'MONTHLY_MAGAZINE_EDITOR:([A-Za-z_\\\\]+):([A-Z][A-Z0-9_]{2,80})',l)
+                      print('ERROR',m.group(1),m.group(2)) if m else print('ERROR_REDACTED')
+          PY
