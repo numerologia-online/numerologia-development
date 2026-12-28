@@ -18,7 +18,7 @@ jobs:
           curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/pdfmake.min.js -o /tmp/pdfmake-real.min.js
           curl --fail --location --silent --show-error https://cdn.jsdelivr.net/npm/pdfmake@0.2/build/vfs_fonts.js -o /tmp/vfs-fonts-real.js
           php -l account-service/public/numi-monthly-send-bot.php
-          python3 -m pip install --user Pillow
+          python3 -m pip install --user Pillow pypdf
           python3 - <<'PY'
           from PIL import Image,ImageOps
           from pathlib import Path
@@ -112,11 +112,13 @@ jobs:
             .catch(e=>{console.error(e);process.exit(1);});
           JS
           node /tmp/pdf-check/test.cjs
-          pdfinfo /tmp/monthly-large.pdf | grep -E 'Pages:|File size:'
-          pdftotext -f 1 -l 1 -layout /tmp/monthly-large.pdf /tmp/monthly-cover.txt
           python3 - <<'PY'
+          from pypdf import PdfReader
           from pathlib import Path
-          cover=Path('/tmp/monthly-cover.txt').read_text()
+          reader=PdfReader('/tmp/monthly-large.pdf')
+          cover=reader.pages[0].extract_text()
           assert '09.09.1986' in cover and 'ЯНВАРЬ 2027' in cover and 'Подготовлено лично для вас' in cover, cover
-          print('COVER_TEXT_ON_FIRST_PAGE_OK')
+          assert len(reader.pages)>2
+          assert 'Содержание' in reader.pages[1].extract_text()
+          print('COVER_TEXT_ON_FIRST_PAGE_OK pages=',len(reader.pages),'bytes=',Path('/tmp/monthly-large.pdf').stat().st_size)
           PY
