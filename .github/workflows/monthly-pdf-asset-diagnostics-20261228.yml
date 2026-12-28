@@ -1,0 +1,23 @@
+name: Diagnose monthly PDF asset responses
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-pdf-asset-diagnostics-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect public artwork and font response headers
+        run: |
+          python3 - <<'PY'
+          import urllib.request
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          base='https://'+host+'/monthly-report/assets/'
+          for name in ('january-2027-cover-light.jpg','january-2027-page-light.jpg','january-serif.ttf'):
+              with urllib.request.urlopen(base+name,timeout=25) as r:
+                  d=r.read()
+                  print(name,'status',r.status,'content-type',r.headers.get('Content-Type'),'bytes',len(d),'prefix',d[:4].hex())
+          PY
