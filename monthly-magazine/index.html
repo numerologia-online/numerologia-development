@@ -103,7 +103,7 @@ button.addEventListener("click",async()=>{
   }
   const risk=dates.events.filter(x=>x.status==="risk").length;
   const good=dates.events.length-risk;
-  message.textContent="Найдено "+dates.events.length+" отмеченных дат. Предупреждений "+risk+", благоприятных возможностей "+good+".";
+  message.textContent="Найдено "+new Set(dates.events.map(x=>x.day)).size+" уникальных отмеченных дат и "+dates.events.length+" отметок по категориям. Предупреждений "+risk+", благоприятных возможностей "+good+".";
   const list=document.createElement("div");
   for(const entry of dates.events){
     const box=document.createElement("article");
