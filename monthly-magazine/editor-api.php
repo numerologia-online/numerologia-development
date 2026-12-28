@@ -77,8 +77,8 @@ try{
     $body=[];
     if($method==='POST'){
         if(!in_array((string)($_SERVER['HTTP_ORIGIN']??''),naAllowedOrigins(),true))mmReply(403,['ok'=>false,'error'=>'ORIGIN_DENIED']);
-        $raw=file_get_contents('php://input',false,null,0,32001);
-        if(!is_string($raw)||strlen($raw)>32000)mmReply(400,['ok'=>false,'error'=>'BODY_INVALID']);
+        $raw=file_get_contents('php://input',false,null,0,150001);
+        if(!is_string($raw)||strlen($raw)>150000)mmReply(400,['ok'=>false,'error'=>'BODY_INVALID']);
         $body=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
         if(!is_array($body))mmReply(400,['ok'=>false,'error'=>'BODY_INVALID']);
     }
