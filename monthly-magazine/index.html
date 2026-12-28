@@ -29,7 +29,7 @@ for(let i=1;i<=9;i++)year.add(new Option('Личный год '+i,i));
 let titles=[],draft=null,busy=false;
 const message=s=>{status.textContent=s;};
 const lock=v=>{busy=v;generate.disabled=v;approve.disabled=v;year.disabled=v;chapter.disabled=v;};
-const fetchJson=async(url,options)=>{const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||'Ошибка сервера');return d;};
+const fetchJson=async(url,options)=>{const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});const d=await r.json();if(!r.ok||!d.ok)throw Error((d.error||'Ошибка сервера')+(d.reason?' ('+d.reason+')':''));return d;};
 async function load(){lock(true);message('Загружаю сохранённые главы…');try{
  const d=await fetchJson('./editor-api.php?personal_year='+year.value);
  draft=d.draft;titles=d.chapter_titles;chapter.replaceChildren();
