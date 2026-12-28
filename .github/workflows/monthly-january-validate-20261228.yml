@@ -1,0 +1,34 @@
+name: Validate January monthly magazine files
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-january-validate-20261228.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: monthly-magazine-january-2027
+      - run: |
+          php -l account-service/public/numi-monthly-magazine.php
+          node --check monthly-report/report.js
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('data/monthly-magazine')
+          for y in range(1,10):
+              m=y%9+1
+              j=json.loads((p/f'2027-01-{y}-{m}.json').read_text())
+              d=json.loads((p/f'dates-2027-01-{y}-{m}.json').read_text())
+              assert (j['calendar_year'],j['calendar_month'],j['personal_year'],j['personal_month'])==(2027,1,y,m)
+              assert len(j['chapters'])==10
+              for i in range(10):
+                  c=j['chapters'][str(i)]
+                  assert len(c['title'])>2 and len(c['text'])>650
+              assert (d['calendar_year'],d['calendar_month'],d['personal_year'],d['personal_month'])==(2027,1,y,m)
+              assert d['groups'] and all(g['dates'] and g['category'] and g['text'] for g in d['groups'])
+          print('VALIDATED: nine texts, ten chapters each, nine separate important dates files')
+          PY
