@@ -85,12 +85,32 @@
     return pdfPromise;
   }
   function paragraphBlocks(text){return String(text).split(/\n\s*\n/).filter(Boolean).map(p=>({text:p.replace(/\s*\n\s*/g,' '),style:'body',margin:[0,0,0,13]}));}
+  async function assetDataUrl(path){
+    const response=await fetch(path,{cache:'force-cache'});
+    if(!response.ok)throw new Error('Не удалось загрузить оформление PDF');
+    const blob=await response.blob();
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(new Error('Не удалось загрузить оформление PDF'));
+      reader.readAsDataURL(blob);
+    });
+  }
   async function savePdf(event){
     if(!payload)return;
     const btn=event.currentTarget,old=btn.textContent;btn.disabled=true;btn.textContent='Готовим PDF…';
     try{
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
-      const name=(payload.name||'').trim();
+      const [coverImage,pageImage,serifData]=await Promise.all([
+        assetDataUrl('/monthly-report/assets/january-2027-cover.jpg'),
+        assetDataUrl('/monthly-report/assets/january-2027-page.jpg'),
+        assetDataUrl('/monthly-report/assets/january-serif.ttf')
+      ]);
+      pdf.vfs=pdf.vfs||{};
+      pdf.vfs['january-serif.ttf']=serifData.split(',')[1];
+      pdf.fonts=pdf.fonts||{};
+      pdf.fonts.Storybook={normal:'january-serif.ttf',bold:'january-serif.ttf',italics:'january-serif.ttf',bolditalics:'january-serif.ttf'};
+      const rawName=(payload.name||'').trim();
+      const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
       const content=[
         {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:[0,44,0,75]},
         {text:'Личный разбор\nмесяца',style:'coverTitle',margin:[0,0,0,28]},
@@ -101,12 +121,12 @@
         ...payload.chapters.map((c,i)=>({text:(i+1)+'. '+c.title,style:'toc',margin:[0,0,0,13]})),
       ];
       payload.chapters.forEach((c,i)=>{
-        content.push({text:'ГЛАВА '+(i+1),style:'chapterKicker',pageBreak:'before'});
+        content.push({text:'ГЛАВА '+(i+1),style:'chapterKicker',margin:[0,22,0,0]});
         content.push({text:c.title,style:'chapterTitle',margin:[0,5,0,22]});
         content.push(...paragraphBlocks(c.text));
       });
       if(Array.isArray(payload.important_dates)&&payload.important_dates.length){
-        content.push({text:'Важные даты января',style:'chapterTitle',pageBreak:'before'});
+        content.push({text:'Важные даты января',style:'chapterTitle',margin:[0,24,0,16]});
         payload.important_dates.forEach(g=>{
           content.push({text:g.category,style:'toc',margin:[0,14,0,6]});
           content.push({text:(g.dates||[]).join(', '),style:'body',margin:[0,0,0,6]});
@@ -115,19 +135,20 @@
       }
       const doc={
         pageSize:'A4',pageMargins:[53,62,53,60],content,
-        background:(page,size)=>page===1?{canvas:[{type:'rect',x:20,y:20,w:size.width-40,h:size.height-40,lineColor:'#b99a62',lineWidth:1}]}:undefined,
+        images:{cover:coverImage,interior:pageImage},
+        background:(page,size)=>({image:page===1?'cover':'interior',width:size.width,height:size.height}),
         styles:{
-          brand:{fontSize:12,bold:true,alignment:'center',color:'#9b7948',characterSpacing:2},
-          coverTitle:{fontSize:38,color:'#21473f',alignment:'center',bold:false,lineHeight:1.2},
-          coverMonth:{fontSize:19,alignment:'center',color:'#a47f43',characterSpacing:2},
-          tagline:{fontSize:10,alignment:'center',color:'#627771'},
-          recipient:{fontSize:11,alignment:'center',color:'#456057',lineHeight:1.7},
+          brand:{font:'Storybook',fontSize:11,alignment:'center',color:'#f5dfac',characterSpacing:2},
+          coverTitle:{font:'Storybook',fontSize:34,color:'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
+          coverMonth:{font:'Storybook',fontSize:19,alignment:'center',color:'#f2d394',characterSpacing:2},
+          tagline:{fontSize:10,alignment:'center',color:'#f5efe1'},
+          recipient:{fontSize:11,alignment:'center',color:'#fff8eb',lineHeight:1.7},
           chapterKicker:{fontSize:10,color:'#a47f43',characterSpacing:1.4},
-          chapterTitle:{fontSize:23,color:'#21473f',bold:false,lineHeight:1.25},
-          toc:{fontSize:13,color:'#21473f'},body:{fontSize:11.5,lineHeight:1.5,color:'#293e36',alignment:'justify'}
+          chapterTitle:{font:'Storybook',fontSize:21,color:'#173e43',bold:false,lineHeight:1.25},
+          toc:{fontSize:13,color:'#21473f'},body:{fontSize:11.5,lineHeight:1.5,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},
-        footer:(current,total)=>({text:current+' / '+total+' · '+payload.birth_date+' · Нумерология онлайн',alignment:'center',fontSize:8,color:'#8b8b83',margin:[0,17,0,0]}),
+        footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:8,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
       pdf.createPdf(doc).download('Личный-разбор-январь-2027.pdf');
