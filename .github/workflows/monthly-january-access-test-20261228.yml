@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f5da106193dfab02b6067a47b221fe365d585c50
+          ref: 4788182ae97a5f9c0e56f28415db9b9299c9de7e
       - run: |
           mkdir -p /tmp/magazine-test/private/numi-account-20261031/monthly-magazine
           cp data/monthly-magazine/*2027-01-*.json /tmp/magazine-test/private/numi-account-20261031/monthly-magazine/
@@ -39,6 +39,7 @@ jobs:
               public function fetch($mode=null){return $this->db->claim ?: false;}
           }
           function naDB(){return new FakeDb();}
+          function naTestOwner($account):bool {return getenv('TEST_CASE')==='owner';}
           PHP
           python3 - <<'PY'
           from pathlib import Path
@@ -49,22 +50,23 @@ jobs:
           PY
           cat >/tmp/magazine-test/run.php <<'PHP'
           <?php
-          $_SERVER['REQUEST_METHOD']=getenv('TEST_CASE')==='open'?'POST':'GET';
+          $_SERVER['REQUEST_METHOD']=in_array(getenv('TEST_CASE'),['open','owner'],true)?'POST':'GET';
           $_SERVER['HTTP_ORIGIN']='https://example.test';
           $_SERVER['HTTP_SEC_FETCH_SITE']='same-origin';
           require '/tmp/magazine-test/api.php';
           PHP
-          for case in anonymous no_premium birth ready open; do
+          for case in anonymous no_premium birth ready open owner; do
             TEST_CASE="$case" php /tmp/magazine-test/run.php > "/tmp/magazine-test/$case.json"
           done
           python3 - <<'PY'
           import json,pathlib
           p=pathlib.Path('/tmp/magazine-test')
-          d={k:json.loads((p/(k+'.json')).read_text()) for k in ('anonymous','no_premium','birth','ready','open')}
+          d={k:json.loads((p/(k+'.json')).read_text()) for k in ('anonymous','no_premium','birth','ready','open','owner')}
           assert d['anonymous']['status']==401 and d['anonymous']['error']=='LOGIN_REQUIRED'
           assert d['no_premium']['state']=='premium_required'
           assert d['birth']['state']=='birth_required'
           assert d['ready']['state']=='ready_to_open'
           assert d['open']['state']=='open' and len(d['open']['chapters'])==10 and d['open']['important_dates']
+          assert d['owner']['state']=='open' and d['owner']['important_dates']
           print('FIXTURE TESTS PASS: anonymous, premium gate, birth date, ready, open and important dates')
           PY
