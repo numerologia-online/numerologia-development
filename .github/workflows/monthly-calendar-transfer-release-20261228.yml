@@ -1,0 +1,134 @@
+name: Move important numbers calendar to monthly journal
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-calendar-transfer-release-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: reg-ru-manual-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 17e56ffdfa0e9220dcdb62a922eca775f30fce75
+          path: new
+      - uses: actions/checkout@v4
+        with:
+          ref: 787de43acd330e21c1819533b62347a7dcf88f97
+          path: old
+      - name: Check syntax and exact day-feature change
+        run: |
+          node --experimental-default-type=module --check new/transfer/personal-day-feature.js
+          node --experimental-default-type=module --check new/transfer/app.js
+          node --check new/monthly-report/report.js
+          python3 - <<'PY'
+          from pathlib import Path
+          old=Path('new/transfer/personal-day-original.js').read_text()
+          new=Path('new/transfer/personal-day-feature.js').read_text()
+          removed='    result.insertAdjacentHTML("beforeend", monthCalendar(birth));\n    lastCalendarBirth=birth;\n    bindCalendarOffer();\n    void refreshCalendar();'
+          assert old.count(removed)==1 and new==old.replace(removed,'')+'\nexport { realMonthCalendar as renderMonthlyCalendar };\n'
+          print('ONLY_DAY_CALENDAR_RENDER_REMOVED')
+          PY
+      - name: Publish scoped calendar move with guarded live baselines and rollback
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib,hashlib
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              files={
+                'personal-day-feature.js':('new/transfer/personal-day-original.js','new/transfer/personal-day-feature.js'),
+                'app.js':('new/transfer/baseline-app.js','new/transfer/app.js'),
+                'monthly-report/report.js':('old/monthly-report/report.js','new/monthly-report/report.js'),
+                'monthly-report/index.html':('old/monthly-report/index.html','new/monthly-report/index.html')
+              }
+              before={};after={}
+              for target,(oldfile,newfile) in files.items():
+                  live=read(root+target);old=pathlib.Path(oldfile).read_bytes();new=pathlib.Path(newfile).read_bytes()
+                  assert live in (old,new),'LIVE_FILE_CHANGED: '+target
+                  before[target]=live;after[target]=new
+              live=read(root+'index.html')
+              assert hashlib.sha256(live).hexdigest()=='d7cec0f4026d549dca0a816413c1aa5f98faa999a1110e33f569ace6a1b73cf8','LIVE_HOME_CHANGED'
+              a=b'app.js?v=day-bonus-note-20261226';b=b'app.js?v=calendar-moved-20261228'
+              assert live.count(a)==1,'HOME_MARKER_CHANGED'
+              before['index.html']=live;after['index.html']=live.replace(a,b,1)
+              live=read(root+'day.html')
+              assert hashlib.sha256(live).hexdigest()=='164a0fe4f58d1f7008f5f1e9b58c1e3d9fca9470b3524c23b8cef7dc0c3e6c1a','LIVE_DAY_PAGE_CHANGED'
+              a=b'personal-day-feature.js?v=day-local-20261130';b=b'personal-day-feature.js?v=calendar-moved-20261228'
+              assert live.count(a)==1,'DAY_MARKER_CHANGED'
+              before['day.html']=live;after['day.html']=live.replace(a,b,1)
+              order=['personal-day-feature.js','app.js','monthly-report/report.js','monthly-report/index.html','day.html','index.html']
+              for target in order:
+                  b=backup+'before-calendar-transfer-'+target.replace('/','-')
+                  existing=read(b)
+                  if existing is None:
+                      f.storbinary('STOR '+b,io.BytesIO(before[target]))
+                      assert read(b)==before[target]
+                  else:assert existing==before[target],'BACKUP_MISMATCH: '+target
+              for target in order:
+                  temp=root+target+'.calendar-transfer-stage'
+                  assert read(temp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+temp,io.BytesIO(after[target]))
+                  assert read(temp)==after[target]
+              applied=[]
+              try:
+                  for target in order:
+                      f.rename(root+target+'.calendar-transfer-stage',root+target)
+                      applied.append(target)
+                      assert read(root+target)==after[target],'VERIFY_FAILED: '+target
+              except Exception:
+                  for target in reversed(applied):
+                      temp=root+target+'.calendar-transfer-rollback'
+                      f.storbinary('STOR '+temp,io.BytesIO(before[target]))
+                      assert read(temp)==before[target]
+                      f.rename(temp,root+target)
+                      assert read(root+target)==before[target]
+                  raise
+              print('CALENDAR_TRANSFER_FILES_PUBLISHED',flush=True)
+          PY
+      - name: Verify published monthly and day files
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen,Request
+          from urllib.error import HTTPError
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          base='https://'+host
+          def get(path):
+              with urlopen(Request(base+path,headers={'Cache-Control':'no-cache'}),timeout=30) as r:return r.read()
+          day=get('/personal-day-feature.js?v=calendar-moved-20261228')
+          assert b'export { realMonthCalendar as renderMonthlyCalendar }' in day
+          assert b'result.insertAdjacentHTML("beforeend", monthCalendar(birth))' not in day
+          assert b'await loadPersonalDay(birth)' in day
+          app=get('/app.js?v=calendar-moved-20261228')
+          assert b'personal-day-feature.js?v=calendar-moved-20261228' in app
+          homepage=get('/')
+          assert b'app.js?v=calendar-moved-20261228' in homepage
+          page=get('/monthly-report/')
+          assert b'report.js?v=20261228-13' in page and b'show-month-calendar' in page
+          script=get('/monthly-report/report.js?v=20261228-13')
+          assert b'renderMonthlyCalendar' in script and b'numi-monthly-send-bot.php' in script
+          try:
+              with urlopen(base+'/api/numi-monthly-magazine.php',timeout=25) as r:status=r.status
+          except HTTPError as e:status=e.code
+          assert status==401,status
+          print('LIVE_DAY_AND_MONTHLY_CALENDAR_CHECKS_PASSED')
+          PY
