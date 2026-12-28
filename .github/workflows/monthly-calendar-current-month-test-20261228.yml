@@ -1,0 +1,92 @@
+name: Test automatically changing monthly calendar
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-calendar-current-month-test-20261228.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e3eac1d67e1cfaea936bb192bfad6dd02fca12d
+      - name: Verify the day calculation is unchanged
+        run: |
+          node --experimental-default-type=module --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {pathToFileURL} from 'node:url';
+          const old=fs.readFileSync('transfer/personal-day-original.js','utf8');
+          const updated=fs.readFileSync('transfer/personal-day-feature.js','utf8');
+          const removed='    result.insertAdjacentHTML("beforeend", monthCalendar(birth));\n    lastCalendarBirth=birth;\n    bindCalendarOffer();\n    void refreshCalendar();';
+          const expected=old.replace(removed,'')+'\nexport { realMonthCalendar as renderMonthlyCalendar };\n';
+          if(!old.includes(removed)||updated!==expected)throw Error('Day feature changed beyond calendar removal and export');
+          fs.writeFileSync('transfer/old-test.js',old+'\nexport {realMonthCalendar as renderMonthlyCalendar, personalDay as testPersonalDay};\n');
+          fs.writeFileSync('transfer/new-test.js',updated+'\nexport {personalDay as testPersonalDay};\n');
+          const before=await import(pathToFileURL(process.cwd()+'/transfer/old-test.js').href);
+          const after=await import(pathToFileURL(process.cwd()+'/transfer/new-test.js').href);
+          let checked=0;
+          for(let year=1950;year<=2020;year+=5)for(let month=1;month<=12;month+=2)for(let day of [1,9,15,28]){
+            const birth={day,month,year};
+            for(let m=0;m<12;m++){
+              const date=new Date(2027,m,1);
+              if(before.renderMonthlyCalendar(birth,date)!==after.renderMonthlyCalendar(birth,date))throw Error('Calendar changed');
+              for(let d of [1,15,28]){
+                const at=new Date(2027,m,d);
+                if(JSON.stringify(before.testPersonalDay(birth,at))!==JSON.stringify(after.testPersonalDay(birth,at)))throw Error('Daily calculation changed');
+              }
+              checked++;
+            }
+          }
+          console.log('DAY_CALCULATION_AND_CALENDAR_IDENTICAL',checked);
+          JS
+          node --check monthly-report/report.js
+          node --experimental-default-type=module --check transfer/personal-day-feature.js
+      - name: Test calendar uses frozen birth date in month section
+        run: |
+          node --experimental-default-type=module --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          import {pathToFileURL} from 'node:url';
+          const old=fs.readFileSync('transfer/personal-day-original.js','utf8');
+          const removed='    result.insertAdjacentHTML("beforeend", monthCalendar(birth));\n    lastCalendarBirth=birth;\n    bindCalendarOffer();\n    void refreshCalendar();';
+          if(fs.readFileSync('transfer/personal-day-feature.js','utf8')!==old.replace(removed,'')+'\nexport { realMonthCalendar as renderMonthlyCalendar };\n')throw Error('Day source changed');
+          fs.writeFileSync('transfer/calendar-test.js',fs.readFileSync('transfer/personal-day-feature.js','utf8'));
+          const module=await import(pathToFileURL(process.cwd()+'/transfer/calendar-test.js').href);
+          const nodes=new Map();
+          class El {
+            constructor(id=''){this.id=id;this.classes=new Set(id==='month-calendar'?['hidden']:[]);this.classList={add:(s)=>this.classes.add(s),remove:(s)=>this.classes.delete(s),contains:(s)=>this.classes.has(s)};this.events={};this.textContent='';this.innerHTML='';this.attrs={};this.disabled=false;}
+            addEventListener(t,fn){this.events[t]=fn;}
+            setAttribute(k,v){this.attrs[k]=v;}
+            replaceChildren(){} append(){} appendChild(){} scrollIntoView(){}
+          }
+          globalThis.window=globalThis;
+          globalThis.document={getElementById(id){if(!nodes.has(id))nodes.set(id,new El(id));return nodes.get(id)},createElement(){return new El()},createTextNode(x){return x},querySelector(){return null},head:new El()};
+          globalThis.alert=(m)=>{throw Error('Unexpected alert: '+m)};
+          globalThis.fetch=async url=>{
+            if(url.includes('editor-api'))return {ok:false};
+            return {ok:true,json:async()=>({ok:true,state:'open',name:'Тест',birth_date:'09.09.1986',chapters:Array.from({length:10},(_,i)=>({title:'Глава '+i,text:'Текст'}))})};
+          };
+          globalThis.calendarModule=module;
+          let source=fs.readFileSync('monthly-report/report.js','utf8');
+          source=source.replace("await import('/personal-day-feature.js?v=month-calendar-20261228')","await Promise.resolve(globalThis.calendarModule)");
+          vm.runInThisContext(source);
+          await new Promise(resolve=>setTimeout(resolve,30));
+          const button=nodes.get('show-month-calendar'),host=document.getElementById('month-calendar');
+          button.textContent='Важные числа месяца';
+          const RealDate=Date;
+          for(const [year,month] of [[2026,12],[2027,1],[2027,2],[2027,12],[2028,1]]){
+            globalThis.Date=class extends RealDate {
+              constructor(...args){super(...(args.length?args:[year,month-1,15]));}
+            };
+            await button.events.click({currentTarget:button});
+            const expected=module.renderMonthlyCalendar({day:9,month:9,year:1986},new Date(year,month-1,15));
+            if(host.innerHTML!==expected||host.classList.contains('hidden')||button.attrs['aria-expanded']!=='true')throw Error('Incorrect calendar for '+year+'-'+month);
+            await button.events.click({currentTarget:button});
+            if(!host.classList.contains('hidden')||button.attrs['aria-expanded']!=='false')throw Error('Calendar did not close');
+          }
+          globalThis.Date=RealDate;
+          console.log('CURRENT_MONTH_FOLLOWS_EXISTING_CALCULATION_AND_FROZEN_BIRTH');
+          JS
