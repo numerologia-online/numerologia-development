@@ -130,10 +130,10 @@
       const rawName=(payload.name||'').trim();
       const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
       const content=[
-        {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:[0,44,0,75]},
-        {text:'Личный разбор\nмесяца',style:'coverTitle',margin:[0,0,0,28]},
-        {text:'ЯНВАРЬ 2027',style:'coverMonth',margin:[0,0,0,34]},
-        {text:'Деньги · Любовь · Работа · Возможности · Важные решения',style:'tagline',margin:[0,0,0,72]},
+        {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:[0,25,0,50]},
+        {text:'Личный разбор\nмесяца',style:'coverTitle',margin:[0,0,0,22]},
+        {text:'ЯНВАРЬ 2027',style:'coverMonth',margin:[0,0,0,26]},
+        {text:'Деньги · Любовь · Работа · Возможности · Важные решения',style:'tagline',margin:[0,0,0,45]},
         {text:'Подготовлено лично для вас'+(name?' · '+name:'')+'\nДата рождения '+payload.birth_date,style:'recipient',pageBreak:'after'},
         {text:'Содержание',style:'chapterTitle',margin:[0,10,0,22]},
         ...payload.chapters.map((c,i)=>({text:(i+1)+'. '+c.title,style:'toc',margin:[0,0,0,13]})),
@@ -152,21 +152,21 @@
         });
       }
       const doc={
-        pageSize:'A4',pageMargins:[53,62,53,60],content,
+        pageSize:'A4',pageMargins:[58,80,58,90],content,
         images:{cover:coverImage,interior:pageImage},
         background:(page,size)=>({image:page===1?'cover':'interior',width:size.width,height:size.height}),
         styles:{
-          brand:{font:'Storybook',fontSize:11,alignment:'center',color:'#f5dfac',characterSpacing:2},
-          coverTitle:{font:'Storybook',fontSize:34,color:'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
-          coverMonth:{font:'Storybook',fontSize:19,alignment:'center',color:'#f2d394',characterSpacing:2},
-          tagline:{fontSize:10,alignment:'center',color:'#f5efe1'},
-          recipient:{fontSize:11,alignment:'center',color:'#fff8eb',lineHeight:1.7},
-          chapterKicker:{fontSize:10,color:'#a47f43',characterSpacing:1.4},
-          chapterTitle:{font:'Storybook',fontSize:21,color:'#173e43',bold:false,lineHeight:1.25},
-          toc:{fontSize:13,color:'#21473f'},body:{fontSize:11.5,lineHeight:1.5,color:'#293e36',alignment:'left'}
+          brand:{font:'Storybook',fontSize:17,alignment:'center',color:'#f5dfac',characterSpacing:2},
+          coverTitle:{font:'Storybook',fontSize:38,color:'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
+          coverMonth:{font:'Storybook',fontSize:24,alignment:'center',color:'#f2d394',characterSpacing:2},
+          tagline:{fontSize:19,alignment:'center',color:'#f5efe1',lineHeight:1.3},
+          recipient:{fontSize:20,alignment:'center',color:'#fff8eb',lineHeight:1.4},
+          chapterKicker:{fontSize:15,color:'#a47f43',characterSpacing:1.4},
+          chapterTitle:{font:'Storybook',fontSize:27,color:'#173e43',bold:false,lineHeight:1.25},
+          toc:{fontSize:20,color:'#21473f'},body:{fontSize:22,lineHeight:1.4,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},
-        footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:8,color:'#8b8b83',margin:[0,17,0,0]}),
+        footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
       const blob=await new Promise((resolve,reject)=>{
