@@ -1,4 +1,5 @@
 name: Repair monthly magazine Gemini editor
+# Owner verification for personalized important-date preview
 # Enforce editorial 20k-character minimum for subsequent magazines
 # Final editorial prompt update: 30-40k characters and literary depth
 # Final journal prompt revision: long-form personal editorial magazine 30k-40k characters
