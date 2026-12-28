@@ -89,6 +89,8 @@ try{
     if($calendarYear!==2027||$calendarMonth<1||$calendarMonth>12)mmReply(400,['ok'=>false,'error'=>'CALENDAR_RANGE']);
     $monthNames=['','январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
     $monthLabel=$monthNames[$calendarMonth];
+    $monthGenitive=['','января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+    $chapters[0]='Главная история '.$monthGenitive[$calendarMonth];
     [$personalMonth,$source]=mmSource($personalYear,$calendarMonth);
     $path=mmPath($personalYear,$calendarYear,$calendarMonth);
     $draft=is_file($path)?json_decode((string)file_get_contents($path),true):null;
