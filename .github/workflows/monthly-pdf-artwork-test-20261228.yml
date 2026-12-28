@@ -47,8 +47,10 @@ jobs:
           };
           global.alert=(message)=>{failed(Error(message));};
           global.FileReader=class {readAsDataURL(blob){blob.arrayBuffer().then(b=>{this.result='data:'+blob.type+';base64,'+Buffer.from(b).toString('base64');this.onload();}).catch(e=>{if(this.onerror)this.onerror(e)});}};
-          const chapters=Array.from({length:10},(_,i)=>({title:'История месяца '+(i+1),text:'Снежный январь открывает новые возможности. '.repeat(60)+'\\n\\n'+'Это пример для проверки оформления. '.repeat(40)}));
-          const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:[{category:'Важные встречи',dates:['01.01.2027'],text:'Проверьте планы.'}]};
+          const journal=JSON.parse(fs.readFileSync('data/monthly-magazine/2027-01-2-3.json','utf8'));
+          const dates=JSON.parse(fs.readFileSync('data/monthly-magazine/dates-2027-01-2-3.json','utf8'));
+          const chapters=Array.from({length:10},(_,i)=>journal.chapters[String(i)]);
+          const fixture={ok:true,state:'open',name:'Пользователь',birth_date:'09.09.1986',chapters,important_dates:dates.groups};
           global.fetch=async (url)=>{
             if(url.includes('editor-api'))return {ok:false};
             if(url.startsWith('/api/'))return {ok:true,json:async()=>fixture};
