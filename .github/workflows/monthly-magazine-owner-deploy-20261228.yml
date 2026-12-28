@@ -1,0 +1,90 @@
+name: Publish isolated monthly magazine owner editor
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/monthly-magazine-owner-deploy-20261228.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PHP and expected owner-only scope
+        run: |
+          php -l monthly-magazine/editor-api.php
+          python3 - <<'PY'
+          from pathlib import Path
+          php=Path('monthly-magazine/editor-api.php').read_text()
+          html=Path('monthly-magazine/index.html').read_text()
+          assert "naTestOwner($account)" in php
+          assert "ORIGIN_DENIED" in php
+          assert "moment-love001.php" in php
+          assert "google/gemini-3-flash-preview" in php
+          assert "monthly-magazine-drafts" in php
+          assert "Большой разбор месяца" in html
+          print("SOURCE_CHECKS_PASSED")
+          PY
+      - name: Publish only new owner editor files over FTPS
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os
+          from pathlib import Path
+          assert os.environ.get('FTP_USER') and os.environ.get('FTP_PASSWORD'), 'FTP_CREDENTIALS_NOT_CONFIGURED'
+          sources={
+             'index.html':Path('monthly-magazine/index.html').read_bytes(),
+             'editor-api.php':Path('monthly-magazine/editor-api.php').read_bytes()
+          }
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online'
+              folder=root+'/monthly-magazine'
+              try:f.mkd(folder)
+              except ftplib.error_perm as e:
+                  if not str(e).startswith('550'):raise
+              def read(p):
+                  out=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,out.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return out.getvalue()
+              # Avoid overwriting any unfamiliar existing site files.
+              for name,data in sources.items():
+                  existing=read(folder+'/'+name)
+                  assert existing is None or existing==data, 'REFUSE_OVERWRITE_EXISTING_'+name
+              for name,data in sources.items():
+                  target=folder+'/'+name
+                  if read(target)==data:continue
+                  temp=folder+'/'+name+'.uploading'
+                  assert read(temp) is None, 'UNEXPECTED_STAGING_FILE_'+name
+                  f.storbinary('STOR '+temp,io.BytesIO(data))
+                  assert read(temp)==data, 'STAGING_MISMATCH_'+name
+                  f.rename(temp,target)
+                  assert read(target)==data, 'DEPLOY_MISMATCH_'+name
+              print('MONTHLY_MAGAZINE_EDITOR_FILES_PUBLISHED; NO_EXISTING_SITE_FILES_MODIFIED',flush=True)
+          PY
+      - name: Check public website and guest access
+        run: |
+          python3 -u - <<'PY'
+          from urllib.request import Request,urlopen
+          from urllib.error import HTTPError
+          host='нумерология-онлайн.рф'.encode('idna').decode()
+          base='https://'+host+'/monthly-magazine/'
+          for url,expected in [(base+'index.html',200),(base+'editor-api.php?personal_year=1',403)]:
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r:
+                      code=r.status
+              except HTTPError as e:code=e.code
+              assert code==expected,(url,code,expected)
+          print('EDITOR_VISIBLE; GUEST_API_ACCESS_DENIED',flush=True)
+          PY
