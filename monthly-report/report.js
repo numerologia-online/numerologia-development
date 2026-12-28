@@ -95,10 +95,11 @@
       reader.readAsDataURL(blob);
     });
   }
-  async function savePdf(event){
-    if(!payload)return;
-    const btn=event.currentTarget,old=btn.textContent;btn.disabled=true;btn.textContent='Готовим PDF…';
-    try{
+  let preparedPdf=null, preparingPdf=null, preparedUrl=null;
+  async function createMonthlyPdf(){
+    if(preparedPdf)return preparedPdf;
+    if(preparingPdf)return preparingPdf;
+    preparingPdf=(async()=>{
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
       const [coverImage,pageImage,serifData]=await Promise.all([
         assetDataUrl('/monthly-report/assets/january-2027-cover.jpg'),
@@ -162,25 +163,71 @@
           });
         }catch(error){clearTimeout(timeout);reject(error);}
       });
-      const url=URL.createObjectURL(blob);
+      return blob;
+    })();
+    try{preparedPdf=await preparingPdf;return preparedPdf;}
+    catch(error){pdfPromise=null;throw error;}
+    finally{preparingPdf=null;}
+  }
+  function telegramInitData(){
+    const direct=window.Telegram?.WebApp?.initData;
+    if(typeof direct==='string'&&direct)return direct;
+    try{return new URLSearchParams(window.location.hash.replace(/^#/, '')).get('tgWebAppData')||'';}
+    catch(_){return '';}
+  }
+  function botStatus(text){
+    for(const id of ['pdf-bot-status','pdf-bot-status-bottom'])$(id).textContent=text;
+  }
+  async function savePdf(event){
+    if(!payload)return;
+    const btn=event.currentTarget,old=btn.textContent;btn.disabled=true;btn.textContent='Готовим PDF…';
+    try{
+      const blob=await createMonthlyPdf();
+      if(!preparedUrl)preparedUrl=URL.createObjectURL(blob);
       for(const id of ['download-pdf','download-pdf-bottom']){
         const original=$(id);
         const previous=document.getElementById(id+'-ready');
         if(previous)previous.remove();
         const link=document.createElement('a');
         link.id=id+'-ready';link.className=original.className;
-        link.href=url;link.download='Личный-разбор-январь-2027.pdf';
+        link.href=preparedUrl;link.download='Личный-разбор-январь-2027.pdf';
         link.textContent='Открыть готовый PDF';
         original.insertAdjacentElement('afterend',link);
         original.style.display='none';
       }
+    }catch(error){alert('Не удалось подготовить PDF. Проверьте соединение и попробуйте ещё раз.');}
+    finally{btn.disabled=false;btn.textContent=old;}
+  }
+  async function sendPdfToBot(event){
+    if(!payload)return;
+    const signed=telegramInitData();
+    if(!signed){botStatus('Чтобы отправить разбор в бот, откройте сайт через нашего Telegram-бота.');return;}
+    const btn=event.currentTarget,old=btn.textContent;
+    btn.disabled=true;btn.textContent='Готовим PDF…';botStatus('');
+    try{
+      const blob=await createMonthlyPdf();
+      btn.textContent='Отправляем PDF…';
+      const response=await fetch('/api/numi-monthly-send-bot.php',{
+        method:'POST',credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/pdf','X-Monthly-Bot':'1','X-Telegram-Init-Data':signed},
+        body:blob
+      });
+      let result=null;try{result=await response.json();}catch(_){}
+      if(!response.ok||result?.ok!==true){
+        if(result?.error==='TELEGRAM')throw new Error('TELEGRAM');
+        throw new Error('DELIVERY');
+      }
+      botStatus('PDF отправлен в бот. Откройте чат с ботом, чтобы скачать файл.');
     }catch(error){
-      pdfPromise=null;
-      alert('Не удалось подготовить PDF. Проверьте соединение и попробуйте ещё раз.');
+      botStatus(error?.message==='TELEGRAM'
+        ?'Не удалось подтвердить Telegram. Откройте сайт через нашего бота и попробуйте ещё раз.'
+        :'Не удалось отправить PDF в бот. Откройте чат с ботом, нажмите «Начать» и попробуйте ещё раз.');
     }finally{btn.disabled=false;btn.textContent=old;}
   }
   $('download-pdf').addEventListener('click',savePdf);
   $('download-pdf-bottom').addEventListener('click',savePdf);
+  $('pdf-send-bot').addEventListener('click',sendPdfToBot);
+  $('pdf-send-bot-bottom').addEventListener('click',sendPdfToBot);
   fetch('/monthly-magazine/editor-api.php?check=1',{credentials:'same-origin',cache:'no-store'})
     .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.owner===true)$('owner-editor-link').classList.remove('hidden');}).catch(()=>{});
   request().then(handle).catch(()=>showState('Временно недоступно','Не удалось проверить подписку. Попробуйте позже.'));
