@@ -74,7 +74,7 @@ jobs:
           source=source.replace("await import('/personal-day-feature.js?v=month-calendar-20261228')","await Promise.resolve(globalThis.calendarModule)");
           vm.runInThisContext(source);
           await new Promise(resolve=>setTimeout(resolve,30));
-          const button=nodes.get('show-month-calendar'),host=nodes.get('month-calendar');
+          const button=nodes.get('show-month-calendar'),host=document.getElementById('month-calendar');
           button.textContent='Важные числа месяца';
           await button.events.click({currentTarget:button});
           const expected=module.renderMonthlyCalendar({day:9,month:9,year:1986},new Date(2027,0,1));
