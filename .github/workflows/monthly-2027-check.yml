@@ -25,3 +25,5 @@ jobs:
           PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
 
 # Check the complete staged changes.
+
+# Recheck all calendar months.
