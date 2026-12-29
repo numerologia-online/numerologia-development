@@ -1,0 +1,23 @@
+name: Verify 2027 monthly work
+on:
+  push:
+    branches: [monthly-2027-readiness]
+    paths: ['.github/workflows/monthly-2027-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -l account-service/public/numi-monthly-magazine.php
+          php -l account-service/public/numi-monthly-send-bot.php
+          php -l monthly-magazine/editor-api.php
+          php monthly-report/tests/january-cycle.test.php
+          node --check monthly-report/report.js
+          node monthly-report/tests/auto-entry.cjs
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/monthly-pdf-check" --no-audit --no-fund --omit=optional pdfmake@0.2.20 pdfjs-dist@4.10.38
+          PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
