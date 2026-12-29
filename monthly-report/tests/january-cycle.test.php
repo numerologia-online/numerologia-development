@@ -101,3 +101,26 @@ for($birthYear=1980;$birthYear<=1988;$birthYear++)for($birthMonth=1;$birthMonth<
     }
 }
 echo "PASS all months and birthday dates: $count\n";
+
+// Exercise the real endpoint for every 2027 month with a simulated Moscow clock.
+for($calendarMonth=1;$calendarMonth<=12;$calendarMonth++){
+    $date=sprintf('2027-%02d-08',$calendarMonth);
+    $testSource=str_replace("new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'))", "new DateTimeImmutable('$date',new DateTimeZone('Europe/Moscow'))", $source);
+    file_put_contents($root.'/www/site/api/numi-monthly-magazine.php',$testSource);
+    [$py,$pm]=numiMonthlyLink('1986-09-09',2027,$calendarMonth);
+    $file=$root.'/private/numi-account-20261031/monthly-magazine/'.sprintf('2027-%02d-%d-%d.json',$calendarMonth,$py,$pm);
+    if($calendarMonth!==1){
+        $answer=json_decode((string)shell_exec('TEST_METHOD=POST TEST_CLAIM=0 '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($runner)),true);
+        if(($answer['state']??null)!=='content_pending')throw new RuntimeException('MISSING_CONTENT_STATE_'.$calendarMonth);
+        $chapters=[];
+        for($i=0;$i<10;$i++)$chapters[(string)$i]=['title'=>"$py-$pm",'text'=>str_repeat('a',700)];
+        file_put_contents($file,json_encode(['calendar_year'=>2027,'calendar_month'=>$calendarMonth,'personal_year'=>$py,'personal_month'=>$pm,'chapters'=>$chapters]));
+    }
+    foreach([['GET','1'],['POST','0']] as [$method,$claim]){
+        $cmd='TEST_METHOD='.escapeshellarg($method).' TEST_CLAIM='.escapeshellarg($claim).' '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($runner);
+        $answer=json_decode((string)shell_exec($cmd),true);
+        if(($answer['state']??null)!=='open'||($answer['calendar_month']??null)!==$calendarMonth
+          ||($answer['chapters'][0]['title']??null)!=="$py-$pm")throw new RuntimeException('MONTH_API_FAILED_'.$calendarMonth);
+    }
+}
+echo "PASS endpoint with frozen date, missing content and all twelve months\n";
