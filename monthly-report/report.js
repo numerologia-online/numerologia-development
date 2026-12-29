@@ -126,12 +126,14 @@
         {text:'ЯНВАРЬ 2027',style:'coverMonth',margin:[0,0,0,22]},
         {text:'Деньги · Любовь · Работа\nВозможности · Важные решения',style:'tagline',margin:[0,0,0,20]},
         {text:'Подготовлено лично для вас'+(name?' · '+name:'')+'\nДата рождения '+payload.birth_date,style:'recipient',pageBreak:'after'},
-        {text:'Содержание',style:'chapterTitle',margin:[0,10,0,22]},
+        {text:'Содержание',style:'tocTitle',margin:[0,10,0,22]},
         ...payload.chapters.map((c,i)=>({text:(i+1)+'. '+c.title,style:'toc',margin:[0,0,0,13]})),
       ];
       payload.chapters.forEach((c,i)=>{
-        content.push({text:'ГЛАВА '+(i+1),style:'chapterKicker',margin:[0,22,0,0]});
-        content.push({text:c.title,style:'chapterTitle',margin:[0,5,0,22]});
+        content.push({stack:[
+          {text:'ГЛАВА '+(i+1),style:'chapterKicker',margin:[0,22,0,0]},
+          {text:c.title,style:'chapterTitle',margin:[0,5,0,22]}
+        ],unbreakable:true,...(i===0?{pageBreak:'before'}:{})});
         content.push(...paragraphBlocks(c.text));
       });
       const doc={
@@ -144,9 +146,10 @@
           coverMonth:{font:'Storybook',fontSize:29,alignment:'center',color:'#f2d394',characterSpacing:2},
           tagline:{fontSize:21,bold:true,alignment:'center',color:'#ffffff',lineHeight:1.25},
           recipient:{fontSize:22,bold:true,alignment:'center',color:'#ffffff',lineHeight:1.35},
-          chapterKicker:{fontSize:15,color:'#a47f43',characterSpacing:1.4},
-          chapterTitle:{font:'Storybook',fontSize:27,color:'#173e43',bold:false,lineHeight:1.25},
-          toc:{fontSize:20,color:'#21473f'},body:{fontSize:22,lineHeight:1.4,color:'#293e36',alignment:'left'}
+          tocTitle:{font:'Storybook',fontSize:40,color:'#173e43',lineHeight:1.2},
+          chapterKicker:{fontSize:19,color:'#a47f43',characterSpacing:1.4},
+          chapterTitle:{font:'Storybook',fontSize:33,color:'#173e43',bold:false,lineHeight:1.25},
+          toc:{fontSize:22,color:'#21473f'},body:{fontSize:24,lineHeight:1.4,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},
         footer:(current,total)=>current===1?({text:'Всего страниц: '+total,alignment:'center',fontSize:12,bold:true,color:'#164334',margin:[0,17,0,0]}):({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
