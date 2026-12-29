@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+// Exercise the actual pure helper without loading the production API or its account services.
+$source=file_get_contents('account-service/public/numi-monthly-magazine.php');
+$start=strpos($source,'function numiJanuaryLink(');
+$end=strpos($source,"\ntry {",$start);
+if($start===false||$end===false)throw new RuntimeException('HELPER_MISSING');
+eval(substr($source,$start,$end-$start));
+function referenceReduce(int $n): int {
+    while($n>9){$sum=0;foreach(str_split((string)$n) as $digit)$sum+=(int)$digit;$n=$sum;}
+    return $n ?: 9;
+}
+function yearReference(int $day,int $month): array {
+    $reference=new DateTimeImmutable('2027-01-01',new DateTimeZone('UTC'));
+    $birthday=new DateTimeImmutable(sprintf('2027-%02d-%02d',$month,$day),new DateTimeZone('UTC'));
+    $year=$reference < $birthday ? 2026 : 2027;
+    $yearDigits=array_sum(array_map('intval',str_split((string)$year)));
+    $personal=referenceReduce($day+$month+$yearDigits);
+    return [$personal,referenceReduce($personal+1)];
+}
+if(numiJanuaryLink('1986-09-09')!==[1,2])throw new RuntimeException('SEPTEMBER_EXAMPLE');
+if(numiJanuaryLink('1986-01-01')!==yearReference(1,1))throw new RuntimeException('FIRST_JANUARY');
+if(numiJanuaryLink('1986-01-02')!==yearReference(2,1))throw new RuntimeException('SECOND_JANUARY');
+$count=0;
+for($year=1950;$year<=2020;$year+=5)for($month=1;$month<=12;$month++)for($day=1;$day<=31;$day++){
+    if(!checkdate($month,$day,$year))continue;
+    $actual=numiJanuaryLink(sprintf('%04d-%02d-%02d',$year,$month,$day));
+    if($actual!==yearReference($day,$month))throw new RuntimeException('MISMATCH '.$day.'.'.$month.'.'.$year);
+    $count++;
+}
+if(!str_contains($source,"numiJanuaryLink((string)\$claim['birth_date'])"))throw new RuntimeException('FROZEN_DATE_NOT_USED');
+echo "PASS year-aligned January cycles and birthdays: $count\n";
+
+$root=sys_get_temp_dir().'/numi-monthly-'.bin2hex(random_bytes(6));
+mkdir($root.'/www/site/api',0777,true);
+mkdir($root.'/private/numi-account-20261031/monthly-magazine',0777,true);
+file_put_contents($root.'/www/site/api/numi-monthly-magazine.php',$source);
+$core= <<<'CORE'
+<?php
+function naHeaders(){}
+function naReply($code,$data){echo json_encode($data);exit;}
+function naCurrent($db){return ['id'=>'test','birth_date'=>'1986-09-09','display_name'=>'Test'];}
+function naTestOwner($account){return true;}
+function naAllowedOrigins(){return [];}
+class MockStatement {
+    public function execute($a){}
+    public function fetchColumn(){return 1;}
+    public function fetch($mode){return getenv('TEST_CLAIM')==='1' ? ['birth_date'=>'1986-09-09','personal_year'=>2,'personal_month'=>3] : false;}
+}
+class MockDatabase {
+    public function exec($q){}
+    public function prepare($q){return new MockStatement();}
+}
+function naDB(){return new MockDatabase();}
+if(!function_exists('mb_strlen')){function mb_strlen($s){return strlen($s);}}
+CORE;
+file_put_contents($root.'/private/numi-account-20261031/core.php',$core);
+for($year=1;$year<=9;$year++){
+    $month=$year===9?1:$year+1;$chapters=[];
+    for($i=0;$i<10;$i++)$chapters[(string)$i]=['title'=>"$year-$month",'text'=>str_repeat('a',700)];
+    file_put_contents($root."/private/numi-account-20261031/monthly-magazine/2027-01-$year-$month.json",json_encode(['personal_year'=>$year,'personal_month'=>$month,'chapters'=>$chapters]));
+}
+$runner=$root.'/run.php';
+file_put_contents($runner,'<?php $_SERVER["REQUEST_METHOD"]=getenv("TEST_METHOD");require __DIR__."/www/site/api/numi-monthly-magazine.php";');
+foreach([['GET','1','open'],['GET','0','ready_to_open'],['POST','0','open']] as [$method,$claim,$expected]){
+    $cmd='TEST_METHOD='.escapeshellarg($method).' TEST_CLAIM='.escapeshellarg($claim).' '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($runner);
+    $answer=json_decode((string)shell_exec($cmd),true);
+    if(($answer['state']??null)!==$expected)throw new RuntimeException('API_STATE_FAILED '.$method.' '.$claim);
+    if($expected==='open'&&(($answer['birth_date']??null)!=='09.09.1986'||($answer['chapters'][0]['title']??null)!=='1-2'))throw new RuntimeException('FROZEN_DATE_API_FAILED');
+}
+echo "PASS old frozen claim and owner GET/POST use correct journal\n";
+

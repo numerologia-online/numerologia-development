@@ -6,6 +6,7 @@ on:
       - 'monthly-report/index.html'
       - 'monthly-report/report.js'
       - 'monthly-report/assets/monthly-winter-branches.webp'
+      - 'account-service/public/numi-monthly-magazine.php'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,10 +21,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - name: Check monthly entry and PDF flow
+      - name: Check monthly entry, PDF and cycle
         run: |
           node --check monthly-report/report.js
           node monthly-report/tests/auto-entry.cjs
+          php -l account-service/public/numi-monthly-magazine.php
+          php monthly-report/tests/january-cycle.test.php
       - name: Publish only checked monthly files
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
@@ -31,12 +34,16 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,pathlib,subprocess
-          files=['monthly-report/report.js','monthly-report/index.html']
-          asset='monthly-report/assets/monthly-winter-branches.webp'
-          rootpath=pathlib.Path('.')
-          old={p:subprocess.check_output(['git','show','HEAD^:'+p]) for p in files}
-          new={p:(rootpath/p).read_bytes() for p in files+[asset]}
+          import ftplib,ssl,io,os,pathlib,subprocess,json
+          files={
+              'api/numi-monthly-magazine.php':'account-service/public/numi-monthly-magazine.php',
+              'monthly-report/report.js':'monthly-report/report.js',
+              'monthly-report/index.html':'monthly-report/index.html',
+              'monthly-report/assets/monthly-winter-branches.webp':'monthly-report/assets/monthly-winter-branches.webp',
+          }
+          old={p:subprocess.check_output(['git','show','HEAD^:'+src]) for p,src in files.items()}
+          new={p:pathlib.Path(src).read_bytes() for p,src in files.items()}
+          changed=[p for p in files if old[p]!=new[p]]
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
@@ -51,25 +58,46 @@ jobs:
                       if str(e).startswith('550'):return None
                       raise
                   return b.getvalue()
-              before={p:read(root+p) for p in files+[asset]}
-              for p in files:
+              before={p:read(root+p) for p in changed}
+              for p in changed:
                   assert before[p] in (old[p],new[p]),'LIVE_MONTHLY_FILE_CHANGED: '+p
-              assert before[asset] in (None,new[asset]),'EXISTING_ARTWORK_DIFFERS'
-              for p in files:
-                  b=backup+'before-monthly-screen-'+os.environ['RUN_ID']+'-'+p.replace('/','-')
+              if 'api/numi-monthly-magazine.php' in changed:
+                  year=read(root+'year-feature.js')
+                  assert year is not None,'YEAR_SOURCE_MISSING'
+                  checks=[
+                    b'while (number > 9) number = String(number).split("").reduce((sum, digit) => sum + Number(digit), 0);',
+                    b'return number || 9;',
+                    b'const personalYear = (date, reportYear) => reduce(date.getUTCDate() + date.getUTCMonth() + 1 + String(reportYear).split("").reduce((sum, digit) => sum + Number(digit), 0));',
+                    b'const personalMonth = (yearEnergy, calendarMonth) => reduce(yearEnergy + calendarMonth);',
+                    b'const energyBeforeBirthday = personalYear(birthDate, reportYearValue - 1);',
+                    b'const energyAfterBirthday = personalYear(birthDate, reportYearValue);',
+                    b'const monthYearEnergy = isBeforeBirthdayMonth ? energyBeforeBirthday : energyAfterBirthday;',
+                    b'const beforeMonthEnergy = personalMonth(energyBeforeBirthday, calendarMonth);',
+                    b'const afterMonthEnergy = personalMonth(energyAfterBirthday, calendarMonth);',
+                  ]
+                  assert all(x in year for x in checks),'LIVE_YEAR_CALCULATION_DIFFERS'
+                  for py in range(1,10):
+                      pm=py+1 if py<9 else 1
+                      data=read(backup+f'2027-01-{py}-{pm}.json')
+                      assert data is not None,'JOURNAL_MISSING'
+                      j=json.loads(data)
+                      assert j.get('personal_year')==py and j.get('personal_month')==pm,'JOURNAL_LINK_MISMATCH'
+                      c=j.get('chapters',{})
+                      assert len(c)==10 and all(isinstance(c.get(str(i),{}).get('text'),str) and len(c[str(i)]['text'])>=650 for i in range(10)),'JOURNAL_CHAPTER_INVALID'
+                  print('LIVE_YEAR_FORMULA_AND_NINE_JOURNALS_VERIFIED',flush=True)
+              for p in changed:
+                  if before[p]==new[p]:continue
+                  b=backup+'before-monthly-'+os.environ['RUN_ID']+'-'+p.replace('/','-')
                   assert read(b) is None,'BACKUP_EXISTS'
                   f.storbinary('STOR '+b,io.BytesIO(before[p]))
                   assert read(b)==before[p]
-              order=[asset]+files
-              for p in order:
-                  if before[p]==new[p]:continue
                   temp=root+p+'.monthly-staged-'+os.environ['RUN_ID']
                   assert read(temp) is None,'STAGING_EXISTS'
                   f.storbinary('STOR '+temp,io.BytesIO(new[p]))
                   assert read(temp)==new[p],'STAGE_MISMATCH: '+p
               applied=[]
               try:
-                  for p in order:
+                  for p in changed:
                       if before[p]==new[p]:continue
                       assert read(root+p)==before[p],'LIVE_FILE_CHANGED_DURING_PUBLISH: '+p
                       f.rename(root+p+'.monthly-staged-'+os.environ['RUN_ID'],root+p)
@@ -77,7 +105,6 @@ jobs:
                       assert read(root+p)==new[p],'PUBLISHED_FILE_MISMATCH: '+p
               except Exception:
                   for p in reversed(applied):
-                      if before[p] is None:continue
                       assert read(root+p)==new[p],'ROLLBACK_STOPPED_FILE_CHANGED: '+p
                       temp=root+p+'.monthly-rollback-'+os.environ['RUN_ID']
                       f.storbinary('STOR '+temp,io.BytesIO(before[p]))
@@ -85,6 +112,6 @@ jobs:
                       f.rename(temp,root+p)
                       assert read(root+p)==before[p]
                   raise
-              for p in order:assert read(root+p)==new[p],'FINAL_CHECK_FAILED: '+p
-              print('MONTHLY_SCREEN_PUBLISHED_AND_VERIFIED')
+              for p in changed:assert read(root+p)==new[p],'FINAL_CHECK_FAILED: '+p
+              print('MONTHLY_CHANGED_FILES_PUBLISHED_AND_VERIFIED',flush=True)
           PY

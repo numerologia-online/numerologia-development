@@ -12,6 +12,22 @@ header('Pragma: no-cache');
 header('X-Robots-Tag: noindex, nofollow, noarchive');
 header('X-Content-Type-Options: nosniff');
 
+// One cycle for January: take the cycle in effect on 1 January.
+function numiJanuaryLink(string $date): array {
+    if (!preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $date, $parts)
+        || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
+        throw new RuntimeException('MAGAZINE_INVALID_BIRTH');
+    }
+    $reduce = static function(int $value): int {
+        while ($value > 9) $value = array_sum(array_map('intval', str_split((string)$value)));
+        return $value ?: 9;
+    };
+    $cycleYear = ((int)$parts[2] === 1 && (int)$parts[3] === 1) ? 2027 : 2026;
+    $yearDigits = array_sum(array_map('intval', str_split((string)$cycleYear)));
+    $personalYear = $reduce((int)$parts[3] + (int)$parts[2] + $yearDigits);
+    return [$personalYear, $reduce($personalYear + 1)];
+}
+
 try {
     if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true)) {
         naReply(405, ['ok'=>false,'error'=>'METHOD_NOT_ALLOWED']);
@@ -82,20 +98,11 @@ try {
     $select->execute([(string)$account['id']]);
     $claim=$select->fetch(PDO::FETCH_ASSOC);
     if (!$claim && $mode==='open' && $ownerPreview) {
-        $reduce=static function(int $v): int {
-            while($v>9)$v=array_sum(array_map('intval',str_split((string)$v)));
-            return $v?:9;
-        };
-        $personalYear=$reduce((int)$m[3]+(int)$m[2]+2+0+2+7);
-        $claim=['birth_date'=>$birth,'personal_year'=>$personalYear,'personal_month'=>$reduce($personalYear+1)];
+        [$personalYear,$personalMonth]=numiJanuaryLink($birth);
+        $claim=['birth_date'=>$birth,'personal_year'=>$personalYear,'personal_month'=>$personalMonth];
     }
     if (!$claim && $mode==='open') {
-        $reduce=static function(int $v): int {
-            while($v>9)$v=array_sum(array_map('intval',str_split((string)$v)));
-            return $v?:9;
-        };
-        $personalYear=$reduce((int)$m[3]+(int)$m[2]+2+0+2+7);
-        $personalMonth=$reduce($personalYear+1);
+        [$personalYear,$personalMonth]=numiJanuaryLink($birth);
         $insert=$db->prepare("INSERT IGNORE INTO numi_monthly_magazine_claims
             (account_id,calendar_year,calendar_month,birth_date,personal_year,personal_month)
             VALUES (?,2027,1,?,?,?)");
@@ -105,8 +112,8 @@ try {
     }
 
     if (!$claim)naReply(200,['ok'=>true,'state'=>'ready_to_open']);
-    $py=(int)$claim['personal_year'];
-    $pm=(int)$claim['personal_month'];
+    // Derive from the original frozen birth date, including claims made before this fix.
+    [$py,$pm]=numiJanuaryLink((string)$claim['birth_date']);
     if($py<1||$py>9||$pm<1||$pm>9)throw new RuntimeException('MAGAZINE_INVALID_CLAIM');
     $file=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine/2027-01-'.$py.'-'.$pm.'.json';
     if(!is_file($file))throw new RuntimeException('MAGAZINE_CONTENT_NOT_INSTALLED');
