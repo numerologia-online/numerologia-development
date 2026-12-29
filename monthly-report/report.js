@@ -3,7 +3,7 @@
   const api='/api/numi-monthly-magazine.php';
   const $=id=>document.getElementById(id);
   const state=$('state'),title=$('state-title'),message=$('state-text'),actions=$('state-actions');
-  let payload=null,pdfPromise=null;
+  let payload=null,pdfPromise=null,autoOpenRequested=false;
   function showState(heading,text,links=[]){
     state.classList.remove('hidden');$('journal').classList.add('hidden');
     title.textContent=heading;message.textContent=text;actions.replaceChildren();
@@ -33,11 +33,11 @@
       case 'birth_required':
         showState('Укажите дату рождения','Введите дату рождения в личном кабинете и сохраните её. Журнал будет создан только для этой даты.',[{title:'Перейти в личный кабинет',href:'/'}]);return;
       case 'ready_to_open':
-        showState('Ваш январский журнал','Один личный разбор за месяц по дате рождения, сохранённой в личном кабинете.');
-        button('Открыть личный разбор января',openJournal);return;
+        if(autoOpenRequested){showState('Не удалось открыть журнал','Попробуйте обновить страницу.');return;}
+        autoOpenRequested=true;void openJournal();return;
       case 'open':
         if(!Array.isArray(data.chapters)||data.chapters.length!==10)throw new Error('Не удалось загрузить главы.');
-        payload=data;render();return;
+        payload=data;render();void createMonthlyPdf().catch(()=>{});return;
       default:showState('Временно недоступно','Пожалуйста, попробуйте открыть журнал позже.');
     }
   }
