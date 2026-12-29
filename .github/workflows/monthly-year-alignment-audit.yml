@@ -1,4 +1,4 @@
-name: Audit monthly and yearly source alignment
+name: Compare published monthly and yearly source hashes
 on:
   push:
     branches: [main]
@@ -8,32 +8,51 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Compare live code hashes and version markers
+      - name: Compare authorized source hashes without printing text
         env:
           FTP_USER: ${{ secrets.REG_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,hashlib,base64
+          import ftplib,ssl,io,os,hashlib
+          expected_month=["5ca98e02a8d4b291a2167acf226d7e1af222ef56","429988dcde0254ce15c9c47a255335239ab13dda","436dd7c3f0a5aa1ce9405761021b1a237da74a33","f06aee9ec3c3835e25a46d8f6d9895884bd8ec2e","e2d18b1c0a42e3bc7c1397bd0f37602c5855a6e4","36a31536a0091ade24bae34a08cb8f60f8ed99be","8e41b41ed1a366df98f5dc0ee53c2315b2ea9b3d","75c21610d27b91f80680af6384b8103a28674628","dd2b857ec92adef490f61d31167c22e75180e431"]
+          expected_year=["1b8d43af29ebce4a1ce371767b84758edab41f34","c2a66550fd213a84717ac8906d18a243ec455bbc","e28153a6accb00e098862f9a089d4ce6a560b62b","0a245ca0a5a8b4f540829af6b4d938d464a4162d","a569cca8478c2fe1f856fe74e127c5deb79d0001","7515c8ffb259d81077f3762abb17a9b04bff2a11","9188367e7ea24ac9320d36842d9edafaeb62ebb1","39f9f1edf9fd5efe8c603afe978543cd46c91ed1","3f56b657ff46305bb8ca5eabbeea0f3f0390656f"]
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21)
               f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
               f.prot_p();f.set_pasv(True)
-              root=f.pwd().rstrip('/')+'/www/xn--c1adkkdfjbp1a4l.online/'
+              home=f.pwd().rstrip('/')
               def read(p):
                   b=io.BytesIO()
-                  f.retrbinary('RETR '+root+p,b.write)
+                  try:f.retrbinary('RETR '+home+'/'+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
                   return b.getvalue()
-              for p in ['year-feature.js','app.js','index.html','api/numi-monthly-magazine.php']:
-                  b=read(p)
-                  gitsha=hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
-                  print('LIVE_BLOB',p,gitsha,flush=True)
-                  if p=='index.html':
-                      print('HOME_HTML_BASE64',base64.b64encode(b).decode(),flush=True)
-                  if p=='app.js':
-                      print('APP_YEAR_MARKER',b.count(b'year-feature.js?v=day-bonus-note-20261226'),flush=True)
-                  if p=='index.html':
-                      print('HOME_APP_MARKER',b.count(b'app.js?v=calendar-moved-20261228'),flush=True)
+              def gitsha(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+              for i in range(1,10):
+                  pm=i+1 if i<9 else 1
+                  data=read(f'private/numi-account-20261031/monthly-magazine/2027-01-{i}-{pm}.json')
+                  result='MISSING' if data is None else ('MATCH' if gitsha(data)==expected_month[i-1] else 'DIFFERENT')
+                  print('MONTH_SOURCE',i,pm,result,flush=True)
+              paths=[
+                'www/xn--c1adkkdfjbp1a4l.online/data/year/odd/',
+                'private/numi-content-reg-20261031/data/year/odd/',
+                'private/numi-content-reg-20261031/content/data/year/odd/',
+                'private/numi-content-reg-20261031/year/odd/',
+                'private/numi-account-20261031/data/year/odd/',
+              ]
+              selected=None
+              for n,p in enumerate(paths):
+                  data=read(p+'energy-1.txt')
+                  if data is not None:
+                      selected=p;print('YEAR_PATH',n,'FOUND',flush=True);break
+              if selected is None:print('YEAR_PATH','NOT_FOUND',flush=True)
+              else:
+                  for i in range(1,10):
+                      data=read(selected+f'energy-{i}.txt')
+                      result='MISSING' if data is None else ('MATCH' if gitsha(data)==expected_year[i-1] else 'DIFFERENT')
+                      print('YEAR_SOURCE',i,result,flush=True)
           PY
