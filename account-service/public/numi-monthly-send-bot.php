@@ -39,7 +39,7 @@ try {
         CURLOPT_POST=>true,
         CURLOPT_POSTFIELDS=>[
             'chat_id'=>(string)$telegram['id'],
-            'document'=>new CURLFile($path,'application/pdf','Личный-разбор-январь-2027.pdf'),
+            'document'=>new CURLFile($path,'application/pdf','Личный-разбор-месяца.pdf'),
             'caption'=>'Ваш большой разбор месяца в PDF.',
         ],
         CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>60,
@@ -55,3 +55,4 @@ try {
     if($path!==null)@unlink($path);
     naReply(503,['ok'=>false,'error'=>'DELIVERY']);
 }
+
