@@ -126,8 +126,24 @@
         {text:'ЯНВАРЬ 2027',style:'coverMonth',margin:[0,0,0,22]},
         {text:'Деньги · Любовь · Работа\nВозможности · Важные решения',style:'tagline',margin:[0,0,0,20]},
         {text:'Подготовлено лично для вас'+(name?' · '+name:'')+'\nДата рождения '+payload.birth_date,style:'recipient',pageBreak:'after'},
-        {text:'Содержание',style:'tocTitle',margin:[0,10,0,22]},
-        ...payload.chapters.map((c,i)=>({text:(i+1)+'. '+c.title,style:'toc',margin:[0,0,0,13]})),
+        {text:'Содержание',style:'tocTitle',alignment:'center',margin:[0,10,0,18]},
+        {canvas:[{type:'line',x1:110,y1:0,x2:369,y2:0,lineWidth:0.7,lineColor:'#c7a96e'}],margin:[0,0,0,14]},
+        {table:{
+          widths:[38,'*'],
+          body:payload.chapters.map((c,i)=>[
+            {text:String(i+1).padStart(2,'0'),style:'tocNumber'},
+            {text:c.title,style:'toc'}
+          ]),
+          dontBreakRows:true
+        },layout:{
+          hLineWidth:(i,node)=>(i===0||i===node.table.body.length)?0:0.45,
+          hLineColor:()=> '#e0d1b3',
+          vLineWidth:()=>0,
+          paddingLeft:i=>i===0?0:4,
+          paddingRight:i=>i===0?6:0,
+          paddingTop:()=>7,
+          paddingBottom:()=>7
+        }},
       ];
       payload.chapters.forEach((c,i)=>{
         content.push({stack:[
@@ -149,6 +165,7 @@
           tocTitle:{font:'Storybook',fontSize:40,color:'#173e43',lineHeight:1.2},
           chapterKicker:{fontSize:19,color:'#a47f43',characterSpacing:1.4},
           chapterTitle:{font:'Storybook',fontSize:33,color:'#173e43',bold:false,lineHeight:1.25},
+          tocNumber:{fontSize:22,bold:true,color:'#aa803e'},
           toc:{fontSize:22,color:'#21473f'},body:{fontSize:24,lineHeight:1.4,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},

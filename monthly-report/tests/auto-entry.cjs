@@ -3,7 +3,7 @@ const source=fs.readFileSync('monthly-report/report.js','utf8');
 const html=fs.readFileSync('monthly-report/index.html','utf8');
 for(const id of ['journal','state','recipient','journal-meta','toc','chapters','download-pdf','download-pdf-bottom','pdf-send-bot','pdf-send-bot-bottom','pdf-bot-status','pdf-bot-status-bottom','show-month-calendar','month-calendar','owner-editor-link'])assert(html.includes('id="'+id+'"'),id);
 assert(html.includes('Проживайте каждый месяц только в плюсе'));
-assert(html.includes('report.js?v=20261229-pdf-readability-1'));
+assert(html.includes('report.js?v=20261229-contents-design-1'));
 async function scenario(initial,opening){
  let calls=[],nodes=new Map(),assets=[],docs=[],bot=0;
  class El{constructor(id=''){this.id=id;this.textContent='';this.dataset={};this.events={};this.attrs={};this.classList={add(){},remove(){},contains(){return true}}}addEventListener(e,fn){this.events[e]=fn}setAttribute(k,v){this.attrs[k]=v}replaceChildren(){}append(){}appendChild(){}remove(){}scrollIntoView(){}}
@@ -16,7 +16,7 @@ async function scenario(initial,opening){
  return {calls,nodes,assets,docs,getBot:()=>bot};
 }
 (async()=>{
- let a=await scenario('ready_to_open','open');assert.deepEqual(a.calls,['GET','POST']);assert.equal(a.docs.length,1);assert.equal(a.docs[0].footer(1,37).text,'Всего страниц: 37');assert.equal(a.docs[0].footer(1,9).text,'Всего страниц: 9');assert(a.docs[0].footer(2,37).text.includes('2 / 37'));const headers=a.docs[0].content.filter(x=>x.stack&&x.stack[0]?.text?.startsWith('ГЛАВА '));assert.equal(headers.length,10);assert.equal(headers[0].pageBreak,'before');assert(headers.slice(1).every(x=>!x.pageBreak&&x.unbreakable));assert.equal(a.docs[0].styles.tocTitle.fontSize,40);assert.equal(a.docs[0].styles.toc.fontSize,22);assert.equal(a.docs[0].styles.body.fontSize,24);assert.equal(a.assets.length,3);await a.nodes.get('pdf-send-bot').events.click({currentTarget:a.nodes.get('pdf-send-bot')});assert.equal(a.getBot(),1);assert.equal(a.docs.length,1);
+ let a=await scenario('ready_to_open','open');assert.deepEqual(a.calls,['GET','POST']);assert.equal(a.docs.length,1);assert.equal(a.docs[0].footer(1,37).text,'Всего страниц: 37');assert.equal(a.docs[0].footer(1,9).text,'Всего страниц: 9');assert(a.docs[0].footer(2,37).text.includes('2 / 37'));const headers=a.docs[0].content.filter(x=>x.stack&&x.stack[0]?.text?.startsWith('ГЛАВА '));assert.equal(headers.length,10);assert.equal(headers[0].pageBreak,'before');assert(headers.slice(1).every(x=>!x.pageBreak&&x.unbreakable));const toc=a.docs[0].content.find(x=>x.table&&x.table.body);assert.equal(toc.table.body.length,10);assert.equal(toc.table.body[0][0].text,'01');assert.equal(toc.table.body[9][0].text,'10');assert.equal(a.docs[0].styles.tocTitle.fontSize,40);assert.equal(a.docs[0].styles.toc.fontSize,22);assert.equal(a.docs[0].styles.body.fontSize,24);assert.equal(a.assets.length,3);await a.nodes.get('pdf-send-bot').events.click({currentTarget:a.nodes.get('pdf-send-bot')});assert.equal(a.getBot(),1);assert.equal(a.docs.length,1);
  let b=await scenario('open','open');assert.deepEqual(b.calls,['GET']);assert.equal(b.docs.length,1);
  let c=await scenario('premium_required','open');assert.deepEqual(c.calls,['GET']);assert.equal(c.docs.length,0);
  let d=await scenario('ready_to_open','ready_to_open');assert.deepEqual(d.calls,['GET','POST']);assert.equal(d.docs.length,0);assert.equal(d.nodes.get('state-title').textContent,'Не удалось открыть журнал');

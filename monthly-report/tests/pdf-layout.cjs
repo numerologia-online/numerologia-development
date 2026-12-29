@@ -48,6 +48,7 @@ vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
   const page1=await text(1),page2=await text(2),page3=await text(3);
   assert(page1.includes('Всего страниц: '+doc.numPages),'cover page count differs');
   assert(page2.includes('Содержание'),'contents heading missing on page 2');
+  const toc=capturedDoc.content.find(x=>x.table&&x.table.body);assert.equal(toc.table.body.length,10);assert.equal(toc.table.body[0][0].text,'01');assert.equal(toc.table.body[9][0].text,'10');
   for(const title of titles)assert(page2.includes(title),'missing contents item: '+title);
   assert(!page2.includes('ГЛАВА 1'),'chapter begins on contents page');
   assert(page3.includes('ГЛАВА 1')&&page3.includes(titles[0]),'chapter 1 must begin on page 3');
