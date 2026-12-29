@@ -149,7 +149,7 @@
           toc:{fontSize:20,color:'#21473f'},body:{fontSize:22,lineHeight:1.4,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},
-        footer:(current,total)=>current===1?null:({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
+        footer:(current,total)=>current===1?({text:'Всего страниц: '+total,alignment:'center',fontSize:12,bold:true,color:'#164334',margin:[0,17,0,0]}):({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
       const blob=await new Promise((resolve,reject)=>{
