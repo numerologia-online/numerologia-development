@@ -8,6 +8,8 @@ on:
       - 'monthly-report/assets/monthly-winter-branches.webp'
       - 'monthly-report/assets/february-2027-cover.jpg'
       - 'monthly-report/assets/february-2027-page.jpg'
+      - 'monthly-report/assets/march-2027-cover.jpg'
+      - 'monthly-report/assets/march-2027-page.jpg'
       - 'account-service/public/numi-monthly-magazine.php'
       - 'account-service/public/numi-monthly-send-bot.php'
       - 'monthly-magazine/editor-api.php'
@@ -39,6 +41,7 @@ jobs:
             npm install --prefix "$RUNNER_TEMP/monthly-pdf-check" --no-audit --no-fund --omit=optional pdfmake@0.2.20 pdfjs-dist@4.10.38
             PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
             PDF_TEST_MONTH=2 PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
+            PDF_TEST_MONTH=3 PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
           fi
       - name: Publish only checked monthly files
         env:
@@ -54,6 +57,8 @@ jobs:
               'monthly-magazine/editor-api.php':'monthly-magazine/editor-api.php',
               'monthly-report/assets/february-2027-cover.jpg':'monthly-report/assets/february-2027-cover.jpg',
               'monthly-report/assets/february-2027-page.jpg':'monthly-report/assets/february-2027-page.jpg',
+              'monthly-report/assets/march-2027-cover.jpg':'monthly-report/assets/march-2027-cover.jpg',
+              'monthly-report/assets/march-2027-page.jpg':'monthly-report/assets/march-2027-page.jpg',
               'monthly-report/report.js':'monthly-report/report.js',
               'monthly-report/index.html':'monthly-report/index.html',
               'monthly-report/assets/monthly-winter-branches.webp':'monthly-report/assets/monthly-winter-branches.webp',
@@ -126,5 +131,6 @@ jobs:
               for p in changed:assert read(root+p)==new[p],'FINAL_CHECK_FAILED: '+p
               print('MONTHLY_CHANGED_FILES_PUBLISHED_AND_VERIFIED',flush=True)
           PY
+
 
 
