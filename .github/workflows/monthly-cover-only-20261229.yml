@@ -1,0 +1,72 @@
+name: Show monthly journal cover and actions only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly-cover-only-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: reg-ru-manual-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 17e56ffdfa0e9220dcdb62a922eca775f30fce75
+          path: baseline
+      - name: Verify and publish only monthly page
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          original=pathlib.Path('baseline/monthly-report/index.html').read_bytes()
+          script=pathlib.Path('baseline/monthly-report/report.js').read_bytes()
+          anchor=b'</style>\n</head>'
+          css=b'@media screen{#journal a[href="#chapter-1"],#journal .panel > h3[style="margin-top:24px"],#toc,#chapters,#journal > .panel.actions{display:none!important}}\n'
+          old='Его можно читать и скачивать повторно'.encode()
+          new='Его можно скачивать повторно'.encode()
+          assert original.count(anchor)==1 and original.count(old)==1
+          updated=original.replace(anchor,css+anchor,1).replace(old,new,1)
+          for item in (b'id="download-pdf"',b'id="pdf-send-bot"',b'id="show-month-calendar"',b'id="month-calendar"',b'id="toc"',b'id="chapters"',b'id="download-pdf-bottom"',b'id="pdf-send-bot-bottom"'):
+              assert updated.count(item)==1
+          assert b'payload.chapters.forEach' in script and b'numi-monthly-send-bot.php' in script and b'renderMonthlyCalendar' in script
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21)
+              f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+              f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/')
+              root=home+'/www/xn--c1adkkdfjbp1a4l.online/'
+              target=root+'monthly-report/index.html'
+              backup=home+'/private/numi-account-20261031/monthly-magazine/before-cover-only-20261229.html'
+              def read(p):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+p,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              live=read(target)
+              assert live in (original,updated),'LIVE_MONTHLY_PAGE_CHANGED'
+              assert read(root+'monthly-report/report.js')==script,'LIVE_MONTHLY_SCRIPT_CHANGED'
+              if live==updated:
+                  print('ALREADY_PUBLISHED')
+              else:
+                  saved=read(backup)
+                  if saved is None:
+                      f.storbinary('STOR '+backup,io.BytesIO(live))
+                      assert read(backup)==live
+                  else:assert saved==live,'BACKUP_DIFFERS'
+                  tmp=target+'.cover-only-stage-20261229'
+                  assert read(tmp) is None,'STAGING_FILE_EXISTS'
+                  f.storbinary('STOR '+tmp,io.BytesIO(updated))
+                  assert read(tmp)==updated
+                  f.rename(tmp,target)
+                  assert read(target)==updated
+                  assert read(root+'monthly-report/report.js')==script
+                  print('MONTHLY_COVER_ONLY_PUBLISHED')
+          PY
