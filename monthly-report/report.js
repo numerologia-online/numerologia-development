@@ -123,9 +123,10 @@
     if(preparingPdf)return preparingPdf;
     preparingPdf=(async()=>{
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
+      const february=payload.calendar_year===2027 && payload.calendar_month===2;
       const [coverImage,pageImage,serifData]=await Promise.all([
-        assetDataUrl('/monthly-report/assets/january-2027-cover-light.jpg'),
-        assetDataUrl('/monthly-report/assets/january-2027-page-light.jpg'),
+        assetDataUrl(february?'/monthly-report/assets/february-2027-cover.jpg':'/monthly-report/assets/january-2027-cover-light.jpg'),
+        assetDataUrl(february?'/monthly-report/assets/february-2027-page.jpg':'/monthly-report/assets/january-2027-page-light.jpg'),
         assetDataUrl('/monthly-report/assets/january-serif.ttf')
       ]);
       const monthlyFonts={
@@ -172,11 +173,11 @@
         images:{cover:coverImage,interior:pageImage},
         background:(page,size)=>({image:page===1?'cover':'interior',width:size.width,height:size.height}),
         styles:{
-          brand:{font:'Storybook',fontSize:17,alignment:'center',color:'#f5dfac',characterSpacing:2},
-          coverTitle:{font:'Storybook',fontSize:38,color:'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
-          coverMonth:{font:'Storybook',fontSize:29,alignment:'center',color:'#f2d394',characterSpacing:2},
-          tagline:{fontSize:21,bold:true,alignment:'center',color:'#ffffff',lineHeight:1.25},
-          recipient:{fontSize:22,bold:true,alignment:'center',color:'#ffffff',lineHeight:1.35},
+          brand:{font:'Storybook',fontSize:17,alignment:'center',color:february?'#153b48':'#f5dfac',characterSpacing:2},
+          coverTitle:{font:'Storybook',fontSize:38,color:february?'#153b48':'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
+          coverMonth:{font:'Storybook',fontSize:29,alignment:'center',color:february?'#153b48':'#f2d394',characterSpacing:2},
+          tagline:{fontSize:21,bold:true,alignment:'center',color:february?'#153b48':'#ffffff',lineHeight:1.25},
+          recipient:{fontSize:22,bold:true,alignment:'center',color:february?'#153b48':'#ffffff',lineHeight:1.35},
           tocTitle:{font:'Storybook',fontSize:40,color:'#173e43',lineHeight:1.2},
           chapterKicker:{fontSize:19,color:'#a47f43',characterSpacing:1.4},
           chapterTitle:{font:'Storybook',fontSize:33,color:'#173e43',bold:false,lineHeight:1.25},
@@ -282,4 +283,5 @@
     .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.owner===true)$('owner-editor-link').classList.remove('hidden');}).catch(()=>{});
   request().then(handle).catch(()=>showState('Временно недоступно','Не удалось проверить подписку. Попробуйте позже.'));
 })();
+
 

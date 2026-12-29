@@ -23,7 +23,8 @@ class El{
   replaceChildren(){} append(){} appendChild(){} setAttribute(){} remove(){} scrollIntoView(){}
 }
 const titles=['Главная история января','Ваши возможности и главный поворот','Деньги и финансовые перспективы','Работа, дело и новые направления','Любовь и близкие отношения','Семья, друзья и окружение','Внутреннее состояние и ресурс','Главный риск и возможные ошибки','Важные решения и ситуации месяца','Главное послание и завершение месяца'];
-const payload={ok:true,state:'open',month:'Январь 2027',calendar_year:2027,calendar_month:1,name:'',birth_date:'09.09.1986',chapters:titles.map(title=>({title,text:('Это текст для проверки читаемости и расположения глав в готовом журнале. '.repeat(16)+'\n\n').repeat(2)}))};
+const testMonth=Number(process.env.PDF_TEST_MONTH||1);
+const payload={ok:true,state:'open',month:testMonth===2?'Февраль 2027':'Январь 2027',calendar_year:2027,calendar_month:testMonth,name:'',birth_date:'09.09.1986',chapters:titles.map(title=>({title,text:('Это текст для проверки читаемости и расположения глав в готовом журнале. '.repeat(16)+'\n\n').repeat(2)}))};
 global.window=global;window.pdfMake=pdf;
 global.document={
   getElementById(id){if(!nodes.has(id))nodes.set(id,new El());return nodes.get(id)},
@@ -47,6 +48,7 @@ vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
   async function text(page){const p=await doc.getPage(page),data=await p.getTextContent();return data.items.map(x=>x.str).join(' ').replace(/\s+/g,' ').trim()}
   const page1=await text(1),page2=await text(2),page3=await text(3);
   assert(page1.includes('Всего страниц: '+doc.numPages),'cover page count differs');
+  if(testMonth===2){assert(page1.includes('ФЕВРАЛЬ 2027'),'February cover title missing');assert.equal(capturedDoc.styles.coverTitle.color,'#153b48');}
   assert(page2.includes('Содержание'),'contents heading missing on page 2');
   const toc=capturedDoc.content.find(x=>x.table&&x.table.body);assert.equal(toc.table.body.length,10);assert.equal(toc.table.body[0][0].text,'01');assert.equal(toc.table.body[9][0].text,'10');
   for(const title of titles)assert(page2.includes(title),'missing contents item: '+title);
@@ -60,4 +62,5 @@ vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
   console.log('PASS real PDF: contents page 2, chapter 1 page 3, 10 headings, page count '+doc.numPages);
   process.exit(0);
 })().catch(err=>{console.error(err);process.exit(1)});
+
 
