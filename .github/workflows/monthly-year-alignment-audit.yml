@@ -30,8 +30,8 @@ jobs:
                   b=read(p)
                   gitsha=hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
                   print('LIVE_BLOB',p,gitsha,flush=True)
-                  if p=='year-feature.js':
-                      print('YEAR_JS_BASE64',base64.b64encode(b).decode(),flush=True)
+                  if p=='index.html':
+                      print('HOME_HTML_BASE64',base64.b64encode(b).decode(),flush=True)
                   if p=='app.js':
                       print('APP_YEAR_MARKER',b.count(b'year-feature.js?v=day-bonus-note-20261226'),flush=True)
                   if p=='index.html':
