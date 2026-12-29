@@ -95,6 +95,18 @@ try{
     [$personalMonth,$source]=mmSource($personalYear,$calendarMonth);
     $path=mmPath($personalYear,$calendarYear,$calendarMonth);
     $draft=is_file($path)?json_decode((string)file_get_contents($path),true):null;
+    // Preserve any earlier owner drafts when switching future months to the
+    // single private delivery directory. Saving moves only the edited copy.
+    if(!is_array($draft) && $calendarMonth!==1){
+        $legacy=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine-drafts/'.sprintf('%04d-%02d-%d-%d.json',$calendarYear,$calendarMonth,$personalYear,$personalMonth);
+        if(is_file($legacy)){
+            $candidate=json_decode((string)file_get_contents($legacy),true);
+            if(is_array($candidate)&&($candidate['calendar_year']??null)===$calendarYear
+              &&($candidate['calendar_month']??null)===$calendarMonth
+              &&($candidate['personal_year']??null)===$personalYear
+              &&($candidate['personal_month']??null)===$personalMonth)$draft=$candidate;
+        }
+    }
     // Previously approved January materials remain in the main content repository.
     // Read-only fallback makes them editable without regenerating or overwriting them.
     if(!is_array($draft)){
