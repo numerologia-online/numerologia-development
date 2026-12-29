@@ -14,30 +14,25 @@ button{border:0;border-radius:11px;padding:11px 20px;cursor:pointer;background:#
 @media(max-width:540px){section{padding:16px}.controls{grid-template-columns:1fr}}
 </style></head>
 <body><main><div class="tag">Нумерология онлайн · редакция</div><h1>Большой разбор месяца</h1>
-<p>2027 год. Девять авторских вариантов для каждого месяца. Сначала десять глав, затем авторские важные даты. Сохраняется один готовый журнал. Читателям этот редактор недоступен.</p>
+<p>2027 год. Девять авторских вариантов для каждого месяца. Десять глав сохраняются в один готовый журнал. Читателям этот редактор недоступен.</p>
 <section><div class="controls"><div><label for="month">Месяц 2027 года</label><select id="month"></select></div><div><label for="year">Личный год</label><select id="year"></select></div></div>
 <p class="fine" id="pair">Выберите вариант</p><h2>Текст всего журнала</h2>
 <p class="fine">Границы глав отмечены строками «=== ГЛАВА 1 ===» и так далее. Их не удаляй: по ним текст разложится на десять глав при сохранении.</p>
 <textarea id="text" spellcheck="true" placeholder="Здесь появятся все десять глав. Можно прочитать и отредактировать весь текст перед сохранением."></textarea>
-<h2>Особенные даты в составе журнала</h2>
-<p class="fine">Дата и тема определяются расчётом, а литературная трактовка пишется Gemini отдельно. Для пяти уже готовых январских разборов повторно генерировать десять глав НЕ нужно.</p>
-<textarea id="dates-text" style="min-height:320px" spellcheck="true" placeholder="Здесь появятся тематические важные даты с развёрнутыми заботливыми трактовками. Не изменяй служебные строки ДАТЫ и номера."></textarea>
-<div class="actions"><button id="generate" type="button">Написать 10 глав с Gemini</button><button id="generate-dates" type="button" class="secondary">Написать трактовки важных дат с Gemini</button><button id="approve" type="button">Сохранить один журнал в JSON</button></div>
-<div id="status" role="status" aria-live="polite"></div><p class="fine">Одна генерация расходует токены Cloud.ru за полный журнал. Нажатие «Сохранить» не вызывает Gemini. Десять глав и важные даты записываются вместе в один закрытый JSON. Материалы пока недоступны покупателям.</p>
+<div class="actions"><button id="generate" type="button">Написать 10 глав с Gemini</button><button id="approve" type="button">Сохранить один журнал в JSON</button></div>
+<div id="status" role="status" aria-live="polite"></div><p class="fine">Одна генерация расходует токены Cloud.ru за полный журнал. Нажатие «Сохранить» не вызывает Gemini. Десять глав записываются в один закрытый JSON. Материалы пока недоступны покупателям.</p>
 </section>
-<section style="margin-top:22px"><div class="tag">Проверка расчёта без Gemini</div><h2>Какие даты выбраны</h2><p class="fine">Это только выборочные значимые даты, не ежедневный календарь. Для каждой связки своя подборка на основе личного и общего числа дня. Отдельно покупателям не выдаётся.</p>
-<div class="actions"><button id="preview-dates" type="button" class="secondary">Показать выбранные важные даты</button></div>
-<div id="dates-status" class="fine" role="status" aria-live="polite"></div><div id="dates-result"></div></section></main>
+</main>
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const year=$('year'),month=$('month'),editor=$('text'),datesEditor=$('dates-text'),status=$('status'),generate=$('generate'),generateDates=$('generate-dates'),approve=$('approve');
+const year=$('year'),month=$('month'),editor=$('text'),status=$('status'),generate=$('generate'),approve=$('approve');
 const monthNames=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 for(let i=1;i<=12;i++)month.add(new Option(monthNames[i-1]+' 2027',i));
 for(let i=1;i<=9;i++)year.add(new Option('Личный год '+i,i));
 let dirty=false,busy=false;
 const message=s=>{status.textContent=s;};
-const lock=v=>{busy=v;generate.disabled=v;approve.disabled=v;generateDates.disabled=v;year.disabled=v;month.disabled=v;};
+const lock=v=>{busy=v;generate.disabled=v;approve.disabled=v;year.disabled=v;month.disabled=v;};
 const monthParam=()=>Number(month.value);
 const selectedPair=()=>{let n=Number(year.value)+monthParam();while(n>9)n=String(n).split('').reduce((sum,d)=>sum+Number(d),0);return n;};
 const fetchJson=async(url,options)=>{
@@ -54,13 +49,11 @@ async function load(){
   const d=await fetchJson('./editor-api.php?personal_year='+year.value+'&calendar_month='+monthParam()+'&calendar_year=2027');
   $('pair').textContent=monthNames[monthParam()-1]+' 2027 · связка '+d.personal_year+'–'+d.personal_month;
   editor.value=fromSaved(d.draft);
-  datesEditor.value=d.draft.important_dates?.text||'';
   dirty=false;
-  message('Сохранено глав: '+Object.keys(d.draft.chapters||{}).length+' из 10. Трактовки дат: '+(datesEditor.value.trim()?'есть':'ещё не написаны')+'. Для готовых глав нажимать генерацию заново НЕ нужно.');
+  message('Сохранено глав: '+Object.keys(d.draft.chapters||{}).length+' из 10. Для готовых глав нажимать генерацию заново НЕ нужно.');
  }catch(e){message('Не удалось открыть журнал: '+e.message);}finally{lock(false);}
 }
 editor.addEventListener('input',()=>{dirty=true;});
-datesEditor.addEventListener('input',()=>{dirty=true;});
 async function changeVariant(control){if(dirty&&!confirm('Несохранённые изменения пропадут. Переключить вариант?')){control.value=control.dataset.previous||'1';return;}year.dataset.previous=year.value;month.dataset.previous=month.value;await load();}
 year.addEventListener('change',()=>changeVariant(year));
 month.addEventListener('change',()=>changeVariant(month));
@@ -74,51 +67,18 @@ generate.addEventListener('click',async()=>{
   message('Все десять глав получены. Проверь текст и нажми «Сохранить весь разбор в JSON».');
  }catch(e){message('Генерация не удалась: '+e.message);}finally{lock(false);}
 });
-generateDates.addEventListener('click',async()=>{
- if(busy)return;
- if(datesEditor.value.trim()&&!confirm('Переписать важные даты с Gemini? Это платная генерация. Уже проверенный текст будет заменён.'))return;
- lock(true);message('Gemini пишет подробные трактовки только для отобранных важных дат. Десять глав не затрагиваются.');
- try{
-  const d=await fetchJson('./editor-api.php',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({action:'generate_dates',personal_year:Number(year.value),calendar_month:monthParam(),calendar_year:2027})});
-  datesEditor.value=d.text;dirty=true;
-  message('Получены '+d.groups+' тематических трактовок. Проверь их и нажми «Сохранить один журнал в JSON».');
- }catch(e){message('Не удалось написать важные даты: '+e.message);}finally{lock(false);}
-});
 approve.addEventListener('click',async()=>{
  if(busy)return;
  if(!editor.value.trim()){message('Сначала создай или вставь полный разбор.');return;}
- if(!datesEditor.value.trim()){message('Важные даты ещё не написаны. Нажми «Написать трактовки важных дат с Gemini». Пока журнал не сохраняем без этой части.');return;}
- if(!confirm('Сохранить десять глав И трактовки дат в один закрытый JSON?'))return;
+ if(!confirm('Сохранить десять глав в один закрытый JSON?'))return;
  lock(true);message('Сохраняю десять глав…');
  try{
-  const d=await fetchJson('./editor-api.php',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'approve_all',personal_year:Number(year.value),calendar_month:monthParam(),calendar_year:2027,text:editor.value,dates_text:datesEditor.value})});
-  dirty=false;message('В ОДИН JSON сохранено: '+d.chapters_saved+' глав и важные даты. Дополнительная генерация не запускалась.');
+  const d=await fetchJson('./editor-api.php',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'approve_all',personal_year:Number(year.value),calendar_month:monthParam(),calendar_year:2027,text:editor.value})});
+  dirty=false;message('В ОДИН JSON сохранено: '+d.chapters_saved+' глав. Дополнительная генерация не запускалась.');
  }catch(e){message('Сохранение не удалось: '+e.message);}finally{lock(false);}
 });
 year.dataset.previous=year.value;month.dataset.previous=month.value;load();
 })();
 </script>
-<script>
-document.getElementById("preview-dates").addEventListener("click",async()=>{
- const status=document.getElementById("dates-status"),out=document.getElementById("dates-result");
- out.replaceChildren();status.textContent="Получаю расчёт важнейших дней…";
- try{
-  const y=document.getElementById("year").value,m=document.getElementById("month").value;
-  const r=await fetch("./editor-api.php?personal_year="+y+"&calendar_month="+m+"&calendar_year=2027",
-    {credentials:"same-origin",cache:"no-store"});
-  const data=await r.json();if(!r.ok||!data.ok)throw Error(data.error||"Нет доступа");
-  const groups=data.important_dates.groups,info=data.important_dates;
-  status.textContent="Связка "+info.personal_year+"–"+info.personal_month+". Отобрано "+info.marked_dates.length+" значимых дней по "+groups.length+" темам. Остальные дни не разбираются.";
-  for(const g of groups){
-    const block=document.createElement("article");
-    block.style.cssText="margin:15px 0;padding:16px;border:1px solid #d5c9b5;border-radius:12px";
-    const title=document.createElement("h3");title.textContent=g.title;title.style.cssText="margin:0 0 6px;font-size:19px";
-    const date=document.createElement("p");date.textContent="Важные даты: "+g.dates.join(", ");
-    const note=document.createElement("p");note.textContent=g.guidance;
-    block.append(title,date,note);out.append(block);
-  }
- }catch(e){status.textContent="Не удалось показать даты: "+e.message;}
-});
-</script>
+
 </body></html>
