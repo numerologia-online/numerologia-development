@@ -137,10 +137,10 @@
       const rawName=(payload.name||'').trim();
       const name=/^(пользователь|user)$/i.test(rawName)?'':rawName;
       const content=[
-        {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:[0,25,0,50]},
-        {text:'Личный разбор\nмесяца',style:'coverTitle',margin:[0,0,0,22]},
-        {text:payload.month.toUpperCase(),style:'coverMonth',margin:[0,0,0,22]},
-        {text:'Деньги · Любовь · Работа\nВозможности · Важные решения',style:'tagline',margin:[0,0,0,20]},
+        {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:february?[0,10,0,26]:[0,25,0,50]},
+        {text:'Личный разбор\nмесяца',style:'coverTitle',margin:february?[0,0,0,12]:[0,0,0,22]},
+        {text:payload.month.toUpperCase(),style:'coverMonth',margin:february?[0,0,0,12]:[0,0,0,22]},
+        {text:'Деньги · Любовь · Работа\nВозможности · Важные решения',style:'tagline',margin:february?[0,0,0,12]:[0,0,0,20]},
         {text:'Подготовлено лично для вас'+(name?' · '+name:'')+'\nДата рождения '+payload.birth_date,style:'recipient',pageBreak:'after'},
         {text:'Содержание',style:'tocTitle',alignment:'center',margin:[0,10,0,18]},
         {canvas:[{type:'line',x1:110,y1:0,x2:369,y2:0,lineWidth:0.7,lineColor:'#c7a96e'}],margin:[0,0,0,14]},
