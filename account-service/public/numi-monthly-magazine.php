@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 /**
- * January 2027 premium personal monthly magazine.
+ * Premium personal monthly magazine for 2027.
  * No Gemini calls, no birth-date input, no payments and no writes to existing account tables.
  * JSON chapters are published under the private FTP directory, never in the web document root.
  */
@@ -12,20 +12,45 @@ header('Pragma: no-cache');
 header('X-Robots-Tag: noindex, nofollow, noarchive');
 header('X-Content-Type-Options: nosniff');
 
-// One January cycle: select the one covering the majority of days.
-function numiJanuaryLink(string $date): array {
-    if (!preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $date, $parts)
-        || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
+// Use the annual report's personal year and personal month for the cycle
+// covering the most calendar days; on an equal split choose the new cycle.
+function numiMonthlyLink(string $date, int $year, int $month): array {
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+        || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])
+        || $year !== 2027 || $month < 1 || $month > 12) {
         throw new RuntimeException('MAGAZINE_INVALID_BIRTH');
     }
-    $reduce = static function(int $value): int {
-        while ($value > 9) $value = array_sum(array_map('intval', str_split((string)$value)));
+    $birthMonth=(int)$parts[2];
+    $birthDay=(int)$parts[3];
+    $days=(int)(new DateTimeImmutable(sprintf('%04d-%02d-01', $year, $month)))->format('t');
+    $useNew=$month>$birthMonth || ($month===$birthMonth && $birthDay-1 <= $days-$birthDay+1);
+    $cycleYear=$useNew ? $year : $year-1;
+    $reduce=static function(int $value): int {
+        while($value>9)$value=array_sum(array_map('intval',str_split((string)$value)));
         return $value ?: 9;
     };
-    $cycleYear = ((int)$parts[2] === 1 && (int)$parts[3] <= 16) ? 2027 : 2026;
-    $yearDigits = array_sum(array_map('intval', str_split((string)$cycleYear)));
-    $personalYear = $reduce((int)$parts[3] + (int)$parts[2] + $yearDigits);
-    return [$personalYear, $reduce($personalYear + 1)];
+    $yearDigits=array_sum(array_map('intval',str_split((string)$cycleYear)));
+    $personalYear=$reduce($birthDay+$birthMonth+$yearDigits);
+    return [$personalYear,$reduce($personalYear+$month)];
+}
+
+function numiReadMonthlyChapters(string $file,int $year,int $month,int $py,int $pm): array {
+    $source=file_get_contents($file);
+    if(!is_string($source)||strlen($source)>500000)throw new RuntimeException('MAGAZINE_INVALID_CONTENT');
+    $journal=json_decode($source,true,512,JSON_THROW_ON_ERROR);
+    if(!is_array($journal)||($journal['calendar_year']??null)!==$year
+       ||($journal['calendar_month']??null)!==$month||($journal['personal_year']??null)!==$py
+       ||($journal['personal_month']??null)!==$pm
+       ||count($journal['chapters']??[])!==10)throw new RuntimeException('MAGAZINE_INVALID_CONTENT');
+    $chapters=[];
+    for($i=0;$i<10;$i++){
+        $chapter=$journal['chapters'][(string)$i]??null;
+        if(!is_array($chapter)||!is_string($chapter['title']??null)
+          ||!is_string($chapter['text']??null)||mb_strlen($chapter['text'])<650)
+          throw new RuntimeException('MAGAZINE_INVALID_CHAPTER');
+        $chapters[]=['number'=>$i+1,'title'=>$chapter['title'],'text'=>$chapter['text']];
+    }
+    return $chapters;
 }
 
 try {
@@ -73,6 +98,12 @@ try {
         naReply(200,['ok'=>true,'state'=>'not_yet_available','opens_on'=>'2027-01-01']);
     }
 
+    $calendarYear=2027;
+    $calendarMonth=(int)$now->format('Y')===2027 ? (int)$now->format('n') : 1;
+    if ((int)$now->format('Y')>2027) {
+        naReply(200,['ok'=>true,'state'=>'not_yet_available','opens_on'=>null]);
+    }
+    $monthNames=['','Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
     $birth=$account['birth_date']??null;
     if(!is_string($birth)||!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D',$birth,$m)
        ||!checkdate((int)$m[2],(int)$m[3],(int)$m[1])){
@@ -94,47 +125,38 @@ try {
 
     $select=$db->prepare("SELECT birth_date,personal_year,personal_month
         FROM numi_monthly_magazine_claims
-        WHERE account_id=? AND calendar_year=2027 AND calendar_month=1 LIMIT 1");
-    $select->execute([(string)$account['id']]);
+        WHERE account_id=? AND calendar_year=? AND calendar_month=? LIMIT 1");
+    $select->execute([(string)$account['id'],$calendarYear,$calendarMonth]);
     $claim=$select->fetch(PDO::FETCH_ASSOC);
     if (!$claim && $mode==='open' && $ownerPreview) {
-        [$personalYear,$personalMonth]=numiJanuaryLink($birth);
+        [$personalYear,$personalMonth]=numiMonthlyLink($birth,$calendarYear,$calendarMonth);
         $claim=['birth_date'=>$birth,'personal_year'=>$personalYear,'personal_month'=>$personalMonth];
     }
     if (!$claim && $mode==='open') {
-        [$personalYear,$personalMonth]=numiJanuaryLink($birth);
+        [$personalYear,$personalMonth]=numiMonthlyLink($birth,$calendarYear,$calendarMonth);
+        $candidate=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine/'.sprintf('%04d-%02d-%d-%d.json',$calendarYear,$calendarMonth,$personalYear,$personalMonth);
+        if(!is_file($candidate))naReply(200,['ok'=>true,'state'=>'content_pending','calendar_year'=>$calendarYear,'calendar_month'=>$calendarMonth]);
+        numiReadMonthlyChapters($candidate,$calendarYear,$calendarMonth,$personalYear,$personalMonth);
         $insert=$db->prepare("INSERT IGNORE INTO numi_monthly_magazine_claims
             (account_id,calendar_year,calendar_month,birth_date,personal_year,personal_month)
-            VALUES (?,2027,1,?,?,?)");
-        $insert->execute([(string)$account['id'],$birth,$personalYear,$personalMonth]);
-        $select->execute([(string)$account['id']]);
+            VALUES (?,?,?,?,?,?)");
+        $insert->execute([(string)$account['id'],$calendarYear,$calendarMonth,$birth,$personalYear,$personalMonth]);
+        $select->execute([(string)$account['id'],$calendarYear,$calendarMonth]);
         $claim=$select->fetch(PDO::FETCH_ASSOC);
     }
 
-    if (!$claim)naReply(200,['ok'=>true,'state'=>'ready_to_open']);
+    if (!$claim)naReply(200,['ok'=>true,'state'=>'ready_to_open','calendar_year'=>$calendarYear,'calendar_month'=>$calendarMonth]);
     // Derive from the original frozen birth date, including claims made before this fix.
-    [$py,$pm]=numiJanuaryLink((string)$claim['birth_date']);
+    [$py,$pm]=numiMonthlyLink((string)$claim['birth_date'],$calendarYear,$calendarMonth);
     if($py<1||$py>9||$pm<1||$pm>9)throw new RuntimeException('MAGAZINE_INVALID_CLAIM');
-    $file=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine/2027-01-'.$py.'-'.$pm.'.json';
-    if(!is_file($file))throw new RuntimeException('MAGAZINE_CONTENT_NOT_INSTALLED');
-    $source=file_get_contents($file);
-    if(!is_string($source)||strlen($source)>500000)throw new RuntimeException('MAGAZINE_INVALID_CONTENT');
-    $journal=json_decode($source,true,512,JSON_THROW_ON_ERROR);
-    if(!is_array($journal)||($journal['personal_year']??null)!==$py
-       ||($journal['personal_month']??null)!==$pm
-       ||count($journal['chapters']??[])!==10)throw new RuntimeException('MAGAZINE_INVALID_CONTENT');
-    $chapters=[];
-    for($i=0;$i<10;$i++){
-        $chapter=$journal['chapters'][(string)$i]??null;
-        if(!is_array($chapter)||!is_string($chapter['title']??null)
-          ||!is_string($chapter['text']??null)||mb_strlen($chapter['text'])<650)
-          throw new RuntimeException('MAGAZINE_INVALID_CHAPTER');
-        $chapters[]=['number'=>$i+1,'title'=>$chapter['title'],'text'=>$chapter['text']];
-    }
+    $file=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine/'.sprintf('%04d-%02d-%d-%d.json',$calendarYear,$calendarMonth,$py,$pm);
+    if(!is_file($file))naReply(200,['ok'=>true,'state'=>'content_pending','calendar_year'=>$calendarYear,'calendar_month'=>$calendarMonth]);
+    $chapters=numiReadMonthlyChapters($file,$calendarYear,$calendarMonth,$py,$pm);
     $d=explode('-', (string)$claim['birth_date']);
     $date=sprintf('%02d.%02d.%04d',(int)$d[2],(int)$d[1],(int)$d[0]);
     naReply(200,[
-        'ok'=>true,'state'=>'open','month'=>'Январь 2027',
+        'ok'=>true,'state'=>'open','month'=>$monthNames[$calendarMonth].' '.$calendarYear,
+        'calendar_year'=>$calendarYear,'calendar_month'=>$calendarMonth,
         'birth_date'=>$date,'name'=>(string)($account['display_name']??''),
         'chapters'=>$chapters,
         'claim_frozen'=>true,'no_generation'=>true
@@ -144,3 +166,4 @@ try {
     error_log('MONTHLY_MAGAZINE: '.get_class($e).' '.$e->getMessage());
     naReply(503,['ok'=>false,'error'=>'MAGAZINE_TEMPORARILY_UNAVAILABLE']);
 }
+

@@ -23,7 +23,7 @@ class El{
   replaceChildren(){} append(){} appendChild(){} setAttribute(){} remove(){} scrollIntoView(){}
 }
 const titles=['Главная история января','Ваши возможности и главный поворот','Деньги и финансовые перспективы','Работа, дело и новые направления','Любовь и близкие отношения','Семья, друзья и окружение','Внутреннее состояние и ресурс','Главный риск и возможные ошибки','Важные решения и ситуации месяца','Главное послание и завершение месяца'];
-const payload={ok:true,state:'open',name:'',birth_date:'09.09.1986',chapters:titles.map(title=>({title,text:('Это текст для проверки читаемости и расположения глав в готовом журнале. '.repeat(16)+'\n\n').repeat(2)}))};
+const payload={ok:true,state:'open',month:'Январь 2027',calendar_year:2027,calendar_month:1,name:'',birth_date:'09.09.1986',chapters:titles.map(title=>({title,text:('Это текст для проверки читаемости и расположения глав в готовом журнале. '.repeat(16)+'\n\n').repeat(2)}))};
 global.window=global;window.pdfMake=pdf;
 global.document={
   getElementById(id){if(!nodes.has(id))nodes.set(id,new El());return nodes.get(id)},
@@ -60,3 +60,4 @@ vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
   console.log('PASS real PDF: contents page 2, chapter 1 page 3, 10 headings, page count '+doc.numPages);
   process.exit(0);
 })().catch(err=>{console.error(err);process.exit(1)});
+

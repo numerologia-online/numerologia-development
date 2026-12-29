@@ -47,13 +47,13 @@ function mmSource(int $personalYear,int $calendarMonth): array {
     return [$month,$block];
 }
 
-function mmStoreRoot(): string {
-    $path=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine-drafts';
+function mmStoreRoot(int $calendarMonth=1): string {
+    $path=dirname(__DIR__,3).'/private/numi-account-20261031/'.($calendarMonth===1?'monthly-magazine-drafts':'monthly-magazine');
     if(!is_dir($path)&&!@mkdir($path,0700,true)&&!is_dir($path))throw new RuntimeException('DRAFT_DIRECTORY_UNAVAILABLE');
     return $path;
 }
 function mmPath(int $personalYear,int $calendarYear,int $calendarMonth): string {
-    return mmStoreRoot().'/'.sprintf('%04d-%02d-%d-%d',$calendarYear,$calendarMonth,$personalYear,mmReduce($personalYear+$calendarMonth)).'.json';
+    return mmStoreRoot($calendarMonth).'/'.sprintf('%04d-%02d-%d-%d',$calendarYear,$calendarMonth,$personalYear,mmReduce($personalYear+$calendarMonth)).'.json';
 }
 $chapters=[
     'Главная история января',
@@ -95,6 +95,18 @@ try{
     [$personalMonth,$source]=mmSource($personalYear,$calendarMonth);
     $path=mmPath($personalYear,$calendarYear,$calendarMonth);
     $draft=is_file($path)?json_decode((string)file_get_contents($path),true):null;
+    // Preserve any earlier owner drafts when switching future months to the
+    // single private delivery directory. Saving moves only the edited copy.
+    if(!is_array($draft) && $calendarMonth!==1){
+        $legacy=dirname(__DIR__,3).'/private/numi-account-20261031/monthly-magazine-drafts/'.sprintf('%04d-%02d-%d-%d.json',$calendarYear,$calendarMonth,$personalYear,$personalMonth);
+        if(is_file($legacy)){
+            $candidate=json_decode((string)file_get_contents($legacy),true);
+            if(is_array($candidate)&&($candidate['calendar_year']??null)===$calendarYear
+              &&($candidate['calendar_month']??null)===$calendarMonth
+              &&($candidate['personal_year']??null)===$personalYear
+              &&($candidate['personal_month']??null)===$personalMonth)$draft=$candidate;
+        }
+    }
     // Previously approved January materials remain in the main content repository.
     // Read-only fallback makes them editable without regenerating or overwriting them.
     if(!is_array($draft)){
@@ -161,7 +173,7 @@ PROMPT;
         unset($draft['important_dates']);
         $draft['status']='complete_draft';
         $json=json_encode($draft,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-        $tmp=tempnam(mmStoreRoot(),'mag-');
+        $tmp=tempnam(mmStoreRoot($calendarMonth),'mag-');
         if($tmp===false||file_put_contents($tmp,$json,LOCK_EX)===false||!rename($tmp,$path))throw new RuntimeException('DRAFT_SAVE_FAILED');
         @chmod($path,0600);
         mmReply(200,['ok'=>true,'saved'=>true,'chapters_saved'=>10,'status'=>$draft['status']]);
@@ -174,3 +186,4 @@ PROMPT;
     $safe=preg_match('/\\A[A-Z][A-Z0-9_]{2,80}\\z/D',$reason)===1?$reason:'EDITOR_INTERNAL_ERROR';
     mmReply(503,['ok'=>false,'error'=>'EDITOR_UNAVAILABLE','reason'=>$safe]);
 }
+

@@ -4,6 +4,18 @@
   const $=id=>document.getElementById(id);
   const state=$('state'),title=$('state-title'),message=$('state-text'),actions=$('state-actions');
   let payload=null,pdfPromise=null,autoOpenRequested=false;
+  const monthNom=['','январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
+  const monthAcc=['','январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
+  function setMonth(year,month){
+    if(year!==2027||month<1||month>12)return;
+    $('cover-month').textContent=(monthNom[month]+' '+year).toUpperCase();
+    $('letter-heading').textContent='Ваше письмо на '+monthAcc[month];
+  }
+  // Initial label follows the site's Moscow calendar; server response is authoritative.
+  const initialParts=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Moscow',year:'numeric',month:'numeric'}).formatToParts(new Date());
+  const initialYear=Number(initialParts.find(x=>x.type==='year')?.value);
+  const initialMonth=Number(initialParts.find(x=>x.type==='month')?.value);
+  if(initialYear===2027)setMonth(initialYear,initialMonth);
   function showState(heading,text,links=[]){
     state.classList.remove('hidden');$('journal').classList.add('hidden');
     title.textContent=heading;message.textContent=text;actions.replaceChildren();
@@ -19,10 +31,11 @@
     const b=document.createElement('button');b.type='button';b.className='button';b.textContent=label;b.addEventListener('click',callback);actions.replaceChildren(b);return b;
   }
   async function openJournal() {
-    showState('Открываем ваш журнал','Закрепляем один разбор на январь за датой из личного кабинета.');
+    showState('Открываем ваш журнал','Закрепляем один разбор на месяц за датой из личного кабинета.');
     try{handle(await request(true));}catch(e){showState('Не удалось открыть журнал',e.message||'Попробуйте позже.');}
   }
   function handle(data){
+    if(data.calendar_year&&data.calendar_month)setMonth(data.calendar_year,data.calendar_month);
     switch(data.state){
       case 'login_required':
         showState('Нужно войти в личный кабинет','Войдите на сайте через Telegram или почту, затем откройте журнал снова.',[{title:'Войти в личный кабинет',href:'/'}]);return;
@@ -30,6 +43,8 @@
         showState('Доступно только по подписке 990 рублей','Личный разбор месяца доступен только при активной подписке «Клуб Премиум» за 990 рублей.',[{title:'Оформить премиум-подписку',href:'/?monthly_premium=1'}]);return;
       case 'not_yet_available':
         showState('Откроется 1 января 2027 года','Персональные январские журналы станут доступны подписчикам «Клуб Премиум» с первого января.');return;
+      case 'content_pending':
+        showState('Письмо готовится','Пожалуйста, загляните немного позже.');return;
       case 'birth_required':
         showState('Укажите дату рождения','Введите дату рождения в личном кабинете и сохраните её. Журнал будет создан только для этой даты.',[{title:'Перейти в личный кабинет',href:'/'}]);return;
       case 'ready_to_open':
@@ -45,7 +60,7 @@
     state.classList.add('hidden');$('journal').classList.remove('hidden');
     const who=(payload.name?payload.name+' · ':'')+'Дата рождения '+payload.birth_date;
     $('recipient').textContent='Подготовлено лично для вас · '+who;
-    $('journal-meta').textContent='Январь 2027 · '+who+' · 10 глав · Один закреплённый разбор за месяц';
+    $('journal-meta').textContent=payload.month+' · '+who+' · 10 глав · Один закреплённый разбор за месяц';
     const toc=$('toc'),host=$('chapters');toc.replaceChildren();host.replaceChildren();
     payload.chapters.forEach((c,i)=>{
       const li=document.createElement('li'),a=document.createElement('a'),num=document.createElement('span');
@@ -123,7 +138,7 @@
       const content=[
         {text:'НУМЕРОЛОГИЯ ОНЛАЙН',style:'brand',margin:[0,25,0,50]},
         {text:'Личный разбор\nмесяца',style:'coverTitle',margin:[0,0,0,22]},
-        {text:'ЯНВАРЬ 2027',style:'coverMonth',margin:[0,0,0,22]},
+        {text:payload.month.toUpperCase(),style:'coverMonth',margin:[0,0,0,22]},
         {text:'Деньги · Любовь · Работа\nВозможности · Важные решения',style:'tagline',margin:[0,0,0,20]},
         {text:'Подготовлено лично для вас'+(name?' · '+name:'')+'\nДата рождения '+payload.birth_date,style:'recipient',pageBreak:'after'},
         {text:'Содержание',style:'tocTitle',alignment:'center',margin:[0,10,0,18]},
@@ -170,7 +185,7 @@
         },
         defaultStyle:{font:'Roboto'},
         footer:(current,total)=>current===1?({text:'Всего страниц: '+total,alignment:'center',fontSize:12,bold:true,color:'#164334',margin:[0,17,0,0]}):({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
-        info:{title:'Личный разбор месяца, январь 2027',author:'Нумерология онлайн',subject:'Персональный журнал'}
+        info:{title:'Личный разбор месяца, '+payload.month,author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
       const blob=await new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(new Error('PDF готовится слишком долго')),60000);
@@ -203,7 +218,7 @@
     try{
       const blob=await createMonthlyPdf();
       if(!preparedUrl)preparedUrl=URL.createObjectURL(blob);
-      const filename='Личный-разбор-январь-2027.pdf';
+      const filename='Личный-разбор-'+monthNom[payload.calendar_month]+'-'+payload.calendar_year+'.pdf';
       const file=new File([blob],filename,{type:'application/pdf'});
       const {openFullReportPdfPanel}=await import('/pro/full-report-pdf-panel.js?v=life-pdf-single-save-20261116');
       openFullReportPdfPanel({file,url:preparedUrl,filename});
@@ -251,7 +266,7 @@
     button.disabled=true;button.textContent='Открываем календарь…';
     try{
       const {renderMonthlyCalendar}=await import('/personal-day-feature.js?v=month-calendar-20261228');
-      host.innerHTML=renderMonthlyCalendar(birth,new Date(2027,0,1));
+      host.innerHTML=renderMonthlyCalendar(birth,new Date(payload.calendar_year,payload.calendar_month-1,1));
       host.classList.remove('hidden');
       button.setAttribute('aria-expanded','true');
       host.scrollIntoView({behavior:'smooth',block:'start'});
@@ -267,3 +282,4 @@
     .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.owner===true)$('owner-editor-link').classList.remove('hidden');}).catch(()=>{});
   request().then(handle).catch(()=>showState('Временно недоступно','Не удалось проверить подписку. Попробуйте позже.'));
 })();
+

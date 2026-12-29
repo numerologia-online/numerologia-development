@@ -7,6 +7,8 @@ on:
       - 'monthly-report/report.js'
       - 'monthly-report/assets/monthly-winter-branches.webp'
       - 'account-service/public/numi-monthly-magazine.php'
+      - 'account-service/public/numi-monthly-send-bot.php'
+      - 'monthly-magazine/editor-api.php'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +28,8 @@ jobs:
           node --check monthly-report/report.js
           node monthly-report/tests/auto-entry.cjs
           php -l account-service/public/numi-monthly-magazine.php
+          php -l account-service/public/numi-monthly-send-bot.php
+          php -l monthly-magazine/editor-api.php
           php monthly-report/tests/january-cycle.test.php
       - name: Verify real PDF page layout
         run: |
@@ -43,6 +47,8 @@ jobs:
           import ftplib,ssl,io,os,pathlib,subprocess,json
           files={
               'api/numi-monthly-magazine.php':'account-service/public/numi-monthly-magazine.php',
+              'api/numi-monthly-send-bot.php':'account-service/public/numi-monthly-send-bot.php',
+              'monthly-magazine/editor-api.php':'monthly-magazine/editor-api.php',
               'monthly-report/report.js':'monthly-report/report.js',
               'monthly-report/index.html':'monthly-report/index.html',
               'monthly-report/assets/monthly-winter-branches.webp':'monthly-report/assets/monthly-winter-branches.webp',
@@ -107,3 +113,4 @@ jobs:
               for p in changed:assert read(root+p)==new[p],'FINAL_CHECK_FAILED: '+p
               print('MONTHLY_CHANGED_FILES_PUBLISHED_AND_VERIFIED',flush=True)
           PY
+
