@@ -13,12 +13,18 @@ function referenceReduce(int $n): int {
 function yearReference(int $day,int $month): array {
     $reference=new DateTimeImmutable('2027-01-01',new DateTimeZone('UTC'));
     $birthday=new DateTimeImmutable(sprintf('2027-%02d-%02d',$month,$day),new DateTimeZone('UTC'));
-    $year=$reference < $birthday ? 2026 : 2027;
+    $beforeDays=($month===1)?$day-1:31;
+    $afterDays=31-$beforeDays;
+    $year=($month===1 && $afterDays >= $beforeDays) ? 2027 : 2026;
     $yearDigits=array_sum(array_map('intval',str_split((string)$year)));
     $personal=referenceReduce($day+$month+$yearDigits);
     return [$personal,referenceReduce($personal+1)];
 }
 if(numiJanuaryLink('1986-09-09')!==[1,2])throw new RuntimeException('SEPTEMBER_EXAMPLE');
+if(numiJanuaryLink('1986-01-08')!==[2,3])throw new RuntimeException('JANUARY_EIGHTH_MAJORITY');
+if(numiJanuaryLink('1986-06-03')!==[1,2])throw new RuntimeException('JUNE_THIRD');
+if(numiJanuaryLink('1986-01-16')!==[1,2])throw new RuntimeException('JANUARY_SIXTEENTH');
+if(numiJanuaryLink('1986-01-17')!==[1,2])throw new RuntimeException('JANUARY_SEVENTEENTH');
 if(numiJanuaryLink('1986-01-01')!==yearReference(1,1))throw new RuntimeException('FIRST_JANUARY');
 if(numiJanuaryLink('1986-01-02')!==yearReference(2,1))throw new RuntimeException('SECOND_JANUARY');
 $count=0;
@@ -29,7 +35,7 @@ for($year=1950;$year<=2020;$year+=5)for($month=1;$month<=12;$month++)for($day=1;
     $count++;
 }
 if(!str_contains($source,"numiJanuaryLink((string)\$claim['birth_date'])"))throw new RuntimeException('FROZEN_DATE_NOT_USED');
-echo "PASS year-aligned January cycles and birthdays: $count\n";
+echo "PASS January majority cycles and birthdays: $count\n";
 
 $root=sys_get_temp_dir().'/numi-monthly-'.bin2hex(random_bytes(6));
 mkdir($root.'/www/site/api',0777,true);

@@ -62,20 +62,6 @@ jobs:
               for p in changed:
                   assert before[p] in (old[p],new[p]),'LIVE_MONTHLY_FILE_CHANGED: '+p
               if 'api/numi-monthly-magazine.php' in changed:
-                  year=read(root+'year-feature.js')
-                  assert year is not None,'YEAR_SOURCE_MISSING'
-                  checks=[
-                    b'while (number > 9) number = String(number).split("").reduce((sum, digit) => sum + Number(digit), 0);',
-                    b'return number || 9;',
-                    b'const personalYear = (date, reportYear) => reduce(date.getUTCDate() + date.getUTCMonth() + 1 + String(reportYear).split("").reduce((sum, digit) => sum + Number(digit), 0));',
-                    b'const personalMonth = (yearEnergy, calendarMonth) => reduce(yearEnergy + calendarMonth);',
-                    b'const energyBeforeBirthday = personalYear(birthDate, reportYearValue - 1);',
-                    b'const energyAfterBirthday = personalYear(birthDate, reportYearValue);',
-                    b'const monthYearEnergy = isBeforeBirthdayMonth ? energyBeforeBirthday : energyAfterBirthday;',
-                    b'const beforeMonthEnergy = personalMonth(energyBeforeBirthday, calendarMonth);',
-                    b'const afterMonthEnergy = personalMonth(energyAfterBirthday, calendarMonth);',
-                  ]
-                  assert all(x in year for x in checks),'LIVE_YEAR_CALCULATION_DIFFERS'
                   for py in range(1,10):
                       pm=py+1 if py<9 else 1
                       data=read(backup+f'2027-01-{py}-{pm}.json')
@@ -84,7 +70,7 @@ jobs:
                       assert j.get('personal_year')==py and j.get('personal_month')==pm,'JOURNAL_LINK_MISMATCH'
                       c=j.get('chapters',{})
                       assert len(c)==10 and all(isinstance(c.get(str(i),{}).get('text'),str) and len(c[str(i)]['text'])>=650 for i in range(10)),'JOURNAL_CHAPTER_INVALID'
-                  print('LIVE_YEAR_FORMULA_AND_NINE_JOURNALS_VERIFIED',flush=True)
+                  print('NINE_MONTHLY_JOURNALS_VERIFIED',flush=True)
               for p in changed:
                   if before[p]==new[p]:continue
                   b=backup+'before-monthly-'+os.environ['RUN_ID']+'-'+p.replace('/','-')

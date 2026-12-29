@@ -12,7 +12,7 @@ header('Pragma: no-cache');
 header('X-Robots-Tag: noindex, nofollow, noarchive');
 header('X-Content-Type-Options: nosniff');
 
-// One cycle for January: take the cycle in effect on 1 January.
+// One January cycle: select the one covering the majority of days.
 function numiJanuaryLink(string $date): array {
     if (!preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $date, $parts)
         || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
@@ -22,7 +22,7 @@ function numiJanuaryLink(string $date): array {
         while ($value > 9) $value = array_sum(array_map('intval', str_split((string)$value)));
         return $value ?: 9;
     };
-    $cycleYear = ((int)$parts[2] === 1 && (int)$parts[3] === 1) ? 2027 : 2026;
+    $cycleYear = ((int)$parts[2] === 1 && (int)$parts[3] <= 16) ? 2027 : 2026;
     $yearDigits = array_sum(array_map('intval', str_split((string)$cycleYear)));
     $personalYear = $reduce((int)$parts[3] + (int)$parts[2] + $yearDigits);
     return [$personalYear, $reduce($personalYear + 1)];
