@@ -177,7 +177,7 @@
           coverTitle:{font:'Storybook',fontSize:38,color:february?'#153b48':'#fff5df',alignment:'center',bold:false,lineHeight:1.2},
           coverMonth:{font:'Storybook',fontSize:29,alignment:'center',color:february?'#153b48':'#f2d394',characterSpacing:2},
           tagline:{fontSize:21,bold:true,alignment:'center',color:february?'#153b48':'#ffffff',lineHeight:1.25},
-          recipient:{fontSize:22,bold:true,alignment:'center',color:february?'#153b48':'#ffffff',lineHeight:1.35},
+          recipient:{fontSize:february?18:22,bold:true,alignment:'center',color:february?'#153b48':'#ffffff',lineHeight:1.35},
           tocTitle:{font:'Storybook',fontSize:40,color:'#173e43',lineHeight:1.2},
           chapterKicker:{fontSize:19,color:'#a47f43',characterSpacing:1.4},
           chapterTitle:{font:'Storybook',fontSize:33,color:'#173e43',bold:false,lineHeight:1.25},
