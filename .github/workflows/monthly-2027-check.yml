@@ -21,3 +21,5 @@ jobs:
       - run: |
           npm install --prefix "$RUNNER_TEMP/monthly-pdf-check" --no-audit --no-fund --omit=optional pdfmake@0.2.20 pdfjs-dist@4.10.38
           PDF_CHECK_MODULES="$RUNNER_TEMP/monthly-pdf-check/node_modules" node monthly-report/tests/pdf-layout.cjs
+
+# Check the complete staged changes.
