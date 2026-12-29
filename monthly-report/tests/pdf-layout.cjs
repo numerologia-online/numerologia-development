@@ -42,6 +42,7 @@ global.fetch=async url=>{
 vm.runInThisContext(fs.readFileSync('monthly-report/report.js','utf8'));
 (async()=>{
   const buffer=await Promise.race([generated,new Promise((_,reject)=>setTimeout(()=>reject(Error('PDF timeout')),90000))]);
+  if(process.env.PDF_SAVE_PATH)fs.writeFileSync(process.env.PDF_SAVE_PATH,buffer);
   const pdfjs=await import(pathToFileURL(path.join(moduleRoot,'pdfjs-dist/legacy/build/pdf.mjs')).href);
   const doc=await pdfjs.getDocument({data:new Uint8Array(buffer),useSystemFonts:true}).promise;
   assert(doc.numPages>=3,'PDF must have at least three pages');
