@@ -2,10 +2,11 @@
 declare(strict_types=1);
 // Exercise the actual pure helper without loading the production API or its account services.
 $source=file_get_contents('account-service/public/numi-monthly-magazine.php');
-$start=strpos($source,'function numiJanuaryLink(');
+$start=strpos($source,'function numiMonthlyLink(');
 $end=strpos($source,"\ntry {",$start);
 if($start===false||$end===false)throw new RuntimeException('HELPER_MISSING');
 eval(substr($source,$start,$end-$start));
+function numiJanuaryLink(string $date): array {return numiMonthlyLink($date,2027,1);}
 function referenceReduce(int $n): int {
     while($n>9){$sum=0;foreach(str_split((string)$n) as $digit)$sum+=(int)$digit;$n=$sum;}
     return $n ?: 9;
@@ -34,13 +35,14 @@ for($year=1950;$year<=2020;$year+=5)for($month=1;$month<=12;$month++)for($day=1;
     if($actual!==yearReference($day,$month))throw new RuntimeException('MISMATCH '.$day.'.'.$month.'.'.$year);
     $count++;
 }
-if(!str_contains($source,"numiJanuaryLink((string)\$claim['birth_date'])"))throw new RuntimeException('FROZEN_DATE_NOT_USED');
+if(!str_contains($source,"numiMonthlyLink((string)\$claim['birth_date'],\$calendarYear,\$calendarMonth)"))throw new RuntimeException('FROZEN_DATE_NOT_USED');
 echo "PASS January majority cycles and birthdays: $count\n";
 
 $root=sys_get_temp_dir().'/numi-monthly-'.bin2hex(random_bytes(6));
 mkdir($root.'/www/site/api',0777,true);
 mkdir($root.'/private/numi-account-20261031/monthly-magazine',0777,true);
-file_put_contents($root.'/www/site/api/numi-monthly-magazine.php',$source);
+$testSource=str_replace("new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'))", "new DateTimeImmutable('2027-01-08',new DateTimeZone('Europe/Moscow'))", $source);
+file_put_contents($root.'/www/site/api/numi-monthly-magazine.php',$testSource);
 $core= <<<'CORE'
 <?php
 function naHeaders(){}
@@ -64,7 +66,7 @@ file_put_contents($root.'/private/numi-account-20261031/core.php',$core);
 for($year=1;$year<=9;$year++){
     $month=$year===9?1:$year+1;$chapters=[];
     for($i=0;$i<10;$i++)$chapters[(string)$i]=['title'=>"$year-$month",'text'=>str_repeat('a',700)];
-    file_put_contents($root."/private/numi-account-20261031/monthly-magazine/2027-01-$year-$month.json",json_encode(['personal_year'=>$year,'personal_month'=>$month,'chapters'=>$chapters]));
+    file_put_contents($root."/private/numi-account-20261031/monthly-magazine/2027-01-$year-$month.json",json_encode(['calendar_year'=>2027,'calendar_month'=>1,'personal_year'=>$year,'personal_month'=>$month,'chapters'=>$chapters]));
 }
 $runner=$root.'/run.php';
 file_put_contents($runner,'<?php $_SERVER["REQUEST_METHOD"]=getenv("TEST_METHOD");require __DIR__."/www/site/api/numi-monthly-magazine.php";');
@@ -76,3 +78,26 @@ foreach([['GET','1','open'],['GET','0','ready_to_open'],['POST','0','open']] as 
 }
 echo "PASS old frozen claim and owner GET/POST use correct journal\n";
 
+
+
+// Compare every day of each 2027 calendar month with the two cycle numbers
+// used by the annual report. The later cycle wins ties.
+$count=0;
+for($birthYear=1980;$birthYear<=1988;$birthYear++)for($birthMonth=1;$birthMonth<=12;$birthMonth++)for($birthDay=1;$birthDay<=31;$birthDay++){
+    if(!checkdate($birthMonth,$birthDay,$birthYear))continue;
+    for($calendarMonth=1;$calendarMonth<=12;$calendarMonth++){
+        $days=(int)(new DateTimeImmutable(sprintf('2027-%02d-01',$calendarMonth)))->format('t');
+        $old=0;$new=0;
+        for($d=1;$d<=$days;$d++){
+            if($calendarMonth>$birthMonth || ($calendarMonth===$birthMonth && $d >= $birthDay))$new++;
+            else $old++;
+        }
+        $cycleYear=$new >= $old?2027:2026;
+        $py=referenceReduce($birthDay+$birthMonth+array_sum(array_map('intval',str_split((string)$cycleYear))));
+        $expected=[$py,referenceReduce($py+$calendarMonth)];
+        $actual=numiMonthlyLink(sprintf('%04d-%02d-%02d',$birthYear,$birthMonth,$birthDay),2027,$calendarMonth);
+        if($actual!==$expected)throw new RuntimeException('YEAR_MONTH_MISMATCH');
+        $count++;
+    }
+}
+echo "PASS all months and birthday dates: $count\n";
