@@ -1,5 +1,7 @@
 name: Verify 2027 monthly work
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [monthly-2027-readiness]
     paths: ['.github/workflows/monthly-2027-check.yml']
