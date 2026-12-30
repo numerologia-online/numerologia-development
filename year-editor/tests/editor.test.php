@@ -30,3 +30,27 @@ $link=runEditor($runner,'1','1');if(!str_contains($link['source']??'','## Свя
 $invalid=runEditor($runner,'1','../../bad');if(($invalid['error']??'')!=='SELECTION_INVALID')throw new RuntimeException('SELECTION_CHECK_FAILED');
 if(file_get_contents($root.'/www/site/data/year/odd/energy-1.txt')!==$source)throw new RuntimeException('LIVE_SOURCE_MODIFIED');
 echo "PASS owner access, source selection, path validation and unchanged annual source\n";
+// Exercise generate and save against a local PHP server with a fake provider.
+$port=random_int(25000,45000);
+$env=$_ENV;$env['TEST_OWNER']='1';
+$server=proc_open([PHP_BINARY,'-S','127.0.0.1:'.$port,'-t',$root.'/www/site'],[['pipe','r'],['file',$root.'/server.log','a'],['file',$root.'/server.log','a']],$pipes,null,$env);
+if(!is_resource($server))throw new RuntimeException('SERVER_START_FAILED');
+try {
+    $base='http://127.0.0.1:'.$port.'/year-editor/api.php';
+    $ready=false;
+    for($i=0;$i<40;$i++){if(@file_get_contents($base.'?check=1')!==false){$ready=true;break;}usleep(50000);}
+    if(!$ready)throw new RuntimeException('SERVER_NOT_READY');
+    $post=function(array $payload,string $origin)use($base): array {
+        $context=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nOrigin: ".$origin."\r\n",'content'=>json_encode($payload),'ignore_errors'=>true]]);
+        $result=json_decode((string)file_get_contents($base,false,$context),true);if(!is_array($result))throw new RuntimeException('POST_INVALID_JSON');return $result;
+    };
+    $params=['variant'=>'odd','personal_year'=>1,'section'=>'year'];
+    $denied=$post($params+['action'=>'generate'],'https://other.test');if(($denied['error']??'')!=='ORIGIN_DENIED')throw new RuntimeException('ORIGIN_CHECK_FAILED');
+    $made=$post($params+['action'=>'generate'],'https://example.test');if(!($made['ok']??false)||!is_string($made['text']??null))throw new RuntimeException('GENERATION_FAILED');
+    if(is_file($root.'/private/numi-account-20261031/year-editor-drafts/odd-1-year.json'))throw new RuntimeException('GENERATION_SAVED_UNEXPECTEDLY');
+    $saved=$post($params+['action'=>'save','text'=>$made['text']],'https://example.test');if(!($saved['saved']??false))throw new RuntimeException('SAVE_FAILED');
+    $read=json_decode((string)file_get_contents($base.'?variant=odd&personal_year=1&section=year'),true);
+    if(($read['draft']['text']??null)!==$made['text']||($read['draft']['status']??null)!=='draft')throw new RuntimeException('DRAFT_READBACK_FAILED');
+    if(file_get_contents($root.'/www/site/data/year/odd/energy-1.txt')!==$source)throw new RuntimeException('LIVE_SOURCE_MODIFIED');
+    echo "PASS owner generation and save with isolated drafts and unchanged live source\n";
+}finally{proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}
