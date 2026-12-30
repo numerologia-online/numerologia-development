@@ -125,10 +125,11 @@
       const pdf=await pdfMake();if(!pdf)throw new Error('Модуль PDF недоступен');
       const february=payload.calendar_year===2027 && payload.calendar_month===2;
       const march=payload.calendar_year===2027 && payload.calendar_month===3;
-      const lightCover=february||march;
+      const april=payload.calendar_year===2027 && payload.calendar_month===4;
+      const lightCover=february||march||april;
       const [coverImage,pageImage,serifData]=await Promise.all([
-        assetDataUrl(march?'/monthly-report/assets/march-2027-cover.jpg':february?'/monthly-report/assets/february-2027-cover.jpg':'/monthly-report/assets/january-2027-cover-light.jpg'),
-        assetDataUrl(march?'/monthly-report/assets/march-2027-page.jpg':february?'/monthly-report/assets/february-2027-page.jpg':'/monthly-report/assets/january-2027-page-light.jpg'),
+        assetDataUrl(april?'/monthly-report/assets/april-2027-cover.jpg':march?'/monthly-report/assets/march-2027-cover.jpg':february?'/monthly-report/assets/february-2027-cover.jpg':'/monthly-report/assets/january-2027-cover-light.jpg'),
+        assetDataUrl(april?'/monthly-report/assets/april-2027-page.jpg':march?'/monthly-report/assets/march-2027-page.jpg':february?'/monthly-report/assets/february-2027-page.jpg':'/monthly-report/assets/january-2027-page-light.jpg'),
         assetDataUrl('/monthly-report/assets/january-serif.ttf')
       ]);
       const monthlyFonts={
@@ -187,7 +188,7 @@
           toc:{fontSize:22,color:'#21473f'},body:{fontSize:24,lineHeight:1.4,color:'#293e36',alignment:'left'}
         },
         defaultStyle:{font:'Roboto'},
-        footer:(current,total)=>current===1?({text:'Всего страниц: '+total,alignment:'center',fontSize:12,bold:true,color:'#164334',...(march?{background:'#fff9e8'}:{}),margin:[0,17,0,0]}):({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
+        footer:(current,total)=>current===1?({text:'Всего страниц: '+total,alignment:'center',fontSize:12,bold:true,color:'#164334',...((march||april)?{background:'#fff9e8'}:{}),margin:[0,17,0,0]}):({text:current+' / '+total+' · Нумерология онлайн',alignment:'center',fontSize:10,color:'#8b8b83',margin:[0,17,0,0]}),
         info:{title:'Личный разбор месяца, '+payload.month,author:'Нумерология онлайн',subject:'Персональный журнал'}
       };
       const blob=await new Promise((resolve,reject)=>{
@@ -285,6 +286,7 @@
     .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.owner===true)$('owner-editor-link').classList.remove('hidden');}).catch(()=>{});
   request().then(handle).catch(()=>showState('Временно недоступно','Не удалось проверить подписку. Попробуйте позже.'));
 })();
+
 
 
 
