@@ -3,7 +3,7 @@ const source=fs.readFileSync('monthly-report/report.js','utf8');
 const html=fs.readFileSync('monthly-report/index.html','utf8');
 for(const id of ['journal','state','recipient','journal-meta','toc','chapters','download-pdf','download-pdf-bottom','pdf-send-bot','pdf-send-bot-bottom','pdf-bot-status','pdf-bot-status-bottom','show-month-calendar','month-calendar','owner-editor-link'])assert(html.includes('id="'+id+'"'),id);
 assert(html.includes('Проживайте каждый месяц только в плюсе'));
-assert(html.includes('report.js?v=monthly-march-art-2027-1'));
+assert(html.includes('report.js?v=monthly-april-art-2027-1'));
 async function scenario(initial,opening,calendarMonth=1){
  let calls=[],nodes=new Map(),assets=[],docs=[],bot=0;
  class El{constructor(id=''){this.id=id;this.textContent='';this.dataset={};this.events={};this.attrs={};this.classList={add(){},remove(){},contains(){return true}}}addEventListener(e,fn){this.events[e]=fn}setAttribute(k,v){this.attrs[k]=v}replaceChildren(){}append(){}appendChild(){}remove(){}scrollIntoView(){}}
@@ -21,9 +21,10 @@ async function scenario(initial,opening,calendarMonth=1){
  let b=await scenario('open','open');assert.deepEqual(b.calls,['GET']);assert.equal(b.docs.length,1);
  let c=await scenario('premium_required','open');assert.deepEqual(c.calls,['GET']);assert.equal(c.docs.length,0);
  let d=await scenario('ready_to_open','ready_to_open');assert.deepEqual(d.calls,['GET','POST']);assert.equal(d.docs.length,0);assert.equal(d.nodes.get('state-title').textContent,'Не удалось открыть журнал');
- for(let m=1;m<=12;m++){const x=await scenario('open','open',m);assert.equal(x.docs[0].content[2].text,x.nodes.get('cover-month').textContent);assert(x.nodes.get('letter-heading').textContent.startsWith('Ваше письмо на '));assert(x.docs[0].info.title.includes('2027'));if(m===2){assert(x.assets.some(a=>a.endsWith('february-2027-cover.jpg')));assert(x.assets.some(a=>a.endsWith('february-2027-page.jpg')));assert.equal(x.docs[0].styles.coverTitle.color,'#153b48');}else if(m===3){assert(x.assets.some(a=>a.endsWith('march-2027-cover.jpg')));assert(x.assets.some(a=>a.endsWith('march-2027-page.jpg')));assert.equal(x.docs[0].styles.coverTitle.color,'#153b48');}else{assert(x.assets.some(a=>a.endsWith('january-2027-cover-light.jpg')));}}
+ for(let m=1;m<=12;m++){const x=await scenario('open','open',m);assert.equal(x.docs[0].content[2].text,x.nodes.get('cover-month').textContent);assert(x.nodes.get('letter-heading').textContent.startsWith('Ваше письмо на '));assert(x.docs[0].info.title.includes('2027'));if(m===2){assert(x.assets.some(a=>a.endsWith('february-2027-cover.jpg')));assert(x.assets.some(a=>a.endsWith('february-2027-page.jpg')));assert.equal(x.docs[0].styles.coverTitle.color,'#153b48');}else if(m===3){assert(x.assets.some(a=>a.endsWith('march-2027-cover.jpg')));assert(x.assets.some(a=>a.endsWith('march-2027-page.jpg')));assert.equal(x.docs[0].styles.coverTitle.color,'#153b48');}else if(m===4){assert(x.assets.some(a=>a.endsWith('april-2027-cover.jpg')));assert(x.assets.some(a=>a.endsWith('april-2027-page.jpg')));assert.equal(x.docs[0].styles.coverTitle.color,'#153b48');}else{assert(x.assets.some(a=>a.endsWith('january-2027-cover-light.jpg')));}}
  console.log('PASS automatic entry, access gating, ten chapters, background PDF reuse, bot delivery and bounded retry');
 })().catch(e=>{console.error(e);process.exit(1)});
+
 
 
 
