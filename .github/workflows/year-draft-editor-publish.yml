@@ -1,0 +1,76 @@
+name: Publish owner year draft editor
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/year-draft-editor-publish.yml'
+      - 'year-editor/**'
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: reg-ru-manual-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check owner editor
+        run: |
+          php -l year-editor/api.php
+          php year-editor/tests/editor.test.php
+          node --check year-editor/entry.js
+          node -e "const fs=require('fs');const s=fs.readFileSync('year-editor/index.html','utf8');const m=s.match(/<script>([\\s\\S]*?)<\\/script>/);if(!m)throw Error('script missing');new (require('vm').Script)(m[1]);"
+      - name: Publish isolated editor and owner entry
+        env:
+          FTP_USER: ${{ secrets.REG_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.REG_FTP_PASSWORD }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 -u - <<'PY'
+          import ftplib,ssl,io,os,pathlib
+          files={f'year-editor/{n}':pathlib.Path('year-editor/'+n).read_bytes() for n in ('index.html','api.php','entry.js')}
+          marker=b'<script defer src="/year-editor/entry.js?v=20261230-1"></script>'
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
+              f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
+              home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/';backup=home+'/private/numi-account-20261031/year-editor-deploy-backups/'
+              for folder in (root+'year-editor',backup.rstrip('/')):
+                  try:f.mkd(folder)
+                  except ftplib.error_perm as e:
+                      if not str(e).startswith('550'):raise
+              def read(path):
+                  b=io.BytesIO()
+                  try:f.retrbinary('RETR '+path,b.write)
+                  except ftplib.error_perm as e:
+                      if str(e).startswith('550'):return None
+                      raise
+                  return b.getvalue()
+              before={p:read(root+p) for p in list(files)+['index.html','year/index.html']}
+              for p in files:
+                  assert before[p] is None or before[p]==files[p], 'EDITOR_FILE_ALREADY_EXISTS: '+p
+              for p in ('index.html','year/index.html'):
+                  current=before[p];assert current is not None and current.count(b'</body>')==1 and b'id="year"' in current,'YEAR_ENTRY_NOT_FOUND: '+p
+                  assert current.count(marker)<=1,'DUPLICATE_YEAR_ENTRY: '+p
+                  files[p]=current if marker in current else current.replace(b'</body>',marker+b'\n</body>',1)
+              changed=[p for p in files if before[p]!=files[p]]
+              for p in changed:
+                  if before[p] is not None:
+                      b=backup+os.environ['RUN_ID']+'-'+p.replace('/','-');assert read(b) is None,'BACKUP_EXISTS';f.storbinary('STOR '+b,io.BytesIO(before[p]));assert read(b)==before[p]
+                  staged=root+p+'.year-editor-staged-'+os.environ['RUN_ID'];assert read(staged) is None,'STAGING_EXISTS';f.storbinary('STOR '+staged,io.BytesIO(files[p]));assert read(staged)==files[p]
+              applied=[]
+              try:
+                  for p in changed:
+                      assert read(root+p)==before[p],'LIVE_FILE_CHANGED: '+p
+                      f.rename(root+p+'.year-editor-staged-'+os.environ['RUN_ID'],root+p);applied.append(p);assert read(root+p)==files[p],'PUBLISH_MISMATCH: '+p
+              except Exception:
+                  for p in reversed(applied):
+                      assert read(root+p)==files[p],'ROLLBACK_STOPPED: '+p
+                      if before[p] is None:f.delete(root+p)
+                      else:
+                          temp=root+p+'.year-editor-rollback-'+os.environ['RUN_ID'];f.storbinary('STOR '+temp,io.BytesIO(before[p]));assert read(temp)==before[p];f.rename(temp,root+p)
+                      assert read(root+p)==before[p]
+                  raise
+              for p in changed:assert read(root+p)==files[p],'FINAL_CHECK_FAILED: '+p
+              print('OWNER_YEAR_EDITOR_PUBLISHED_AND_VERIFIED',flush=True)
+          PY
