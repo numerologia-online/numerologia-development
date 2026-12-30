@@ -172,7 +172,7 @@
         content.push(...paragraphBlocks(c.text));
       });
       const doc={
-        pageSize:'A4',pageMargins:[58,80,58,90],content,
+        pageSize:'A4',pageMargins:april?[58,80,58,230]:[58,80,58,90],content,
         images:{cover:coverImage,interior:pageImage},
         background:(page,size)=>({image:page===1?'cover':'interior',width:size.width,height:size.height}),
         styles:{
