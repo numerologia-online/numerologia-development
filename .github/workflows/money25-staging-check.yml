@@ -1,0 +1,22 @@
+name: Money25 staging tests (no deployment)
+on:
+  push:
+    branches: [money25-staging]
+    paths:
+      - 'releases/money25/**'
+      - '.github/workflows/money25-staging-check.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax and synthetic regression tests
+        run: |
+          php -v
+          node --version
+          python3 releases/money25/test.py
