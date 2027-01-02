@@ -10,8 +10,16 @@ function ydReply(int $status,array $payload): never {
     echo json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     exit;
 }
+// Strip source-file control markers from editor output, preserving actual titles.
+function ydCleanText(string $text): string {
+    $text=preg_replace('/^[ \\t]*(?:#{1,6}[ \\t]*)?(?:Название|Описание)[ \\t]*:?[ \\t]*\\R?/mu','',$text);
+    $text=preg_replace('/^[ \\t]*#{1,6}[ \\t]*(?:Год|Связка[ \\t]+[1-9]-[1-9])[ \\t]*\\R?/mu','',$text);
+    $text=preg_replace('/^[ \\t]*#{1,6}[ \\t]*/mu','',$text);
+    $text=str_replace(['###','##'],'',$text);
+    return trim($text);
+}
 function ydValidate(string $text,string $finish): string {
-    $text=trim($text);
+    $text=ydCleanText($text);
     if($finish!=='stop')throw new RuntimeException('GENERATION_INCOMPLETE');
     if(mb_strlen($text)<500||mb_strlen($text)>16000)throw new RuntimeException('TEXT_LENGTH');
     return $text;
@@ -56,6 +64,7 @@ try {
     $source=ydSource($variant,$year,$section);
     $path=ydStoreRoot().'/'.$variant.'-'.$year.'-'.$section.'.json';
     $draft=is_file($path)?json_decode((string)file_get_contents($path),true):null;
+    if(is_array($draft)&&is_string($draft['text']??null))$draft['text']=ydCleanText($draft['text']);
     if($method==='GET')ydReply(200,['ok'=>true,'variant'=>$variant,'personal_year'=>$year,'section'=>$section,'source'=>$source,'draft'=>is_array($draft)?$draft:null]);
     $action=(string)($body['action']??'');
     if($action==='generate'){
@@ -78,6 +87,7 @@ PROMPT;
     }
     if($action==='save'){
         $text=$body['text']??null;
+        if(is_string($text))$text=ydCleanText($text);
         if(!is_string($text)||mb_strlen(trim($text))<80||mb_strlen($text)>16000)ydReply(400,['ok'=>false,'error'=>'TEXT_LENGTH']);
         $record=['schema_version'=>1,'variant'=>$variant,'personal_year'=>$year,'section'=>$section,'source_sha256'=>hash('sha256',$source),'source'=>$source,'text'=>trim($text),'saved_at'=>gmdate('c'),'status'=>'draft'];
         $json=json_encode($record,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);

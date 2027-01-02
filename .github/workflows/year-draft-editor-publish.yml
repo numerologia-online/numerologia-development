@@ -21,6 +21,7 @@ jobs:
       - name: Check owner editor
         run: |
           php -l year-editor/api.php
+          php -r '$s=file_get_contents("year-editor/api.php");$a=strpos($s,"function ydCleanText(");$b=strpos($s,"function ydValidate(");if($a===false||$b===false)exit(1);eval(substr($s,$a,$b-$a));$r=ydCleanText("## Год\n### Название\nЗаголовок\n### Описание\nТекст\n### Деньги\nПример");if($r!=="Заголовок\nТекст\nДеньги\nПример")exit(2);echo "PASS clean labels and preserve titles\n";'
           php year-editor/tests/editor.test.php
           node --check year-editor/entry.js
           node -e "const fs=require('fs');const s=fs.readFileSync('year-editor/index.html','utf8');const m=s.match(/<script>([\\s\\S]*?)<\\/script>/);if(!m)throw Error('script missing');new (require('vm').Script)(m[1]);"
