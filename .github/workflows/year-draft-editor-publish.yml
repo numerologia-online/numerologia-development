@@ -16,6 +16,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Check owner editor
         run: |
           php -l year-editor/api.php
@@ -30,10 +32,13 @@ jobs:
         run: |
           python3 -u - <<'PY'
           import ftplib,ssl,io,os,pathlib,subprocess
-          files={f'year-editor/{n}':pathlib.Path('year-editor/'+n).read_bytes() for n in ('index.html','api.php','entry.js')}
+          changed_paths=set(subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines())
+          prompt_only='year-editor/api.php' in changed_paths and changed_paths <= {'year-editor/api.php','.github/workflows/year-draft-editor-publish.yml'}
+          files={f'year-editor/{n}':pathlib.Path('year-editor/'+n).read_bytes() for n in (('api.php',) if prompt_only else ('index.html','api.php','entry.js'))}
+          previous_api=subprocess.check_output(['git','show','HEAD^:year-editor/api.php']) if prompt_only else None
           marker=b'<script defer src="/year-editor/entry.js?v=20270102-2"></script>'
           previous_marker=b'<script defer src="/year-editor/entry.js?v=20261230-1"></script>'
-          previous_entry=subprocess.check_output(['git','show','HEAD^:year-editor/entry.js'])
+          previous_entry=None if prompt_only else subprocess.check_output(['git','show','HEAD^:year-editor/entry.js'])
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
               home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/';backup=home+'/private/numi-account-20261031/year-editor-deploy-backups/'
@@ -48,11 +53,11 @@ jobs:
                       if str(e).startswith('550'):return None
                       raise
                   return b.getvalue()
-              before={p:read(root+p) for p in list(files)+['index.html','year/index.html']}
+              before={p:read(root+p) for p in list(files)+([] if prompt_only else ['index.html','year/index.html'])}
               for p in files:
-                  allowed=(None,files[p],previous_entry) if p=='year-editor/entry.js' else (None,files[p])
+                  allowed=(previous_api,files[p]) if prompt_only else ((None,files[p],previous_entry) if p=='year-editor/entry.js' else (None,files[p]))
                   assert before[p] in allowed, 'EDITOR_FILE_ALREADY_EXISTS: '+p
-              for p in ('index.html','year/index.html'):
+              for p in (() if prompt_only else ('index.html','year/index.html')):
                   current=before[p];assert current is not None and current.count(b'</body>')==1 and b'id="year"' in current,'YEAR_ENTRY_NOT_FOUND: '+p
                   assert current.count(marker)<=1 and current.count(previous_marker)<=1,'DUPLICATE_YEAR_ENTRY: '+p
                   assert not (marker in current and previous_marker in current),'DUPLICATE_YEAR_ENTRY: '+p
