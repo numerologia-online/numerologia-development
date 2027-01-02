@@ -29,9 +29,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           python3 -u - <<'PY'
-          import ftplib,ssl,io,os,pathlib
+          import ftplib,ssl,io,os,pathlib,subprocess
           files={f'year-editor/{n}':pathlib.Path('year-editor/'+n).read_bytes() for n in ('index.html','api.php','entry.js')}
-          marker=b'<script defer src="/year-editor/entry.js?v=20261230-1"></script>'
+          marker=b'<script defer src="/year-editor/entry.js?v=20270102-2"></script>'
+          previous_marker=b'<script defer src="/year-editor/entry.js?v=20261230-1"></script>'
+          previous_entry=subprocess.check_output(['git','show','HEAD^:year-editor/entry.js'])
           with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as f:
               f.connect('server172.hosting.reg.ru',21);f.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True)
               home=f.pwd().rstrip('/');root=home+'/www/xn--c1adkkdfjbp1a4l.online/';backup=home+'/private/numi-account-20261031/year-editor-deploy-backups/'
@@ -48,11 +50,13 @@ jobs:
                   return b.getvalue()
               before={p:read(root+p) for p in list(files)+['index.html','year/index.html']}
               for p in files:
-                  assert before[p] is None or before[p]==files[p], 'EDITOR_FILE_ALREADY_EXISTS: '+p
+                  allowed=(None,files[p],previous_entry) if p=='year-editor/entry.js' else (None,files[p])
+                  assert before[p] in allowed, 'EDITOR_FILE_ALREADY_EXISTS: '+p
               for p in ('index.html','year/index.html'):
                   current=before[p];assert current is not None and current.count(b'</body>')==1 and b'id="year"' in current,'YEAR_ENTRY_NOT_FOUND: '+p
-                  assert current.count(marker)<=1,'DUPLICATE_YEAR_ENTRY: '+p
-                  files[p]=current if marker in current else current.replace(b'</body>',marker+b'\n</body>',1)
+                  assert current.count(marker)<=1 and current.count(previous_marker)<=1,'DUPLICATE_YEAR_ENTRY: '+p
+                  assert not (marker in current and previous_marker in current),'DUPLICATE_YEAR_ENTRY: '+p
+                  files[p]=current if marker in current else (current.replace(previous_marker,marker,1) if previous_marker in current else current.replace(b'</body>',marker+b'\n</body>',1))
               changed=[p for p in files if before[p]!=files[p]]
               for p in changed:
                   if before[p] is not None:
